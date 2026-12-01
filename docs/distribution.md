@@ -4,7 +4,7 @@ This repository uses pnpm workspaces with local `workspace:*` dependencies. Both
 
 ## Build a clean checkout
 
-Install Node.js 22.23.2 or later and the pnpm version in the root `packageManager` field. Then run:
+Install Node.js 22.23.2 or later with bundled SQLite 3.51.3 or later, plus the pnpm version in the root `packageManager` field. The adapter checks SQLite compatibility when opening storage. Then run:
 
 ```sh
 pnpm install

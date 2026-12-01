@@ -60,6 +60,7 @@ export function getPublicRoute(state, route, now) {
     scheduleOverrides: structuredClone(route.scheduleOverrides),
     effectiveSchedule: structuredClone(getEffectiveSchedule(state, route)),
     blocked: structuredClone(route.blocked),
+    lastBlockEvidence: structuredClone(route.lastBlockEvidence ?? null),
     progress: structuredClone(route.progress),
   };
 

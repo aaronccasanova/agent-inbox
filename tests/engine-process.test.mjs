@@ -90,3 +90,21 @@ async function configureFixture(fixture, markerFilePath) {
   await fixture.call('setRouteEnabled', { requestId: 'enable', inboxId: 'recipient', enabled: true });
   await fixture.call('sendMessage', { messageId: 'message', recipientInboxIds: ['recipient'], body: 'retained' });
 }
+
+test.test('R07 killed engine preserves focus, inbox suppression, and item postponement', async (testContext) => {
+  const fixture = await createFixture(testContext, { schedule: { minimumIntervalMs: 100, actionDeadlineMs: 1000 } });
+  await configureFixture(fixture, path.join(fixture.directoryPath, 'effect'));
+  const until = new Date(Date.now() + 60000).toISOString();
+  await fixture.call('setNotificationMode', { requestId: 'postpone', scope: { kind: 'messages', inboxId: 'recipient', messageIds: ['message'] }, notificationMode: { mode: 'postponed', until } });
+  await fixture.call('setFocus', { requestId: 'focus', inboxId: 'recipient', enabled: true, allowBypass: true });
+  await fixture.call('createInbox', { inboxId: 'quiet' });
+  await fixture.call('setNotificationMode', { requestId: 'suppress', scope: { kind: 'inbox', inboxId: 'quiet' }, notificationMode: { mode: 'suppressed' } });
+  await fixture.call('sendMessage', { messageId: 'bypass', recipientInboxIds: ['recipient'], body: 'wake', bypassFocus: true });
+  const now = Date.now();
+  const request = { operation: 'stepEngine', context: fixture.context, input: { inspectionExecutableFilePath: cliFilePath }, now };
+  assert.equal((await runProcessWorker({ ...request, crashPoint: 'afterAdmissionCommit' })).signal, 'SIGKILL');
+  assert.equal((await runProcessWorker({ ...request, now: now + 11000 })).result.ok, true);
+  assert.deepEqual((await fixture.call('getInbox', { inboxId: 'recipient' })).data.focus, { enabled: true, allowBypass: true });
+  assert.equal((await fixture.call('getInbox', { inboxId: 'quiet' })).data.notificationMode.mode, 'suppressed');
+  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'message' })).data.metadata.notificationMode.until, until);
+});

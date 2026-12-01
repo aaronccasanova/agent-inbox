@@ -22,6 +22,7 @@ export function openStore(context, options = {}) {
 }
 
 export function createStore(input, options = {}) {
+  requireBudget(options.deadlineAtMonotonic);
   const manifest = { version: 1, instanceId: input.instanceId, storage: input.storage };
   validateManifest(manifest);
   validateArtifactLocations(input.manifestFilePath, input.storage.options.databaseFilePath);
@@ -40,7 +41,7 @@ export function createStore(input, options = {}) {
       try { writeAtomicExclusive(initializationFilePath, JSON.stringify(marker)); }
       catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
-    const savedMarker = parseJson(fs.readFileSync(initializationFilePath, 'utf8'));
+    const savedMarker = parseJson(readUtf8(initializationFilePath));
     if (savedMarker.creationDigest !== creationDigest || savedMarker.manifestFilePath !== input.manifestFilePath) fail('INTENT_CONFLICT', 'Instance creation identity is already bound to different intent.');
     options.fault?.('afterInitializationRecord');
 
@@ -48,7 +49,7 @@ export function createStore(input, options = {}) {
       try { writeExclusive(input.storage.options.databaseFilePath, ''); }
       catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
-    const store = connectStore(context, manifest, true);
+    const store = connectStore(context, manifest, true, options);
     try {
       store.initialize(() => {
         const now = new Date().toISOString();
@@ -66,9 +67,10 @@ export function createStore(input, options = {}) {
       writeManifest(input.manifestFilePath, manifest);
       options.fault?.('afterManifestCommit');
       store.signalChanges();
-      return store.read((state) => state.instance);
+      return store.read((state) => state.instance, { deadlineAtMonotonic: Infinity });
     } finally { store.close(); }
   } catch (error) {
+    if (error instanceof InboxError && error.code === 'DEADLINE_EXCEEDED' && fs.existsSync(initializationFilePath)) throw new InboxError(error.code, 'Creation reached a durable initialization boundary before its budget expired. Retry the original creation input.', { retryOperation: 'createInstance' }, true, 'unknown');
     throw getStorageError(error, 'unknown');
   }
 }
@@ -101,24 +103,30 @@ function connectStore(context, manifest, initializing, options = {}) {
       context,
       storageFilePath: databaseFilePath,
       changeSignalFilePath,
-      read(callback) {
-        try { return callback(readState()); }
+      read(callback, callOptions = {}) {
+        try {
+          const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
+          applyBudget(deadlineAtMonotonic);
+          const result = callback(readState());
+          requireBudget(deadlineAtMonotonic);
+          return result;
+        }
         catch (error) { throw getStorageError(error, 'noEffect'); }
       },
-      transact(callback) {
+      transact(callback, callOptions = {}) {
         let commitStarted = false;
+        const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
         try {
-          requireBudget();
-          if (options.deadlineAtMonotonic !== undefined) database.exec(`PRAGMA busy_timeout=${Math.max(1, Math.ceil(options.deadlineAtMonotonic - performanceHooks.performance.now()))}`);
+          applyBudget(deadlineAtMonotonic);
           database.exec('BEGIN IMMEDIATE');
           const state = readState();
           validateState(state, manifest);
           const result = callback(state);
           if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage transactions must be synchronous.');
           const stateContent = JSON.stringify(state);
-          requireBudget();
+          requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
-          requireBudget();
+          requireBudget(deadlineAtMonotonic);
           commitStarted = true;
           database.exec('COMMIT');
           return result;
@@ -129,10 +137,12 @@ function connectStore(context, manifest, initializing, options = {}) {
       },
       initialize(createState) {
         try {
+          applyBudget(options.deadlineAtMonotonic);
           database.exec('BEGIN IMMEDIATE');
           database.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
           const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
           if (!row) database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(JSON.stringify(createState()));
+          requireBudget(options.deadlineAtMonotonic);
           database.exec(`PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}; COMMIT;`);
         } catch (error) {
           try { database.exec('ROLLBACK'); } catch { /* Initialization may not have begun. */ }
@@ -154,8 +164,9 @@ function connectStore(context, manifest, initializing, options = {}) {
     throw getStorageError(error, 'noEffect');
   }
 
-  function requireBudget() {
-    if (options.deadlineAtMonotonic !== undefined && performanceHooks.performance.now() >= options.deadlineAtMonotonic) throw new InboxError('DEADLINE_EXCEEDED', 'The call budget expired before commit. Retry with the same identity.', {}, true, 'noEffect');
+  function applyBudget(deadlineAtMonotonic) {
+    requireBudget(deadlineAtMonotonic);
+    if (Number.isFinite(deadlineAtMonotonic)) database.exec(`PRAGMA busy_timeout=${Math.max(1, Math.ceil(deadlineAtMonotonic - performanceHooks.performance.now()))}`);
   }
 
   function readState() {
@@ -171,7 +182,7 @@ function connectStore(context, manifest, initializing, options = {}) {
 
 function readManifest(manifestFilePath) {
   try {
-    const manifest = parseJson(fs.readFileSync(manifestFilePath, 'utf8'));
+    const manifest = parseJson(readUtf8(manifestFilePath));
     validateManifest(manifest);
     return manifest;
   } catch (error) {
@@ -250,4 +261,16 @@ function writeAtomicExclusive(filePath, content) {
     fs.linkSync(temporaryFilePath, filePath);
     syncDirectory(path.dirname(filePath));
   } finally { fs.unlinkSync(temporaryFilePath); }
+}
+
+function requireBudget(deadlineAtMonotonic) {
+  if (deadlineAtMonotonic !== undefined && performanceHooks.performance.now() >= deadlineAtMonotonic) throw new InboxError('DEADLINE_EXCEEDED', 'The call budget expired before completion. Retry with the same identity.', {}, true, 'noEffect');
+}
+
+function readUtf8(filePath) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(filePath)); }
+  catch (error) {
+    if (error instanceof TypeError) fail('INVALID_INPUT', 'Configuration must contain valid UTF-8.');
+    throw error;
+  }
 }

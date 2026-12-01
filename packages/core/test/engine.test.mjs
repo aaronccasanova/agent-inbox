@@ -7,6 +7,7 @@ import * as test from "node:test";
 import { stepEngine, runEngine } from "../src/engine.mjs";
 import { execute } from "../src/index.mjs";
 import { getNotificationStatus, getRouteEvaluation, listNotificationAttempts } from "../src/notification.mjs";
+import { getSchema, operationSchemas, validateSchema } from "../src/schema.mjs";
 import { openStore } from "../src/storage.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
@@ -762,8 +763,33 @@ test.test("L08/C16: pruning during history pagination reports loss and preserves
   assert.equal(continuedPage.nextCursor, null);
   assert.equal(continuedPage.items.length, 0);
   assert.equal(fixture.store.read((state) => state.attempts[blockedAttemptId]), undefined);
-  assert.equal(fixture.store.read((state) => state.routes.receiver.lastBlockEvidence.code), "BLOCK_HISTORY");
+  const retainedBlockEvidence = structuredClone(fixture.store.read((state) => state.routes.receiver.lastBlockEvidence));
+
+  assert.equal(retainedBlockEvidence.code, "BLOCK_HISTORY");
   assert.equal(fixture.store.read((state) => state.routes.receiver.blocked), null);
+
+  for (const operation of ["getRoute", "getNotificationStatus"]) {
+    const result = await execute(operation, { inboxId: "receiver" }, fixture.store, { clock: fixture.now });
+    const schema = getSchema({ operation }).operations[operation].result;
+
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    assert.deepEqual(result.data.route.lastBlockEvidence, retainedBlockEvidence);
+    assert.equal(result.data.route.blocked, null);
+    validateSchema(result.data.route, operationSchemas.getRoute[1].properties.route);
+    validateSchema(result, schema);
+
+    const malformedResult = structuredClone(result);
+
+    malformedResult.data.route.lastBlockEvidence.position = "-1";
+    assert.throws(() => validateSchema(malformedResult.data.route, operationSchemas.getRoute[1].properties.route), { code: "INVALID_INPUT" });
+    assert.throws(() => validateSchema(malformedResult, schema), { code: "INVALID_INPUT" });
+
+    const earlierResult = structuredClone(result);
+
+    delete earlierResult.data.route.lastBlockEvidence;
+    validateSchema(earlierResult.data.route, operationSchemas.getRoute[1].properties.route);
+    validateSchema(earlierResult, schema);
+  }
 });
 
 

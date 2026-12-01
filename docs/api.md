@@ -1,9 +1,9 @@
 # Programmatic API
 
-Import `@agent-inbox/core` from this workspace or a local snapshot. No registry package is required.
+Import the built core using its explicit path from a checkout or local snapshot. The example assumes your script is in that root directory. Consumers can also configure a local dependency named `@agent-inbox/core`. No registry package is required.
 
 ```js
-import { execute, parseJson, startEngine } from '@agent-inbox/core';
+import { execute, parseJson, startEngine } from './packages/core/dist/index.mjs';
 
 const context = { instanceManifestFilePath: '/absolute/path/instance.json' };
 const input = parseJson('{"inboxId":"reviewer","messageId":"update-1"}');

@@ -15,6 +15,7 @@ export const getSchemaDocument = getSchemaData;
 /** Execute one public operation. Input is complete operation JSON; context is explicit. */
 export async function execute(operation, input = {}, context = {}, options = {}) {
   const callStartedAt = performanceHooks.performance.now();
+  const callBudget = { deadlineAtMonotonic: callStartedAt + (context?.deadlineMs ?? context?.context?.deadlineMs ?? (operation === 'stepEngine' ? 60000 : 30000)) };
   let instanceId = null;
   let store;
   let ownsStore = false;
@@ -27,12 +28,12 @@ export async function execute(operation, input = {}, context = {}, options = {})
     if (operation === 'resolveContext') return createResult(operation, null, null, resolveContextData(normalizedInput, options));
     validateContext(context, operation);
     if (operation === 'createInstance') {
-      const instance = createStore(normalizedInput, { ...options, deadlineMs: context.deadlineMs });
+      const instance = createStore(normalizedInput, { ...options, ...callBudget, deadlineMs: context.deadlineMs });
       return createResult(operation, instance.instanceId, null, instance);
     }
-    store = context.read && context.transact ? context : (options.openStore ?? openStore)(context, operation === 'stepEngine' ? {} : { deadlineAtMonotonic: callStartedAt + (context.deadlineMs ?? 30000) });
+    store = context.read && context.transact ? context : (options.openStore ?? openStore)(context, operation === 'stepEngine' ? {} : callBudget);
     ownsStore = store !== context;
-    instanceId = store.read((state) => state.instance.instanceId);
+    instanceId = store.read((state) => state.instance.instanceId, operation === 'stepEngine' ? {} : callBudget);
     const operationContext = { ...store.context, now: getNow(options), recipientAvailability: options.recipientAvailability };
     if (operation === 'runEngine') fail('INVALID_INPUT', 'Use runEngine(context, input) or startEngine(context, input) to obtain a stoppable engine handle.');
     if (operation === 'stepEngine') {
@@ -46,7 +47,7 @@ export async function execute(operation, input = {}, context = {}, options = {})
         if (operation === 'getEngineStatus') return notification.getEngineStatus(state, Date.parse(operationContext.now));
         if (operation === 'getNotificationStatus') return notification.getNotificationStatus(state, normalizedInput, Date.parse(operationContext.now));
         return notification.listNotificationAttempts(state, normalizedInput, Date.parse(operationContext.now));
-      });
+      }, callBudget);
       return createResult(operation, instanceId, null, data);
     }
     if (isMutationOperation(operation)) {
@@ -70,13 +71,13 @@ export async function execute(operation, input = {}, context = {}, options = {})
         Object.defineProperty(state.mutations, normalizedInput.requestId, { value: { digest, result }, enumerable: true, writable: true, configurable: true });
         options.fault?.('beforeMutationCommit');
         return result;
-      });
+      }, callBudget);
       options.fault?.('afterMutationCommit');
       store.signalChanges?.();
       return result;
     }
     const isWrite = operation === 'sendMessage' || operation === 'createInbox';
-    const data = store[isWrite ? 'transact' : 'read']((state) => executeOperation(state, operation, normalizedInput, operationContext));
+    const data = store[isWrite ? 'transact' : 'read']((state) => executeOperation(state, operation, normalizedInput, operationContext), callBudget);
     if (isWrite) {
       options.fault?.('afterAcceptanceCommit');
       store.signalChanges?.();
