@@ -1,6 +1,6 @@
 # Acceptance assertion map
 
-This maps all 150 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence.
+This maps all 150 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence. Source/test links refer to the source checkout at the revision recorded in the validation report. Standalone snapshots contain built runtime and documentation and do not include those source/test files.
 
 This document inventories assertions. Passing runs, revision, platform, filesystem, timing measurements, and capacity measurements belong in the release verification report. An assertion covering one fault model does not prove every hardware failure, network filesystem, or harness integration. No power-loss test or live model/terminal integration is claimed.
 

@@ -6,7 +6,7 @@ Messages work while the engine and recipients are stopped. Notifications are opt
 
 ## Build from source
 
-Use Node.js 22.23.2 or later and pnpm 11.4.0:
+Use Node.js 22.23.2 or later with bundled SQLite 3.51.3 or later, plus pnpm 11.4.0. The adapter checks SQLite compatibility when opening storage:
 
 ```sh
 pnpm install
@@ -57,7 +57,7 @@ agent-inbox message mark-read --request-id read-001 --inbox coordinator --messag
 
 Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. Configure a route and enable it explicitly before running the engine.
 
-Read [agent usage](docs/usage.md) for the complete workflow, JSON input, notification setup, focus, and error recovery. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). Validation evidence describes what has actually been tested. A specification scenario is not itself a passing test.
+Read [agent usage](docs/usage.md) for the complete workflow, JSON input, notification setup, focus, and error recovery. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [150-scenario assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
 
 ## Programmatic use
 
@@ -79,6 +79,8 @@ if (!result.ok) throw new Error(result.error.code);
 ```
 
 The `execute` dispatcher and named bounded operation wrappers return the same versioned result envelope as the CLI. The lower-level client helpers `getSchemaDocument` and `resolveClientContext` return data directly. The public operations `getSchema` and `resolveContext`, including calls through `execute`, return envelopes. The core accepts explicit instance context. It does not infer a sender from the environment. `resolveClientContext` is the explicit synchronous client convenience for selecting and validating environment/configuration defaults. `startEngine(context, input)` returns a foreground handle with a start observation, `stop()`, and a completion promise.
+
+See the [API guide](docs/api.md) for operation wrappers, schemas, contexts, and engine lifecycle.
 
 ## Trust and delivery boundaries
 

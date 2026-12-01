@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "startedAt": "2026-12-01T03:17:22.100Z",
+  "completedAt": "2026-12-01T03:17:37.676Z",
+  "durationMs": 15573.85,
+  "sourceRevision": "42237cbad2da272bcad360b931f778968c4bfd0c",
+  "sourceDirty": false,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "operatingSystemRelease": "25.6.0",
+    "nodeVersion": "v22.23.2",
+    "sqliteVersion": "3.51.3",
+    "storageDriver": "sqlite",
+    "filesystemType": "apfs"
+  },
+  "workload": {
+    "registeredInboxes": 100,
+    "configuredRoutes": 8,
+    "enabledRoutes": 8,
+    "parallelAttempts": 8,
+    "timings": {
+      "eventTargetMs": 50,
+      "reconcileIntervalMs": 500,
+      "minimumIntervalMs": 100,
+      "actionDeadlineMs": 1000,
+      "repeatDelaysMs": [
+        60000
+      ],
+      "failureDelaysMs": [
+        200,
+        400,
+        800
+      ],
+      "jitterMinimumRatio": 1
+    }
+  },
+  "idle": {
+    "elapsedMs": 2058.61,
+    "processCpuMs": 91.1,
+    "attempts": 0,
+    "storageBefore": {
+      "logicalStateBytes": 47936,
+      "inboxes": 100,
+      "retainedMessages": 0,
+      "deletionFacts": 0,
+      "sendIntents": 0,
+      "mutationReceipts": 16,
+      "detailedAttempts": 0,
+      "dataFileBytes": 131593,
+      "dataFiles": 6
+    },
+    "storageAfter": {
+      "logicalStateBytes": 48110,
+      "inboxes": 100,
+      "retainedMessages": 0,
+      "deletionFacts": 0,
+      "sendIntents": 0,
+      "mutationReceipts": 16,
+      "detailedAttempts": 0,
+      "dataFileBytes": 263465,
+      "dataFiles": 6
+    },
+    "note": "The engine persists ownership, heartbeat, and reconciliation observations while idle. CPU excludes child processes."
+  },
+  "singleRoute": {
+    "acceptedToInvocationMs": 97,
+    "acceptedToAdmissionMs": 43,
+    "callStartToObservedInvocationMs": 115.47,
+    "coveredCount": 1
+  },
+  "burst": {
+    "logicalMessages": 100,
+    "recipientsPerMessage": 1,
+    "bodyCharacters": 128,
+    "activeRoutes": 8,
+    "sendElapsedMs": 1110.48,
+    "acceptedMessagesPerSecond": 90.05,
+    "notices": 8,
+    "coveredMembershipTotal": 100,
+    "acceptedToAdmissionMs": {
+      "count": 100,
+      "minimum": 57,
+      "median": 671,
+      "maximum": 1240
+    },
+    "storage": {
+      "logicalStateBytes": 169086,
+      "inboxes": 100,
+      "retainedMessages": 101,
+      "deletionFacts": 0,
+      "sendIntents": 101,
+      "mutationReceipts": 17,
+      "detailedAttempts": 9,
+      "dataFileBytes": 377353,
+      "dataFiles": 6
+    },
+    "note": "Sequential synchronous local sends in this process. Throughput and latency are workload observations, not capacity guarantees."
+  },
+  "retainedHistoryGrowth": {
+    "additionalMutations": 200,
+    "elapsedMs": 7208.4,
+    "before": {
+      "logicalStateBytes": 188980,
+      "inboxes": 100,
+      "retainedMessages": 101,
+      "deletionFacts": 0,
+      "sendIntents": 101,
+      "mutationReceipts": 25,
+      "detailedAttempts": 9,
+      "dataFileBytes": 414217,
+      "dataFiles": 6
+    },
+    "after": {
+      "logicalStateBytes": 302748,
+      "inboxes": 100,
+      "retainedMessages": 101,
+      "deletionFacts": 0,
+      "sendIntents": 101,
+      "mutationReceipts": 225,
+      "detailedAttempts": 9,
+      "dataFileBytes": 639497,
+      "dataFiles": 6
+    },
+    "logicalStateGrowthBytes": 113768,
+    "dataFileGrowthBytes": 225280,
+    "note": "This bounded accelerated sample measures intentionally retained request receipts. It is not a days-long soak or a retention-capacity guarantee."
+  },
+  "unavailableRecipient": {
+    "firstAttempts": 1,
+    "immediateRepeatedStepAttempts": 0,
+    "immediateStoppedReason": "waiting",
+    "afterCooldownAttempts": 1,
+    "consecutiveFailures": 2,
+    "retryNotBefore": "2026-12-01T03:17:37.580Z",
+    "retainedUnread": 1
+  },
+  "restart": {
+    "separateProcesses": 2,
+    "totalElapsedMs": 361.86,
+    "firstAttempts": 1,
+    "secondAttempts": 0,
+    "secondStoppedReason": "waiting",
+    "dueTimePreserved": true,
+    "repeatStagePreserved": true,
+    "note": "Clean separate-process step handoffs. Abrupt-kill recovery is covered by the process acceptance suite, not this measurement."
+  },
+  "finalStorage": {
+    "logicalStateBytes": 308036,
+    "inboxes": 100,
+    "retainedMessages": 103,
+    "deletionFacts": 0,
+    "sendIntents": 103,
+    "mutationReceipts": 227,
+    "detailedAttempts": 12,
+    "dataFileBytes": 655881,
+    "dataFiles": 6
+  },
+  "sampledPeakRssBytes": 131268608,
+  "limitations": [
+    "One local machine and bounded synthetic workload; background development activity was not controlled.",
+    "Timing overrides differ from product defaults and are reported explicitly.",
+    "Sampled RSS is this process only and does not include child command memory.",
+    "No power-loss simulation, remote filesystem, live model, terminal injection, or production throughput claim.",
+    "The state-snapshot adapter rewrites serialized instance state per transaction; retained history increases transaction cost and storage use."
+  ]
+}
