@@ -1,0 +1,19 @@
+{
+  "name": "@agent-inbox/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.2"
+  },
+  "exports": "./dist/index.mjs",
+  "files": [
+    "dist"
+  ],
+  "bin": {
+    "agent-inbox": "./dist/index.mjs"
+  },
+  "dependencies": {
+    "@agent-inbox/core": "workspace:*"
+  }
+}

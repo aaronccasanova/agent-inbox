@@ -1,0 +1,13 @@
+{
+  "name": "@agent-inbox/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.2"
+  },
+  "exports": "./dist/index.mjs",
+  "files": [
+    "dist"
+  ]
+}
