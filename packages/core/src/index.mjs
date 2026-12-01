@@ -1,0 +1,160 @@
+import * as crypto from 'node:crypto';
+import * as performanceHooks from 'node:perf_hooks';
+
+import { resolveContext as resolveContextData } from './context.mjs';
+import { createResult, getError, InboxError, fail } from './errors.mjs';
+import { fingerprint, parseJson } from './json.mjs';
+import { executeOperation, isMutationOperation } from './operations.mjs';
+import { getSchema as getSchemaData, normalizeInput } from './schema.mjs';
+import { createStore, openStore } from './storage.mjs';
+
+export { parseJson, openStore, InboxError };
+export const resolveClientContext = resolveContextData;
+export const getSchemaDocument = getSchemaData;
+
+/** Execute one public operation. Input is complete operation JSON; context is explicit. */
+export async function execute(operation, input = {}, context = {}, options = {}) {
+  const callStartedAt = performanceHooks.performance.now();
+  let instanceId = null;
+  let store;
+  let ownsStore = false;
+  let normalizedInput;
+  try {
+    normalizedInput = normalizeInput(operation, input);
+    if (operation === 'generateId') return createResult(operation, null, null, { id: crypto.randomUUID() });
+    if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 1, schemaVersions: [1], storageDrivers: ['sqlite'] });
+    if (operation === 'getSchema') return createResult(operation, null, null, getSchemaData(normalizedInput));
+    if (operation === 'resolveContext') return createResult(operation, null, null, resolveContextData(normalizedInput, options));
+    validateContext(context, operation);
+    if (operation === 'createInstance') {
+      const instance = createStore(normalizedInput, { ...options, deadlineMs: context.deadlineMs });
+      return createResult(operation, instance.instanceId, null, instance);
+    }
+    store = context.read && context.transact ? context : (options.openStore ?? openStore)(context, operation === 'stepEngine' ? {} : { deadlineAtMonotonic: callStartedAt + (context.deadlineMs ?? 30000) });
+    ownsStore = store !== context;
+    instanceId = store.read((state) => state.instance.instanceId);
+    const operationContext = { ...store.context, now: getNow(options), recipientAvailability: options.recipientAvailability };
+    if (operation === 'runEngine') fail('INVALID_INPUT', 'Use runEngine(context, input) or startEngine(context, input) to obtain a stoppable engine handle.');
+    if (operation === 'stepEngine') {
+      const engine = await import('./engine.mjs');
+      const data = await engine.stepEngine(store, normalizedInput, { ...options, deadlineMs: context.deadlineMs ?? 60000 });
+      return createResult(operation, instanceId, null, data);
+    }
+    if (['getEngineStatus', 'getNotificationStatus', 'listNotificationAttempts'].includes(operation)) {
+      const notification = await import('./notification.mjs');
+      const data = store.read((state) => {
+        if (operation === 'getEngineStatus') return notification.getEngineStatus(state, Date.parse(operationContext.now));
+        if (operation === 'getNotificationStatus') return notification.getNotificationStatus(state, normalizedInput, Date.parse(operationContext.now));
+        return notification.listNotificationAttempts(state, normalizedInput, Date.parse(operationContext.now));
+      });
+      return createResult(operation, instanceId, null, data);
+    }
+    if (isMutationOperation(operation)) {
+      const result = store.transact((state) => {
+        const digest = fingerprint({ operation, instanceId, input: normalizedInput });
+        const savedMutation = Object.hasOwn(state.mutations, normalizedInput.requestId) ? state.mutations[normalizedInput.requestId] : null;
+        if (savedMutation) {
+          if (savedMutation.digest !== digest) fail('INTENT_CONFLICT', 'Request ID is already bound to a different operation intent.');
+          return { ...structuredClone(savedMutation.result), replayed: true };
+        }
+        const candidate = structuredClone(state);
+        let result;
+        try {
+          const data = executeOperation(candidate, operation, normalizedInput, operationContext);
+          Object.assign(state, candidate);
+          result = createResult(operation, instanceId, normalizedInput.requestId, data);
+        } catch (error) {
+          if (!(error instanceof InboxError) || error.retryable || error.outcome !== 'noEffect') throw error;
+          result = createResult(operation, instanceId, normalizedInput.requestId, null, getError(error));
+        }
+        Object.defineProperty(state.mutations, normalizedInput.requestId, { value: { digest, result }, enumerable: true, writable: true, configurable: true });
+        options.fault?.('beforeMutationCommit');
+        return result;
+      });
+      options.fault?.('afterMutationCommit');
+      store.signalChanges?.();
+      return result;
+    }
+    const isWrite = operation === 'sendMessage' || operation === 'createInbox';
+    const data = store[isWrite ? 'transact' : 'read']((state) => executeOperation(state, operation, normalizedInput, operationContext));
+    if (isWrite) {
+      options.fault?.('afterAcceptanceCommit');
+      store.signalChanges?.();
+    }
+    return createResult(operation, instanceId, operation === 'getMutationStatus' ? normalizedInput.requestId : null, data);
+  } catch (error) {
+    const operationError = getError(error);
+    if (operationError.outcome !== 'noEffect') {
+      if (operation === 'sendMessage' && normalizedInput?.messageId) operationError.details.statusQuery = { operation: 'getSendStatus', input: { messageId: normalizedInput.messageId } };
+      else if (normalizedInput?.requestId) operationError.details.statusQuery = { operation: 'getMutationStatus', input: { requestId: normalizedInput.requestId } };
+    }
+    return createResult(operation, instanceId, normalizedInput?.requestId ?? null, null, operationError);
+  } finally {
+    if (ownsStore) store?.close();
+  }
+}
+
+/** Foreground engine lifecycle is deliberately distinct from a bounded call. */
+export async function startEngine(context, input, options = {}) {
+  const normalizedInput = normalizeInput('runEngine', input);
+  validateContext(context, 'runEngine');
+  const store = context.read && context.transact ? context : (options.openStore ?? openStore)(context);
+  const ownsStore = store !== context;
+  const instanceId = store.read((state) => state.instance.instanceId);
+  try {
+    const engine = await import('./engine.mjs');
+    const handle = await engine.runEngine(store, normalizedInput, options);
+    return {
+      started: handle.started,
+      stop: (reason = 'requested') => handle.stop(reason),
+      completion: handle.completion.then((data) => createResult('runEngine', instanceId, null, data), (error) => createResult('runEngine', instanceId, null, null, getError(error))).finally(() => { if (ownsStore) store.close(); }),
+    };
+  } catch (error) {
+    if (ownsStore) store.close();
+    throw error;
+  }
+}
+
+export const runEngine = startEngine;
+export const generateId = (input = {}) => execute('generateId', input);
+export const getSchema = (input = {}) => execute('getSchema', input);
+export const resolveContext = (input = {}, options = {}) => execute('resolveContext', input, {}, options);
+export const getVersion = (input = {}) => execute('getVersion', input);
+export const createInstance = (input, options = {}) => execute('createInstance', input, {}, options);
+export const getInstance = (context, input = {}) => execute('getInstance', input, context);
+export const setInstanceSettings = (context, input) => execute('setInstanceSettings', input, context);
+export const getMutationStatus = (context, input) => execute('getMutationStatus', input, context);
+export const createInbox = (context, input) => execute('createInbox', input, context);
+export const getInbox = (context, input) => execute('getInbox', input, context);
+export const listInboxes = (context, input = {}) => execute('listInboxes', input, context);
+export const sendMessage = (context, input) => execute('sendMessage', input, context);
+export const getSendStatus = (context, input) => execute('getSendStatus', input, context);
+export const listMessages = (context, input) => execute('listMessages', input, context);
+export const getMessage = (context, input) => execute('getMessage', input, context);
+export const resolveReply = (context, input) => execute('resolveReply', input, context);
+export const setReadState = (context, input) => execute('setReadState', input, context);
+export const setPlacement = (context, input) => execute('setPlacement', input, context);
+export const deleteMessages = (context, input) => execute('deleteMessages', input, context);
+export const setNotificationMode = (context, input) => execute('setNotificationMode', input, context);
+export const setFocus = (context, input) => execute('setFocus', input, context);
+export const getRoute = (context, input) => execute('getRoute', input, context);
+export const configureRoute = (context, input) => execute('configureRoute', input, context);
+export const setRouteEnabled = (context, input) => execute('setRouteEnabled', input, context);
+export const retryNotifications = (context, input) => execute('retryNotifications', input, context);
+export const getNotificationStatus = (context, input) => execute('getNotificationStatus', input, context);
+export const listNotificationAttempts = (context, input) => execute('listNotificationAttempts', input, context);
+export const getEngineStatus = (context, input = {}) => execute('getEngineStatus', input, context);
+export const stepEngine = (context, input) => execute('stepEngine', input, context);
+
+function getNow(options) {
+  const now = typeof options.clock === 'function' ? options.clock() : options.clock?.now?.() ?? Date.now();
+  return new Date(now).toISOString();
+}
+
+function validateContext(context, operation) {
+  if (context?.read && context?.transact) return;
+  if (!context || typeof context !== 'object') fail('INVALID_INPUT', 'Explicit instance context must be an object.');
+  const deadlineMs = context.deadlineMs;
+  if (operation === 'runEngine' && deadlineMs !== undefined) fail('INVALID_INPUT', 'A foreground engine has no bounded call deadline.');
+  if (deadlineMs !== undefined && (!Number.isInteger(deadlineMs) || deadlineMs < 100 || deadlineMs > (operation === 'stepEngine' ? 600000 : 300000))) fail('INVALID_INPUT', 'Invalid call deadline.');
+}

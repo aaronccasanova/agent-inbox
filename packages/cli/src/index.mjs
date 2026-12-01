@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+import * as fs from "node:fs";
+
+import * as core from "@agent-inbox/core";
+
+import { getExitCode } from "./get-exit-code.mjs";
+import { buildInput, commands, createInputError, parseArguments } from "./parse-arguments.mjs";
+
+const contextFreeOperations = new Set(["generateId", "getVersion", "getSchema", "resolveContext", "createInstance"]);
+
+await main();
+
+async function main() {
+  let operation = "unknown";
+  let context = null;
+  let input = {};
+  let outputFailed = false;
+
+  process.stdout.on("error", () => {
+    outputFailed = true;
+    process.exitCode = 4;
+  });
+
+  try {
+    const parsedArguments = parseArguments(process.argv.slice(2));
+
+    if (parsedArguments.help) {
+      process.stdout.write(renderHelp(parsedArguments.commandName));
+      return;
+    }
+
+    operation = parsedArguments.operation;
+    context = core.resolveClientContext(parsedArguments.selectors, { operation });
+    input = await buildInput(parsedArguments, context, { inspectionExecutableFilePath: fs.realpathSync(process.argv[1]) });
+
+    if (operation === "resolveContext") {
+      const resolvedContext = core.resolveClientContext(input, { operation });
+
+      writeResult({ version: 1, operation, instanceId: null, requestId: null, ok: true, data: resolvedContext, error: null, replayed: false }, resolvedContext.format);
+      process.exitCode = 0;
+      return;
+    }
+
+    const invalidDiagnostics = contextFreeOperations.has(operation) ? context.diagnostics.filter((diagnostic) => ["INVALID_INPUT", "CONFIG_INVALID"].includes(diagnostic.code)) : context.diagnostics;
+
+    if (invalidDiagnostics.length) throw Object.assign(createInputError(invalidDiagnostics[0].message), { code: invalidDiagnostics[0].code });
+
+    if (operation === "runEngine") {
+      await runEngine(input, context);
+      return;
+    }
+
+    const result = await core.execute(operation, input, context);
+
+    writeResult(result, context.format);
+    process.exitCode = outputFailed ? 4 : getExitCode(result);
+  } catch (error) {
+    const result = {
+      version: 1,
+      operation: error.operation ?? operation,
+      instanceId: context?.instanceId ?? null,
+      requestId: input.requestId ?? null,
+      ok: false,
+      data: null,
+      error: {
+        code: error.code ?? "INTERNAL_ERROR",
+        message: ["ENOENT", "EACCES", "EISDIR"].includes(error.code) ? "An input file could not be read." : error.message,
+        retryable: error.retryable ?? false,
+        outcome: error.outcome ?? "noEffect",
+        details: error.details ?? {},
+      },
+      replayed: false,
+    };
+
+    if (["ENOENT", "EACCES", "EISDIR"].includes(result.error.code)) result.error.code = "INVALID_INPUT";
+
+    writeResult(result, context?.format ?? "json");
+    process.exitCode = outputFailed ? 4 : getExitCode(result);
+  }
+}
+
+async function runEngine(input, context) {
+  const engineHandle = await core.startEngine({ instanceManifestFilePath: context.instanceManifestFilePath }, input);
+  const startedResult = { version: 1, operation: "runEngine", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "started", engineObservation: engineHandle.started }, error: null, replayed: false };
+  const stopOnSignal = () => engineHandle.stop("signal");
+
+  process.once("SIGINT", stopOnSignal);
+  process.once("SIGTERM", stopOnSignal);
+  writeResult(startedResult, context.format);
+
+  try {
+    const result = await engineHandle.completion;
+
+    writeResult(result, context.format);
+    process.exitCode = getExitCode(result);
+  } finally {
+    process.removeListener("SIGINT", stopOnSignal);
+    process.removeListener("SIGTERM", stopOnSignal);
+  }
+}
+
+
+function writeResult(result, format) {
+  if (format === "text") {
+    process.stdout.write(`${result.operation}: ${result.ok ? "ok" : result.error.code}\n${JSON.stringify(result.ok ? result.data : result.error, null, 2)}\n`);
+    return;
+  }
+
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
+function renderHelp(commandName) {
+  const commandEntries = Object.entries(commands).filter(([name]) => !commandName || name === commandName || name.startsWith(`${commandName} `));
+  const commandLines = commandEntries.map(([name, command]) => `  ${name.padEnd(30)} ${command.operation}`).join("\n");
+
+  return `Agent Inbox: durable addressed messages and explicit notification controls.\n\nUsage: agent-inbox <command> [flags]\n\n${commandLines}\n\nGlobal context flags:\n  --instance <absolute manifest path>  --inbox <ID>\n  --config <absolute client JSON path> --format json|text\n  --deadline-ms <integer>             --help\n\nEvery command accepts lossless operation JSON:\n  agent-inbox message send --instance /absolute/instance.json --input @/absolute/send.json\n  agent-inbox message send --instance /absolute/instance.json --input - < send.json\n\nDo not combine --input with operation-specific convenience flags. Global flags\nmay accompany JSON. An explicit --inbox must agree with an inbox in JSON.\nFixed aliases reject contradictory values. Engine commands use this executable\nfor notice inspection unless --inspection-cli or JSON selects another absolute\nexecutable. An explicit override and JSON must agree.\n\nCommon flags:\n  --message-id <ID> (repeat for selected mutations) --request-id <ID>\n  --inbox-id <ID> (creation) --to <ID> (repeat) --from <ID> | --no-sender\n  --reply-to <ID> --in-reply-to <ID> --quiet --bypass-focus\n  --text <literal> | --text-file <path|-> | --body-json <JSON> | --body-file <path|->\n  --read-state any|unread|read --placement inbox|archived|any\n  --notice-id <ID> --limit <integer> --cursor <opaque cursor>\n  --scope inbox|messages --until <absolute timestamp>\n  --enabled true|false --allow-bypass true|false --max-attempts <integer>\n\nConfiguration and conditional revisions are fully accessible through --input.\nUse schema get --operation <API name> for closed request and result schemas.\n\nContext precedence: explicit flags, AGENT_INBOX_* environment, explicitly selected\nclient configuration, defaults. There is no implicit directory search. Set each\nagent's default inbox deliberately. Only convenience sends inherit it as sender;\nJSON input with an omitted sender remains senderless. Recipients are explicit.\n\nPrepare IDs before mutation with id generate. Reuse the same message/request ID\nand exact intent after uncertainty. A new ID means a new operation. List/get do\nnot mark read. Use message mark-read explicitly. Archive, read state, item and\ninbox notification modes, and focus are independent. Notification submission\ndoes not prove receipt; notices can repeat. Notice-scoped listings never silently\nfall back to the full inbox when membership is unavailable.\n\nDefault output: one JSON result envelope, diagnostics on stderr. Exit codes:\n  0 success, 2 invalid/refused, 3 partial send, 4 unresolved, 5 operational failure.\nengine run writes started/stopped envelopes and stops gracefully on SIGINT/SIGTERM.\nIt has no client deadline. Ordinary calls default to 30000 ms (100-300000).\nengine step defaults to 60000 ms (100-600000), and never waits for future work.\n`;
+}
