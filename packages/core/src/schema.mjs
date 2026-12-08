@@ -72,7 +72,7 @@ export const operationSchemas = {
   setRouteEnabled: [object({ ...request, inboxId: identifier, enabled: boolean }, ['requestId', 'inboxId', 'enabled']), receipt],
   retryNotifications: [object({ ...request, inboxId: identifier }, ['requestId', 'inboxId']), receipt],
   getNotificationStatus: [object({ inboxId: identifier, messageIds: ids }, ['inboxId']), notificationStatus],
-  listNotificationAttempts: [object({ inboxId: identifier, ...pageInput }, ['inboxId']), page(attempt, { earliestRetainedPosition: nullable(decimal), historyTruncated: boolean })],
+  listNotificationAttempts: [object({ inboxId: identifier, messageId: identifier, ...pageInput }, ['inboxId']), page(attempt, { earliestRetainedPosition: nullable(decimal), historyTruncated: boolean })],
   getEngineStatus: [object({}), observation],
   runEngine: [object({ inspectionExecutableFilePath: absolutePath }), { anyOf: [object({ event: enumeration('started'), engineObservation: observation }), object({ event: enumeration('stopped'), engineObservation: observation, reason: enumeration('requested', 'signal', 'failure'), uncertainAttemptIds: array(identifier) })] }],
   stepEngine: [object({ inspectionExecutableFilePath: absolutePath, maxAttempts: { type: 'integer', minimum: 1, maximum: 256 } }, ['inspectionExecutableFilePath']), object({ reconciled: boolean, attemptsStarted: { type: 'integer', minimum: 0 }, attemptsSettled: { type: 'integer', minimum: 0 }, uncertainAttemptIds: array(identifier), remainingDue: nullable(boolean), nextEvaluationAt: nullable(timestamp), stoppedReason: enumeration('idle', 'waiting', 'attemptLimit', 'budget'), engineObservation: observation })],

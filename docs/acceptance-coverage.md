@@ -1,6 +1,6 @@
 # Acceptance assertion map
 
-This maps all 150 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence. Source/test links refer to the source checkout at the revision recorded in the validation report. Standalone snapshots contain built runtime and documentation and do not include those source/test files.
+This maps all 155 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence. Source/test links refer to the source checkout at the revision recorded in the validation report. Standalone snapshots contain built runtime and documentation and do not include those source/test files.
 
 This document inventories assertions. Passing runs, revision, platform, filesystem, timing measurements, and capacity measurements belong in the release verification report. An assertion covering one fault model does not prove every hardware failure, network filesystem, or harness integration. No power-loss test or live model/terminal integration is claimed.
 
@@ -33,7 +33,7 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | A08 | [O01](../packages/core/test/operations.test.mjs#L18) | Duplicate recipient IDs produce one accepted position and item. |
 | A09 | [O24](../packages/core/test/operations.test.mjs#L711) | Inventory pagination captures a bound. Later inbox registration stays out of the captured announcement. |
 | A10 | [O27](../packages/core/test/operations.test.mjs#L794) | Two SQLite locations use identical inbox/message IDs and preserve independent content and deletion. |
-| A11 | [C06](../packages/cli/test/cli.test.mjs#L225), [C14](../packages/cli/test/cli.test.mjs#L438) | An invalid explicit selector returns an error even with a valid configured selection. No fallback creation occurs. |
+| A11 | [C06](../packages/cli/test/cli.test.mjs#L230), [C14](../packages/cli/test/cli.test.mjs#L564) | An invalid explicit selector returns an error even with a valid configured selection. No fallback creation occurs. |
 | A12 | [O05](../packages/core/test/operations.test.mjs#L111), [O25](../packages/core/test/operations.test.mjs#L729) | One explicit instance context reads/mutates multiple inboxes. There is no terminal-binding or role test double. |
 
 ## Sending, identity, and replies
@@ -55,10 +55,10 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | S13 | [O04](../packages/core/test/operations.test.mjs#L80) | Tightened limits preserve accepted recipients and leave unresolved recipients with explicit `LIMIT_EXCEEDED` evidence. |
 | S14 | [O06](../packages/core/test/operations.test.mjs#L140), [J01](../tests/json-schema.test.mjs#L10) | Recipient order, object order, number spelling, and negative zero preserve canonical intent. |
 | S15 | [O06](../packages/core/test/operations.test.mjs#L140), [J01](../tests/json-schema.test.mjs#L10) | Body array, reply route, and bypass changes conflict. Canonical Unicode inequality is tested separately at the digest boundary. |
-| S16 | [J01](../tests/json-schema.test.mjs#L10), [J03](../tests/json-schema.test.mjs#L37), [O04](../packages/core/test/operations.test.mjs#L80), [C08](../packages/cli/test/cli.test.mjs#L294), [F09](../packages/core/test/foundation-review.test.mjs#L217) | Strict JSON/API values, unsafe numbers, malformed envelopes, quiet+bypass, and oversized new bodies fail before acceptance. |
+| S16 | [J01](../tests/json-schema.test.mjs#L10), [J03](../tests/json-schema.test.mjs#L37), [O04](../packages/core/test/operations.test.mjs#L80), [C08](../packages/cli/test/cli.test.mjs#L299), [F09](../packages/core/test/foundation-review.test.mjs#L217) | Strict JSON/API values, unsafe numbers, malformed envelopes, quiet+bypass, and oversized new bodies fail before acceptance. |
 | S17 | [O06](../packages/core/test/operations.test.mjs#L140), [J01](../tests/json-schema.test.mjs#L10) | Negative zero and zero have identical digests and accepted replay results. |
 | S18 | [O25](../packages/core/test/operations.test.mjs#L729) | Identical content under distinct IDs yields separately retained messages. |
-| S19 | [O07](../packages/core/test/operations.test.mjs#L164), [C15](../packages/cli/test/cli.test.mjs#L464) | Explicit return destination wins over sender, sender is fallback, and senderless messages have no inferred return route. |
+| S19 | [O07](../packages/core/test/operations.test.mjs#L164), [C15](../packages/cli/test/cli.test.mjs#L590) | Explicit return destination wins over sender, sender is fallback, and senderless messages have no inferred return route. |
 | S20 | [O07](../packages/core/test/operations.test.mjs#L164) | `NO_REPLY_DESTINATION` is explicit and creates no reply. |
 | S21 | [O25](../packages/core/test/operations.test.mjs#L729) | Deleting an original copy leaves its reply and the other original recipient copy retrievable. |
 | S22 | [O07](../packages/core/test/operations.test.mjs#L164) | A reply targeting an unknown declared return inbox receives ordinary recipient rejection. |
@@ -75,7 +75,7 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | I04 | [O05](../packages/core/test/operations.test.mjs#L111) | Deleting a selected recipient leaves another copy intact and no public undelete path is exposed. |
 | I05 | [P03](../tests/persistence.test.mjs#L47) | Independent concurrent read and placement writes both survive. |
 | I06 | [P10](../tests/persistence.test.mjs#L161) | Competing same-field mutations produce a definite receipt revision order matching retained state. |
-| I07 | [O21](../packages/core/test/operations.test.mjs#L581), [C09](../packages/cli/test/cli.test.mjs#L309) | Old mark-unread/read receipts replay without applying their state after a newer mutation. |
+| I07 | [O21](../packages/core/test/operations.test.mjs#L581), [C09](../packages/cli/test/cli.test.mjs#L314) | Old mark-unread/read receipts replay without applying their state after a newer mutation. |
 | I08 | [O21](../packages/core/test/operations.test.mjs#L581), [O22](../packages/core/test/operations.test.mjs#L633), [O28](../packages/core/test/operations.test.mjs#L810) | Old suppression, focus, route configuration, and instance settings receipts cannot restore obsolete state. |
 | I09 | [O21](../packages/core/test/operations.test.mjs#L581) | Changed values and changed selected IDs under one request ID both conflict without alternate effects. |
 | I10 | [O09](../packages/core/test/operations.test.mjs#L215), [O22](../packages/core/test/operations.test.mjs#L633) | Stale revisions fail before changes. Durable terminal failures replay even once the requested revision exists. |
@@ -98,7 +98,7 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | L06 | [O14](../packages/core/test/operations.test.mjs#L376), [O18](../packages/core/test/operations.test.mjs#L508) | Cursor scope, instance secret, filters, explicit limit, tampering, and lowered maximum all fail explicitly when incompatible. |
 | L07 | [O14](../packages/core/test/operations.test.mjs#L376) | Large body content is absent from metadata pages. Requested page bounds are enforced. |
 | L08 | [E28](../packages/core/test/engine.test.mjs#L739) | Pruning between attempt pages reports `historyTruncated` and a terminal retained-history boundary. |
-| L09 | [O15](../packages/core/test/operations.test.mjs#L409), [E03](../packages/core/test/engine.test.mjs#L115), [C11](../packages/cli/test/cli.test.mjs#L374) | Exact notice membership excludes 150 quiet items, ordinary work, old not-due bypass, and later arrivals. CLI cue execution is also tested. |
+| L09 | [O15](../packages/core/test/operations.test.mjs#L409), [E03](../packages/core/test/engine.test.mjs#L115), [C11](../packages/cli/test/cli.test.mjs#L379) | Exact notice membership excludes 150 quiet items, ordinary work, old not-due bypass, and later arrivals. CLI cue execution is also tested. |
 | L10 | [E03](../packages/core/test/engine.test.mjs#L115) | After submission advances due time, notice inspection still returns covered members. |
 | L11 | [O16](../packages/core/test/operations.test.mjs#L433) | Read/archive/suppress/rearm changes remain visible through current metadata without applying old generation progress. |
 | L12 | [O16](../packages/core/test/operations.test.mjs#L433), [E03](../packages/core/test/engine.test.mjs#L115) | Deleting all covered items returns an empty valid page while historical `coveredCount` remains. |
@@ -106,12 +106,17 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | L14 | [O17](../packages/core/test/operations.test.mjs#L468) | Configured default page size and explicit larger size paginate exact coverage, inherit notice selection, and preserve the captured maximum. |
 | L15 | [O17](../packages/core/test/operations.test.mjs#L468) | Coverage pruning before an otherwise empty final page raises `NOTICE_UNAVAILABLE` instead of false completion. |
 | L16 | [E24](../packages/core/test/engine.test.mjs#L597), [Q01](../tests/engine-process.test.mjs#L12) | Active action replacement, settled reopen, process restart, and count pruning preserve or remove exact membership with its attempt record. |
+| L17 | [H01](../packages/core/test/notification-history.test.mjs#L16), [H02](../packages/core/test/notification-history.test.mjs#L75), [H04](../packages/core/test/notification-history.test.mjs#L187) | Real engine admissions capture multiple members and exclude later arrivals and interleaved nonmembers. Active/settled history survives state changes, rearming, and route replacement. |
+| L18 | [H02](../packages/core/test/notification-history.test.mjs#L75), [H03](../packages/core/test/notification-history.test.mjs#L165) | Deleted-message attempts remain queryable after reopening SQLite. Unknown IDs and another inbox return ordinary empty pages without bodies. |
+| L19 | [H04](../packages/core/test/notification-history.test.mjs#L187), [H05](../packages/core/test/notification-history.test.mjs#L226), [C16](../packages/cli/test/cli.test.mjs#L426) | Cursor-only and explicit-same continuations agree. Changed/added selectors fail CURSOR_INVALID. Empty intermediate pages progress and exclude new admissions. Unfiltered cursors retain the original empty-filter shape. |
+| L20 | [H06](../packages/core/test/notification-history.test.mjs#L250) | Global earliest position differs from the first match. Pruning during a filtered scan preserves the old bound while reporting the new inbox-wide boundary and truncation on empty/terminal pages. |
+| L21 | [C16](../packages/cli/test/cli.test.mjs#L426), [C17](../packages/cli/test/cli.test.mjs#L517), [C05](../packages/cli/test/cli.test.mjs#L195), [C12](../packages/cli/test/cli.test.mjs#L542) | Convenience flags, JSON, and API return equivalent attempts. Published schema/help expose one optional identifier. Duplicate, mixed, null, malformed, and array inputs fail. Existing selected mutations/status still accept repeated IDs. |
 
 ## Notification controls
 
 | Scenario | Tests | Asserted behavior and evidence boundary |
 | --- | --- | --- |
-| N01 | [O21](../packages/core/test/operations.test.mjs#L581), [C10](../packages/cli/test/cli.test.mjs#L339) | Inbox operations work without a route/engine. Starting an empty engine does not create a route. |
+| N01 | [O21](../packages/core/test/operations.test.mjs#L581), [C10](../packages/cli/test/cli.test.mjs#L344) | Inbox operations work without a route/engine. Starting an empty engine does not create a route. |
 | N02 | [O19](../packages/core/test/operations.test.mjs#L522), [E26](../packages/core/test/engine.test.mjs#L686) | New configuration is disabled. A disabled route with existing work admits no attempt. |
 | N03 | [E26](../packages/core/test/engine.test.mjs#L686) | Enabling a route with existing ordinary and quiet items admits only eligible work. |
 | N04 | [E26](../packages/core/test/engine.test.mjs#L686), [O11](../packages/core/test/operations.test.mjs#L269) | Quiet items remain unread/suppressed. Only ordinary work is notified and quiet-only remaining work admits nothing. |
@@ -128,7 +133,7 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | N15 | [O12](../packages/core/test/operations.test.mjs#L312) | Read/unread while archived preserves generation until restoration. |
 | N16 | [E26](../packages/core/test/engine.test.mjs#L686) | Deleting an item during its action leaves a tombstone after success. Subsequent steps do not recreate or notify it. |
 | N17 | [E07](../packages/core/test/engine.test.mjs#L216), [O22](../packages/core/test/operations.test.mjs#L633) | Focused, bypass-blocked combinations are ineligible. Retained content stays available through explicit reads. |
-| N18 | [E03](../packages/core/test/engine.test.mjs#L115), [O15](../packages/core/test/operations.test.mjs#L409), [C11](../packages/cli/test/cli.test.mjs#L374) | The full 150-item focused-backlog case has one due bypass member. Actual supplied CLI inspection returns its membership without reading it. |
+| N18 | [E03](../packages/core/test/engine.test.mjs#L115), [O15](../packages/core/test/operations.test.mjs#L409), [C11](../packages/cli/test/cli.test.mjs#L379) | The full 150-item focused-backlog case has one due bypass member. Actual supplied CLI inspection returns its membership without reading it. |
 | N19 | [E07](../packages/core/test/engine.test.mjs#L216), [E02](../packages/core/test/engine.test.mjs#L90) | 576 eligibility/enablement combinations cover focus bypass against controls. Separate durable route cooldown tests gate all work. |
 | N20 | [E26](../packages/core/test/engine.test.mjs#L686) | Focus release with no due eligible work admits no notice. |
 | N21 | [E02](../packages/core/test/engine.test.mjs#L90) | Focus toggles during failure cooldown do not admit early despite due arrivals. |
@@ -181,7 +186,7 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | R11 | [E16](../packages/core/test/engine.test.mjs#L415) | Injected result-store failure after invocation leaves the attempt unsettled and returns unknown, with no false repeat advancement. |
 | R12 | [E17](../packages/core/test/engine.test.mjs#L460), [E18](../packages/core/test/engine.test.mjs#L473) | Forward clock jump expires ownership safely. Backward jump cannot extend an action's monotonic execution bound. |
 | R13 | [Q01](../tests/engine-process.test.mjs#L12), [E09](../packages/core/test/engine.test.mjs#L271) | Crash recovery persists one floor, keeps ordinary scheduling progress, and does not reroll the floor across later steps. |
-| R14 | [E29](../packages/core/test/engine.test.mjs#L796), [D08](../packages/core/test/delivery.test.mjs#L87), [Q01](../tests/engine-process.test.mjs#L12), [C10](../packages/cli/test/cli.test.mjs#L339) | Graceful stop during a hanging action is bounded and keeps uncertain work. Cancellation evidence and real forced termination are tested separately. |
+| R14 | [E29](../packages/core/test/engine.test.mjs#L796), [D08](../packages/core/test/delivery.test.mjs#L87), [Q01](../tests/engine-process.test.mjs#L12), [C10](../packages/cli/test/cli.test.mjs#L344) | Graceful stop during a hanging action is bounded and keeps uncertain work. Cancellation evidence and real forced termination are tested separately. |
 | R15 | [P05](../tests/persistence.test.mjs#L83), [P01](../tests/persistence.test.mjs#L14) | Newer schema refuses to open without file mutation. Mismatched stored/manifest identity fails explicitly. |
 | R16 | [Q03](../tests/engine-process.test.mjs#L60) | A deliberate older SQLite backup loses later send/item history while retaining saved controls. This is rollback evidence, not restart durability. |
 | R17 | [Q01](../tests/engine-process.test.mjs#L12) | Repeated separate worker processes wait, then progress after one durable recovery floor. Clean step behavior is independently tested. |
@@ -191,22 +196,22 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | Scenario | Tests | Asserted behavior and evidence boundary |
 | --- | --- | --- |
 | C01 | [C01](../packages/cli/test/cli.test.mjs#L18), [J02](../tests/json-schema.test.mjs#L22) | All 30 required operations have schemas and CLI mappings. Every bounded mapping dispatches to its operation. |
-| C02 | [C02](../packages/cli/test/cli.test.mjs#L41), [C10](../packages/cli/test/cli.test.mjs#L339) | All 29 bounded successful inputs have CLI/API data parity after normalizing observations. Foreground lifecycle is checked separately. |
-| C03 | [C03](../packages/cli/test/cli.test.mjs#L121), [C08](../packages/cli/test/cli.test.mjs#L294), [C15](../packages/cli/test/cli.test.mjs#L464), [C04](../packages/cli/test/cli.test.mjs#L167) | UTF-8 text files, structured stdin, whitespace/quotes, and raw malformed bytes are tested. Absolute complete-operation and JSON body files with spaces preserve structured content and literal values. |
+| C02 | [C02](../packages/cli/test/cli.test.mjs#L41), [C10](../packages/cli/test/cli.test.mjs#L344) | All 29 bounded successful inputs have CLI/API data parity after normalizing observations. Foreground lifecycle is checked separately. |
+| C03 | [C03](../packages/cli/test/cli.test.mjs#L121), [C08](../packages/cli/test/cli.test.mjs#L299), [C15](../packages/cli/test/cli.test.mjs#L590), [C04](../packages/cli/test/cli.test.mjs#L167) | UTF-8 text files, structured stdin, whitespace/quotes, and raw malformed bytes are tested. Absolute complete-operation and JSON body files with spaces preserve structured content and literal values. |
 | C04 | [C05](../packages/cli/test/cli.test.mjs#L195) | Mixed JSON/convenience flags, mismatched inbox selectors, and contradictory aliases fail before mutation. |
-| C05 | [C06](../packages/cli/test/cli.test.mjs#L225), [C14](../packages/cli/test/cli.test.mjs#L438), [F04](../packages/core/test/foundation-review.test.mjs#L89), [F07](../packages/core/test/foundation-review.test.mjs#L166), [F08](../packages/core/test/foundation-review.test.mjs#L189) | Explicit/environment/client-config/default tiers and operation-specific deadline ranges are asserted. Malformed explicit selectors never fall back. |
-| C06 | [C03](../packages/cli/test/cli.test.mjs#L121), [C15](../packages/cli/test/cli.test.mjs#L464) | Convenience default sender, `--from`, `--no-sender`, omitted JSON sender, and explicit null sender preserve their distinct behavior. |
+| C05 | [C06](../packages/cli/test/cli.test.mjs#L230), [C14](../packages/cli/test/cli.test.mjs#L564), [F04](../packages/core/test/foundation-review.test.mjs#L89), [F07](../packages/core/test/foundation-review.test.mjs#L166), [F08](../packages/core/test/foundation-review.test.mjs#L189) | Explicit/environment/client-config/default tiers and operation-specific deadline ranges are asserted. Malformed explicit selectors never fall back. |
+| C06 | [C03](../packages/cli/test/cli.test.mjs#L121), [C15](../packages/cli/test/cli.test.mjs#L590) | Convenience default sender, `--from`, `--no-sender`, omitted JSON sender, and explicit null sender preserve their distinct behavior. |
 | C07 | [C03](../packages/cli/test/cli.test.mjs#L121), [C01](../packages/cli/test/cli.test.mjs#L18) | Bounded CLI calls parse as one JSON envelope. List output is explicitly one line with metadata only. |
-| C08 | [C07](../packages/cli/test/cli.test.mjs#L277), [C13](../packages/cli/test/cli.test.mjs#L428), [O03](../packages/core/test/operations.test.mjs#L52) | Real CLI partial/rejected exits preserve recipients. Unresolved/unknown exit 4 uses the same tested output classifier plus API-boundary unresolved injection. No production fault flag is shipped. |
+| C08 | [C07](../packages/cli/test/cli.test.mjs#L282), [C13](../packages/cli/test/cli.test.mjs#L554), [O03](../packages/core/test/operations.test.mjs#L52) | Real CLI partial/rejected exits preserve recipients. Unresolved/unknown exit 4 uses the same tested output classifier plus API-boundary unresolved injection. No production fault flag is shipped. |
 | C09 | [P07](../tests/persistence.test.mjs#L111) | Closing stdout after a committed mutation fails the process output while replay recovers its durable receipt. |
-| C10 | [C06](../packages/cli/test/cli.test.mjs#L225), [C01](../packages/cli/test/cli.test.mjs#L18) | Schema/version/context work without engine execution. Invalid config is reported read-only. |
-| C11 | [C10](../packages/cli/test/cli.test.mjs#L339) | Foreground start/stop does not create or enable routes. Run rejects a bounded explicit deadline. |
-| C12 | [E08](../packages/core/test/engine.test.mjs#L255), [E18](../packages/core/test/engine.test.mjs#L473), [C11](../packages/cli/test/cli.test.mjs#L374), [Q02](../tests/engine-process.test.mjs#L44) | Insufficient budgets invoke nothing. Hanging actions stay bounded. Another live owner yields `ENGINE_BUSY`. |
+| C10 | [C06](../packages/cli/test/cli.test.mjs#L230), [C01](../packages/cli/test/cli.test.mjs#L18) | Schema/version/context work without engine execution. Invalid config is reported read-only. |
+| C11 | [C10](../packages/cli/test/cli.test.mjs#L344) | Foreground start/stop does not create or enable routes. Run rejects a bounded explicit deadline. |
+| C12 | [E08](../packages/core/test/engine.test.mjs#L255), [E18](../packages/core/test/engine.test.mjs#L473), [C11](../packages/cli/test/cli.test.mjs#L379), [Q02](../tests/engine-process.test.mjs#L44) | Insufficient budgets invoke nothing. Hanging actions stay bounded. Another live owner yields `ENGINE_BUSY`. |
 | C13 | [E11](../packages/core/test/engine.test.mjs#L322), [E07](../packages/core/test/engine.test.mjs#L216), [E28](../packages/core/test/engine.test.mjs#L739) | Status separates controls/route/engine and explicit missing items. Current backend completes scans and returns real counts. No unavailable-count branch is fabricated. |
 | C14 | [O19](../packages/core/test/operations.test.mjs#L522), [D04](../packages/core/test/delivery.test.mjs#L45), [O05](../packages/core/test/operations.test.mjs#L111) | Route values and output diagnostics redact explicit secrets. No body appears in status/receipt/metadata. Intentional `getMessage` remains the content endpoint. |
 | C15 | [D07](../packages/core/test/delivery.test.mjs#L77), [C03](../packages/cli/test/cli.test.mjs#L121) | Hostile-looking text is literal in argv, environment, and stdin. No shell is implicitly involved. |
 | C16 | [E24](../packages/core/test/engine.test.mjs#L597), [E28](../packages/core/test/engine.test.mjs#L739) | Detailed history/membership pruning preserves send identities, receipts, active state, and latest block evidence after repair. Route and notification status expose that evidence with matching typed schemas. |
-| C17 | [C15](../packages/cli/test/cli.test.mjs#L464), [C09](../packages/cli/test/cli.test.mjs#L309), [C11](../packages/cli/test/cli.test.mjs#L374) | A CLI-only first-use scenario creates instance/inboxes, discovers IDs, sends, controls modes, configures routes, and retries. Companion CLI flows cover lifecycle and inspection. |
+| C17 | [C15](../packages/cli/test/cli.test.mjs#L590), [C09](../packages/cli/test/cli.test.mjs#L314), [C11](../packages/cli/test/cli.test.mjs#L379) | A CLI-only first-use scenario creates instance/inboxes, discovers IDs, sends, controls modes, configures routes, and retries. Companion CLI flows cover lifecycle and inspection. |
 | C18 | [E13](../packages/core/test/engine.test.mjs#L358), [E08](../packages/core/test/engine.test.mjs#L255) | Maximum action deadline fits maximum step budget. Insufficient budget admits nothing and preserves work. |
 
 ## Test catalog
@@ -313,16 +318,24 @@ The process-crash template Q01 expands to `afterAdmissionCommit`, `beforeInvocat
 | C03 | `C02/C03/C06/C07: lossless JSON, text, default sender, and explicit senderless sends` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L121) |
 | C04 | `C03: absolute operation and JSON body files preserve structured content and literal paths` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L167) |
 | C05 | `C04: unknown flags, mixed input, contradictory aliases, and mismatched inboxes fail before mutation` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L195) |
-| C06 | `C05/C10: context precedence is explicit, closed, validated, and read-only` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L225) |
-| C07 | `C08: rejected and partial sends preserve recipient outcomes and exit classes` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L277) |
-| C08 | `C03: strict JSON and raw UTF-8 reject malformed input without silent replacement` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L294) |
-| C09 | `C17: canonical control workflow, alias semantics, and stable request replay` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L309) |
-| C10 | `C11: engine run emits lifecycle envelopes and handles SIGTERM without enabling routes` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L339) |
-| C11 | `C12/C17/N18: CLI route setup, bounded step, and executable notice-scoped inspection` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L374) |
-| C12 | `Parser rejects repeated scalar flags and preserves literal values` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L421) |
-| C13 | `C08: exit classification preserves unresolved, unknown, partial, and operational evidence` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L428) |
-| C14 | `C05: all context tiers and operation-specific deadline ranges remain explicit` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L438) |
-| C15 | `C17/C06: first use through CLI only, explicit sender choices, and independent controls` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L464) |
+| C06 | `C05/C10: context precedence is explicit, closed, validated, and read-only` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L230) |
+| C07 | `C08: rejected and partial sends preserve recipient outcomes and exit classes` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L282) |
+| C08 | `C03: strict JSON and raw UTF-8 reject malformed input without silent replacement` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L299) |
+| C09 | `C17: canonical control workflow, alias semantics, and stable request replay` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L314) |
+| C10 | `C11: engine run emits lifecycle envelopes and handles SIGTERM without enabling routes` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L344) |
+| C11 | `C12/C17/N18: CLI route setup, bounded step, and executable notice-scoped inspection` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L379) |
+| C12 | `Parser rejects repeated scalar flags and preserves literal values` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L542) |
+| C13 | `C08: exit classification preserves unresolved, unknown, partial, and operational evidence` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L554) |
+| C14 | `C05: all context tiers and operation-specific deadline ranges remain explicit` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L564) |
+| C15 | `C17/C06: first use through CLI only, explicit sender choices, and independent controls` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L590) |
+| H01 | `Message history uses exact admission membership and excludes a later arrival` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L16) |
+| H02 | `Filtered history retains active and settled attempts across generations, route replacement, deletion, and reopen` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L75) |
+| H03 | `Unknown message IDs and IDs without coverage in the selected inbox return ordinary empty history` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L165) |
+| H04 | `Filtered cursors inherit message ID, reject changes, preserve empty scan pages, and exclude new attempts` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L187) |
+| H05 | `Unfiltered cursors retain their legacy empty-filter shape and reject adding a message filter` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L226) |
+| H06 | `Filtered history reports inbox-wide retention boundaries even for empty pages and pruning between pages` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L250) |
+| C16 | `L21: notification attempt message filtering preserves CLI/API parity and cursor scope` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L426) |
+| C17 | `Selected-message commands still accept repeated message IDs` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L517) |
 
 ## Remaining evidence boundaries
 

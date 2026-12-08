@@ -1,6 +1,6 @@
 # Agent Inbox first-version acceptance criteria
 
-This is the normative verification appendix to draft revision 2 of the [first-version specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 contain 150 required future core acceptance scenarios. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to draft revision 3 of the [first-version specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 contain 155 required core acceptance scenarios. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -97,6 +97,11 @@ Distinguish injected logical faults from actual process termination and durable 
 | L14 | Paginate coverage larger than the page size using configured defaults and per-call limits. | Bounded acceptance-order scan with no duplicate positions, correct maximum member bound, and forward progress. Cursor binds notice ID and inherits omitted selector. Invalid limits/mismatches fail explicitly. |
 | L15 | Prune coverage between pages, including before an otherwise empty terminal page. | NOTICE_UNAVAILABLE rather than partial reconstruction, silent broadening, or false completion. |
 | L16 | Restart engine or replace route action before inspecting active and retained settled notices, then exceed history count. | Exact membership survives restart/rebinding. Recent settled coverage remains inspectable across route revisions. Pruning removes old detailed records and membership together without losing required recovery data. |
+| L17 | Filter attempts by one message ID with interleaved nonmatching notices. | Only exact admission members match, including active/settled attempts across route revisions and work generations. Current read/archive/control changes do not change historical matching. |
+| L18 | Delete the selected message, or query an unknown ID or another inbox. | Retained matching attempts remain queryable after deletion without exposing bodies. No retained matches returns an ordinary empty page within the selected inbox. |
+| L19 | Continue a filtered attempt scan with omitted/same/different selectors, or add a selector to an unfiltered cursor. | Omission inherits, explicit agreement succeeds, and disagreements return CURSOR_INVALID. Old unfiltered cursors work. Empty intermediate pages progress, and later admissions stay outside the original upper bound. |
+| L20 | Filter attempt history before/after pruning, including pruning between pages. | earliestRetainedPosition and historyTruncated remain inbox-wide, including empty/terminal pages. Absence does not claim complete history. |
+| L21 | Use message filtering through API, CLI convenience flags, JSON input, help, and schemas. | Equivalent result envelopes and validation. One optional identifier is accepted, repeated convenience selectors are rejected, and existing unfiltered behavior/output shapes remain compatible. |
 
 ## 6. Notification control matrix
 

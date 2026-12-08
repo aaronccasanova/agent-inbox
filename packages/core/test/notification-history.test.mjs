@@ -1,0 +1,371 @@
+import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as test from "node:test";
+
+import { stepEngine } from "../src/engine.mjs";
+import { execute } from "../src/index.mjs";
+import { openStore } from "../src/storage.mjs";
+
+const submitted = { outcome: "submitted", code: null, diagnostic: null, diagnosticTruncated: false };
+const mutationOperations = new Set([
+  "configureRoute", "setRouteEnabled", "setReadState", "setPlacement", "deleteMessages", "setInstanceSettings", "setNotificationMode",
+]);
+
+test.test("Message history uses exact admission membership and excludes a later arrival", async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  await fixture.call("sendMessage", { messageId: "target", recipientInboxIds: ["receiver"], body: "Target message" });
+  await fixture.call("sendMessage", { messageId: "companion", recipientInboxIds: ["receiver"], body: "Covered together" });
+
+  let firstAttemptId;
+
+  await fixture.step(async (_action, notice) => {
+    firstAttemptId = notice.noticeId;
+
+    const activePage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+    assert.deepEqual(activePage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+    assert.equal(activePage.items[0].outcome, null);
+    assert.equal(activePage.items[0].coveredCount, 2);
+
+    await fixture.call("sendMessage", { messageId: "later", recipientInboxIds: ["receiver"], body: "Arrived after admission" });
+
+    const laterPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "later" });
+
+    assert.deepEqual(laterPage.items, []);
+    return { outcome: "temporaryFailure", code: "ENDPOINT_UNAVAILABLE", diagnostic: "Endpoint unavailable" };
+  });
+
+  const unfilteredPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+
+  for (const messageId of ["target", "companion"]) {
+    const settledPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId });
+
+    assert.deepEqual(settledPage.items, unfilteredPage.items);
+    assert.equal(Object.hasOwn(settledPage.items[0], "body"), false);
+    assert.equal(Object.hasOwn(settledPage.items[0], "coverage"), false);
+    assert.deepEqual(settledPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+    assert.equal(settledPage.items[0].outcome, "temporaryFailure");
+    assert.equal(settledPage.items[0].code, "ENDPOINT_UNAVAILABLE");
+    assert.equal(settledPage.items[0].settledAt, "2030-01-01T00:00:00.000Z");
+    assert.equal(settledPage.items[0].coveredCount, 2);
+  }
+
+  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target", "companion"], readState: "read" });
+  fixture.advance(5000);
+  await fixture.step();
+
+  const targetPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+  const laterPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "later" });
+
+  assert.deepEqual(targetPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+  assert.equal(targetPage.items[0].outcome, "temporaryFailure");
+  assert.equal(targetPage.items[0].code, "ENDPOINT_UNAVAILABLE");
+  assert.equal(targetPage.items[0].settledAt, "2030-01-01T00:00:00.000Z");
+  assert.equal(laterPage.items.length, 1);
+  assert.equal(laterPage.items[0].outcome, "submitted");
+  assert.equal(laterPage.items[0].code, null);
+  assert.equal(laterPage.items[0].settledAt, "2030-01-01T00:00:05.000Z");
+  assert.equal(laterPage.items[0].position, "2");
+  assert.notEqual(laterPage.items[0].attemptId, firstAttemptId);
+});
+
+test.test("Filtered history retains active and settled attempts across generations, route replacement, deletion, and reopen", async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  await fixture.call("sendMessage", { messageId: "target", recipientInboxIds: ["receiver"], body: "Retain this history" });
+
+  let originalRouteRevision;
+
+  await fixture.step(async () => {
+    const originalPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+    originalRouteRevision = originalPage.items[0].routeRevision;
+    assert.equal(originalPage.items[0].outcome, null);
+
+    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target"], readState: "read" });
+    await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["target"], placement: "archived" });
+    await fixture.call("configureRoute", {
+      inboxId: "receiver",
+      action: {
+        kind: "command",
+        executableFilePath: process.execPath,
+        arguments: ["-e", "process.stdin.resume(); process.exitCode = 0"],
+        workingDirPath: fixture.fixtureDirPath,
+      },
+      scheduleOverrides: { minimumIntervalMs: 5000 },
+    });
+
+    const reboundPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+    assert.deepEqual(reboundPage.items, originalPage.items);
+
+    await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["target"], placement: "inbox" });
+    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target"], readState: "unread" });
+
+    const notificationStatus = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["target"] });
+
+    assert.equal(notificationStatus.messages[0].generation, "2");
+    return submitted;
+  });
+
+  fixture.advance(5000);
+
+  await fixture.step(async () => {
+    const activePage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+    assert.equal(activePage.items.length, 2);
+    assert.equal(activePage.items[0].routeRevision, originalRouteRevision);
+    assert.equal(activePage.items[0].outcome, "submitted");
+    assert.equal(activePage.items[0].staleResult, true);
+    assert.notEqual(activePage.items[1].routeRevision, originalRouteRevision);
+    assert.equal(activePage.items[1].outcome, null);
+    return submitted;
+  });
+
+  const settledPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+  assert.deepEqual(settledPage.items.map((attempt) => attempt.outcome), ["submitted", "submitted"]);
+
+  await fixture.call("setNotificationMode", {
+    scope: { kind: "messages", inboxId: "receiver", messageIds: ["target"] },
+    notificationMode: { mode: "suppressed" },
+  });
+
+  const suppressedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+  assert.deepEqual(suppressedPage.items, settledPage.items);
+
+  for (const [operation, input] of [
+    ["setReadState", { readState: "read" }],
+    ["setPlacement", { placement: "archived" }],
+    ["deleteMessages", {}],
+  ]) {
+    await fixture.call(operation, { inboxId: "receiver", messageIds: ["target"], ...input });
+
+    const retainedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+    assert.deepEqual(retainedPage.items, settledPage.items);
+  }
+
+  const reopenedStore = openStore(fixture.context);
+
+  try {
+    const reopenedResult = await execute("listNotificationAttempts", { inboxId: "receiver", messageId: "target" }, reopenedStore);
+
+    assert.equal(reopenedResult.ok, true, JSON.stringify(reopenedResult.error));
+    assert.deepEqual(reopenedResult.data.items, settledPage.items);
+  } finally {
+    reopenedStore.close();
+  }
+});
+
+test.test("Unknown message IDs and IDs without coverage in the selected inbox return ordinary empty history", async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const attemptId = await createSettledAttempt(fixture, "target");
+
+  await fixture.call("createInbox", { inboxId: "other-inbox" });
+
+  const unknownPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "unknown-message" });
+  const otherInboxPage = await fixture.call("listNotificationAttempts", { inboxId: "other-inbox", messageId: "target" });
+  const unfilteredPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+
+  assert.deepEqual(unknownPage.items, []);
+  assert.equal(unknownPage.nextCursor, null);
+  assert.equal(unknownPage.upperPosition, "1");
+  assert.equal(unknownPage.earliestRetainedPosition, "1");
+  assert.equal(unknownPage.historyTruncated, false);
+  assert.deepEqual(otherInboxPage.items, []);
+  assert.equal(otherInboxPage.upperPosition, "0");
+  assert.equal(otherInboxPage.earliestRetainedPosition, null);
+  assert.equal(otherInboxPage.historyTruncated, false);
+  assert.deepEqual(unfilteredPage.items.map((attempt) => attempt.attemptId), [attemptId]);
+});
+
+test.test("Filtered cursors inherit message ID, reject changes, preserve empty scan pages, and exclude new attempts", async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const firstAttemptId = await createSettledAttempt(fixture, "target");
+
+  await createSettledAttempt(fixture, "other");
+
+  const thirdAttemptId = await createSettledAttempt(fixture, "target");
+  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1 });
+
+  assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+  assert.equal(firstPage.upperPosition, "3");
+  assert.ok(firstPage.nextCursor);
+
+  const newestAttemptId = await createSettledAttempt(fixture, "target");
+  const inheritedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
+  const explicitPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1, cursor: firstPage.nextCursor });
+
+  assert.deepEqual(inheritedPage.items, []);
+  assert.ok(inheritedPage.nextCursor);
+  assert.deepEqual(explicitPage, inheritedPage);
+  assert.equal(inheritedPage.upperPosition, "3");
+
+  const changedFilter = await execute("listNotificationAttempts", {
+    inboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor,
+  }, fixture.store);
+
+  assert.equal(changedFilter.ok, false);
+  assert.equal(changedFilter.error.code, "CURSOR_INVALID");
+
+  const lastPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: inheritedPage.nextCursor });
+  const freshPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+
+  assert.deepEqual(lastPage.items.map((attempt) => attempt.attemptId), [thirdAttemptId]);
+  assert.equal(lastPage.nextCursor, null);
+  assert.equal(lastPage.upperPosition, "3");
+  assert.deepEqual(freshPage.items.map((attempt) => attempt.attemptId), [firstAttemptId, thirdAttemptId, newestAttemptId]);
+  assert.equal(freshPage.upperPosition, "4");
+});
+
+test.test("Unfiltered cursors retain their legacy empty-filter shape and reject adding a message filter", async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  await createSettledAttempt(fixture, "target");
+
+  const secondAttemptId = await createSettledAttempt(fixture, "other");
+  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", limit: 1 });
+  const cursorPayload = JSON.parse(Buffer.from(firstPage.nextCursor.split(".")[0], "base64url").toString("utf8"));
+
+  assert.deepEqual(cursorPayload.filters, {});
+
+  const continuedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
+
+  assert.deepEqual(continuedPage.items.map((attempt) => attempt.attemptId), [secondAttemptId]);
+  assert.equal(continuedPage.nextCursor, null);
+
+  const addedFilter = await execute("listNotificationAttempts", {
+    inboxId: "receiver", messageId: "target", cursor: firstPage.nextCursor,
+  }, fixture.store);
+
+  assert.equal(addedFilter.ok, false);
+  assert.equal(addedFilter.error.code, "CURSOR_INVALID");
+});
+
+test.test("Filtered history reports inbox-wide retention boundaries even for empty pages and pruning between pages", async (testContext) => {
+  const fixture = await createFixture(testContext, { engine: { attemptHistoryCount: 3 } });
+
+  await createSettledAttempt(fixture, "other");
+
+  const targetAttemptId = await createSettledAttempt(fixture, "target");
+
+  await createSettledAttempt(fixture, "other");
+
+  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 2 });
+  const unknownPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "unknown-message" });
+
+  assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [targetAttemptId]);
+  assert.equal(firstPage.items[0].position, "2");
+  assert.equal(firstPage.earliestRetainedPosition, "1");
+  assert.equal(firstPage.historyTruncated, false);
+  assert.ok(firstPage.nextCursor);
+  assert.deepEqual(unknownPage.items, []);
+  assert.equal(unknownPage.earliestRetainedPosition, "1");
+  assert.equal(unknownPage.historyTruncated, false);
+
+  await fixture.call("setInstanceSettings", { settings: { engine: { attemptHistoryCount: 1 } } });
+  await createSettledAttempt(fixture, "other");
+
+  const continuedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
+
+  assert.deepEqual(continuedPage.items, []);
+  assert.equal(continuedPage.nextCursor, null);
+  assert.equal(continuedPage.upperPosition, "3");
+  assert.equal(continuedPage.earliestRetainedPosition, "4");
+  assert.equal(continuedPage.historyTruncated, true);
+
+  for (const messageId of ["target", "unknown-message"]) {
+    const emptyPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId });
+
+    assert.deepEqual(emptyPage.items, []);
+    assert.equal(emptyPage.nextCursor, null);
+    assert.equal(emptyPage.upperPosition, "4");
+    assert.equal(emptyPage.earliestRetainedPosition, "4");
+    assert.equal(emptyPage.historyTruncated, true);
+  }
+});
+
+async function createFixture(testContext, settings = {}) {
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-history-"));
+  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json") };
+  let now = Date.parse("2030-01-01T00:00:00.000Z");
+  let requestNumber = 0;
+
+  const creation = await execute("createInstance", {
+    instanceId: "history-test",
+    manifestFilePath: context.instanceManifestFilePath,
+    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "inbox.sqlite") } },
+    settings,
+  });
+
+  assert.equal(creation.ok, true, JSON.stringify(creation.error));
+
+  const store = openStore(context);
+
+  testContext.after(() => {
+    store.close();
+    fs.rmSync(fixtureDirPath, { recursive: true, force: true });
+  });
+
+  const fixture = {
+    fixtureDirPath,
+    context,
+    store,
+    advance(milliseconds) { now += milliseconds; },
+    async call(operation, input) {
+      requestNumber += 1;
+
+      const operationInput = mutationOperations.has(operation) ? { requestId: `history-${requestNumber}`, ...input } : input;
+      const result = await execute(operation, operationInput, store, { clock: () => now });
+
+      assert.equal(result.ok, true, JSON.stringify(result.error));
+      return result.data;
+    },
+    async step(deliver = async () => submitted) {
+      const stepResult = await stepEngine(store, { inspectionExecutableFilePath: process.execPath }, {
+        clock: () => now,
+        random: () => 1,
+        deliver,
+      });
+
+      assert.equal(stepResult.attemptsStarted, 1);
+      assert.equal(stepResult.attemptsSettled, 1);
+      return stepResult;
+    },
+  };
+
+  await fixture.call("createInbox", { inboxId: "receiver" });
+  await fixture.call("configureRoute", {
+    inboxId: "receiver",
+    action: {
+      kind: "command",
+      executableFilePath: process.execPath,
+      arguments: ["-e", "process.stdin.resume()"],
+      workingDirPath: fixtureDirPath,
+    },
+  });
+  await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: true });
+
+  return fixture;
+}
+
+async function createSettledAttempt(fixture, messageId) {
+  await fixture.call("sendMessage", { messageId, recipientInboxIds: ["receiver"], body: "History fixture message" });
+  await fixture.call("setReadState", { inboxId: "receiver", messageIds: [messageId], readState: "unread" });
+  fixture.advance(5000);
+
+  let attemptId;
+
+  await fixture.step(async (_action, notice) => {
+    attemptId = notice.noticeId;
+    return submitted;
+  });
+  await fixture.call("setReadState", { inboxId: "receiver", messageIds: [messageId], readState: "read" });
+
+  return attemptId;
+}

@@ -32,6 +32,33 @@ const result = await execute('sendMessage', {
 
 Plain text is a JSON string. Bodies are opaque data. `parseJson` detects duplicate keys before normal parsing can erase them. Both the parser and API reject non-finite numbers, unsafe integers, invalid Unicode, cyclic or non-JSON values, and nesting beyond 256 containers. Encode precision-sensitive quantities as strings. Arrays retain order and Unicode is not normalized.
 
+## Inspect a message's notification attempts
+
+```js
+let attemptPage = await execute('listNotificationAttempts', {
+  inboxId: 'reviewer',
+  messageId: 'review-1',
+  limit: 100,
+}, context);
+
+while (attemptPage.ok) {
+  console.log(attemptPage.data.items);
+
+  if (attemptPage.data.nextCursor === null) break;
+
+  attemptPage = await execute('listNotificationAttempts', {
+    inboxId: 'reviewer',
+    cursor: attemptPage.data.nextCursor,
+  }, context);
+}
+
+if (!attemptPage.ok) console.error(attemptPage.error);
+```
+
+Continue until `nextCursor` is null, even after an empty page. The cursor inherits the message selector and page size. Explicit changes fail with `CURSOR_INVALID`. The scan keeps its original upper admission position, excluding later attempts.
+
+Filtering matches retained admission membership, including active attempts and messages later read, archived, or deleted. It returns existing attempt rows without bodies or a new delivery/read guarantee. Without a cursor, omitting `messageId` starts the ordinary unfiltered scan. No retained match returns an empty page with inbox-wide `earliestRetainedPosition` and `historyTruncated`, not a missing-message error or proof that no older attempt occurred.
+
 ## Engine lifecycle
 
 ```js

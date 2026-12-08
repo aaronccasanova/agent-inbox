@@ -205,6 +205,11 @@ await test.test("C04: unknown flags, mixed input, contradictory aliases, and mis
       [["notification", "suppress", "--input", "-"], { requestId: "conflict", scope: { kind: "inbox", inboxId: "recipient" }, notificationMode: null }],
       [["message", "send", "--message-id", "bad", "--to", "recipient", "--from", "sender", "--no-sender", "--text", "x"], undefined],
       [["message", "send", "--message-id", "bad", "--to", "recipient", "--text", "x", "--body-json", "{}"], undefined],
+      [["notification", "attempts", "--inbox", "recipient", "--message-id", "first", "--message-id", "second"], undefined],
+      [["notification", "attempts", "--message-id", "first", "--input", "-"], { inboxId: "recipient", messageId: "first" }],
+      [["notification", "attempts", "--input", "-"], { inboxId: "recipient", messageId: ["first", "second"] }],
+      [["notification", "attempts", "--input", "-"], { inboxId: "recipient", messageId: null }],
+      [["notification", "attempts", "--inbox", "recipient", "--message-id", "invalid identifier"], undefined],
     ];
 
     for (const [arguments_, input] of cases) {
@@ -418,11 +423,132 @@ await test.test("C12/C17/N18: CLI route setup, bounded step, and executable noti
   }
 });
 
+await test.test("L21: notification attempt message filtering preserves CLI/API parity and cursor scope", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const schema = runCli(["schema", "get", "--operation", "listNotificationAttempts"]);
+
+    assert.equal(schema.status, 0, schema.stdout);
+    assert.equal(schema.result.data.operations.listNotificationAttempts.input.properties.messageId.type, "string");
+    assert.deepEqual(schema.result.data.operations.listNotificationAttempts.input.properties.messageId, schema.result.data.operations.listNotificationAttempts.input.properties.inboxId);
+    assert.equal(schema.result.data.operations.listNotificationAttempts.input.required.includes("messageId"), false);
+
+    let now = Date.now();
+    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath, AGENT_INBOX_INBOX: "recipient" };
+    const setupOperations = [
+      ["configureRoute", { requestId: "filter-route", inboxId: "recipient", action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixture.tempDirPath } }],
+      ["setRouteEnabled", { requestId: "filter-enable", inboxId: "recipient", enabled: true }],
+      ["sendMessage", { messageId: "target", recipientInboxIds: ["recipient"], body: "target" }],
+      ["stepEngine", { inspectionExecutableFilePath: executableFilePath }],
+      ["setReadState", { requestId: "filter-read-target", inboxId: "recipient", messageIds: ["target"], readState: "read" }],
+      ["sendMessage", { messageId: "other", recipientInboxIds: ["recipient"], body: "other" }],
+      ["stepEngine", { inspectionExecutableFilePath: executableFilePath }],
+      ["setReadState", { requestId: "filter-read-other", inboxId: "recipient", messageIds: ["other"], readState: "read" }],
+      ["setReadState", { requestId: "filter-unread-target", inboxId: "recipient", messageIds: ["target"], readState: "unread" }],
+      ["stepEngine", { inspectionExecutableFilePath: executableFilePath }],
+      ["deleteMessages", { requestId: "filter-delete-target", inboxId: "recipient", messageIds: ["target"] }],
+    ];
+
+    for (const [operation, input] of setupOperations) {
+      now += 5000;
+
+      const result = await core.execute(operation, input, fixture.context, {
+        clock: () => now,
+        random: () => 1,
+        deliver: async () => ({ outcome: "submitted", code: null, diagnostic: null, diagnosticTruncated: false }),
+      });
+
+      assert.equal(result.ok, true, JSON.stringify(result));
+      if (operation === "stepEngine") assert.equal(result.data.attemptsSettled, 1);
+    }
+
+    const unfiltered = runCli(["notification", "attempts"], undefined, environment);
+    const filtered = runCli(["notification", "attempts", "--message-id", "target"], undefined, environment);
+    const filteredInput = { inboxId: "recipient", messageId: "target" };
+    const filteredJson = runCli(["notification", "attempts", "--input", "-"], filteredInput, environment);
+    const filteredApi = await core.execute("listNotificationAttempts", filteredInput, fixture.context);
+
+    assert.equal(unfiltered.status, 0, unfiltered.stdout);
+    assert.deepEqual(unfiltered.result.data.items.map((attempt) => attempt.position), ["1", "2", "3"]);
+    assert.equal(filtered.status, 0, filtered.stdout);
+    assert.equal(filteredJson.status, 0, filteredJson.stdout);
+    assert.equal(filteredApi.ok, true, JSON.stringify(filteredApi));
+    assert.deepEqual(filtered.result.data.items.map((attempt) => attempt.position), ["1", "3"]);
+    assert.deepEqual(normalizeObservation(filtered.result.data), normalizeObservation(filteredApi.data));
+    assert.deepEqual(normalizeObservation(filteredJson.result.data), normalizeObservation(filteredApi.data));
+
+    const firstPage = runCli(["notification", "attempts", "--message-id", "target", "--limit", "1"], undefined, environment);
+
+    assert.equal(firstPage.status, 0, firstPage.stdout);
+    assert.deepEqual(firstPage.result.data.items.map((attempt) => attempt.position), ["1"]);
+    assert.ok(firstPage.result.data.nextCursor);
+
+    const secondPage = runCli(["notification", "attempts", "--cursor", firstPage.result.data.nextCursor], undefined, environment);
+    const secondPageExplicit = runCli(["notification", "attempts", "--cursor", firstPage.result.data.nextCursor, "--message-id", "target"], undefined, environment);
+    const secondPageApi = await core.execute("listNotificationAttempts", { inboxId: "recipient", cursor: firstPage.result.data.nextCursor }, fixture.context);
+
+    assert.equal(secondPage.status, 0, secondPage.stdout);
+    assert.equal(secondPageExplicit.status, 0, secondPageExplicit.stdout);
+    assert.equal(secondPageApi.ok, true, JSON.stringify(secondPageApi));
+    assert.deepEqual(secondPage.result.data.items, []);
+    assert.ok(secondPage.result.data.nextCursor);
+    assert.deepEqual(normalizeObservation(secondPage.result.data), normalizeObservation(secondPageApi.data));
+    assert.deepEqual(normalizeObservation(secondPageExplicit.result.data), normalizeObservation(secondPageApi.data));
+
+    const thirdPage = runCli(["notification", "attempts", "--cursor", secondPage.result.data.nextCursor], undefined, environment);
+    const conflicting = runCli(["notification", "attempts", "--cursor", firstPage.result.data.nextCursor, "--message-id", "other"], undefined, environment);
+    const unfilteredFirstPage = runCli(["notification", "attempts", "--limit", "1"], undefined, environment);
+    const addedFilter = runCli(["notification", "attempts", "--cursor", unfilteredFirstPage.result.data.nextCursor, "--message-id", "target"], undefined, environment);
+
+    assert.equal(thirdPage.status, 0, thirdPage.stdout);
+    assert.deepEqual(thirdPage.result.data.items.map((attempt) => attempt.position), ["3"]);
+    assert.equal(thirdPage.result.data.nextCursor, null);
+
+    for (const execution of [conflicting, addedFilter]) {
+      assert.equal(execution.status, 2, execution.stdout);
+      assert.equal(execution.result.error.code, "CURSOR_INVALID");
+    }
+  } finally {
+    fixture.close();
+  }
+});
+
+await test.test("Selected-message commands still accept repeated message IDs", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath, AGENT_INBOX_INBOX: "recipient" };
+
+    for (const messageId of ["first", "second"]) {
+      const result = await core.execute("sendMessage", { messageId, recipientInboxIds: ["recipient"], body: messageId }, fixture.context);
+
+      assert.equal(result.ok, true, JSON.stringify(result));
+    }
+
+    const marked = runCli(["message", "mark-read", "--request-id", "mark-both", "--message-id", "first", "--message-id", "second"], undefined, environment);
+    const status = runCli(["notification", "status", "--message-id", "first", "--message-id", "second"], undefined, environment);
+    const messages = await core.execute("listMessages", { inboxId: "recipient", readState: "read" }, fixture.context);
+
+    assert.equal(marked.status, 0, marked.stdout);
+    assert.equal(status.status, 0, status.stdout);
+    assert.deepEqual(status.result.data.messages.map((message) => message.messageId), ["first", "second"]);
+    assert.deepEqual(messages.data.items.map((message) => message.messageId), ["first", "second"]);
+  } finally {
+    fixture.close();
+  }
+});
+
 await test.test("Parser rejects repeated scalar flags and preserves literal values", () => {
   assert.throws(() => parseArguments(["version", "--format", "json", "--format", "text"]), /cannot be repeated/);
   assert.equal(parseArguments(["message", "send", "--text=--literal"]).flags.text, "--literal");
   assert.throws(() => parseArguments(["version", "--__proto__", "ignored"]), /Unknown or inapplicable flag/);
   assert.throws(() => parseArguments(["constructor"]), /Unknown command/);
+
+  const help = childProcess.spawnSync(process.execPath, [executableFilePath, "notification", "attempts", "--help"], { env: baseEnvironment, encoding: "utf8", timeout: 10000 });
+
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /notification attempts accepts one optional --message-id <ID>/);
 });
 
 await test.test("C08: exit classification preserves unresolved, unknown, partial, and operational evidence", () => {

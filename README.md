@@ -57,7 +57,7 @@ agent-inbox message mark-read --request-id read-001 --inbox coordinator --messag
 
 Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. Configure a route and enable it explicitly before running the engine.
 
-Read [agent usage](docs/usage.md) for the complete workflow, JSON input, notification setup, focus, and error recovery. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [150-scenario assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
+Read [agent usage](docs/usage.md) for the complete workflow, JSON input, notification setup, focus, and error recovery. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [acceptance assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
 
 ## Programmatic use
 

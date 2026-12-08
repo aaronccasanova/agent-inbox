@@ -626,7 +626,7 @@ function getConfiguredRoute(state, inboxId) {
   return route;
 }
 
-function resolvePageContext(state, input, options) {
+export function resolvePageContext(state, input, options) {
   const pageContextExisting = input.cursor ? decodeCursor(state, input.cursor) : null;
 
   if (pageContextExisting && (pageContextExisting.kind !== options.kind
@@ -644,7 +644,8 @@ function resolvePageContext(state, input, options) {
   for (const [name, value] of Object.entries(options.filters ?? {})) {
     if (value === undefined) continue;
 
-    if (pageContextExisting && canonicalize(value) !== canonicalize(pageContextExisting.filters[name])) {
+    if (pageContextExisting && (!Object.hasOwn(pageContextExisting.filters, name)
+      || canonicalize(value) !== canonicalize(pageContextExisting.filters[name]))) {
       throw new InboxError("CURSOR_INVALID", "Explicit filters must match the cursor.", { field: name });
     }
 

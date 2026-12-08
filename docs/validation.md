@@ -1,14 +1,22 @@
 # Validation report
 
-Agent Inbox 0.1.0 implements the version 1.0 draft revision 2 contract. The verified implementation and test revision is `42237cbad2da272bcad360b931f778968c4bfd0c`. Subsequent documentation and evidence commits do not change that code. This report records the tested local profile and its limits. Relative script/source/test links refer to the source checkout. Standalone snapshots include built runtime and documentation, so use a checkout of the verified revision to follow those links or reproduce tests.
+The initial Agent Inbox 0.1.0 validation covered the version 1.0 draft revision 2 contract. Its verified implementation and test revision is `42237cbad2da272bcad360b931f778968c4bfd0c`. The initial follow-up commits added only documentation and evidence. Revision 3 validation is recorded separately below. This report records the tested local profile and its limits. Relative script/source/test links refer to the source checkout. Standalone snapshots include built runtime and documentation, so use a checkout of the verified revision to follow those links or reproduce tests.
 
-## Execution evidence
+## Revision 3: message-filtered attempt history
+
+The [issue #2](https://github.com/aaronccasanova/agent-inbox/issues/2) change set passed `pnpm build` and the full `pnpm test` suite on December 7, 2026 (December 8 UTC): **121 tests passed, zero failed, zero skipped**, in 14.41 seconds. The environment remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final test-only output-shape assertions then passed the six-test history suite separately. No production code changed after the full run.
+
+Six new [history tests](../packages/core/test/notification-history.test.mjs) use real SQLite, public mutations, and engine admissions with injected clocks and delivery outcomes. They cover exact multi-message membership, active and settled attempts, failure evidence followed by success, read/archive/suppression changes, later generations, route replacement, deletion/reopen, empty unknown/inbox queries, cursor inheritance/conflicts, legacy-compatible unfiltered cursors, bounded new arrivals, and inbox-wide pruning metadata. Filtered rows match their unfiltered counterparts and expose neither bodies nor private coverage.
+
+Two added [CLI tests](../packages/cli/test/cli.test.mjs) verify convenience/JSON/API parity with real retained attempts and preserve repeated-ID selection on existing commands. Existing CLI validation tests now check the optional identifier schema, help, malformed/null/array inputs, repeated selectors, and mixed input rejection. The assertion map adds scenarios L17-L21. Public output shapes and API major version remain unchanged, and existing persisted coverage supports the feature without a storage migration. This validation does not claim live harness receipt or new performance measurements.
+
+## Initial revision 2 execution evidence
 
 A fresh local clone of that revision passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on November 30, 2026 (December 1 UTC). The test run completed in 12.56 seconds: **113 tests passed, zero failed, zero skipped**. The implementation checkout had also passed the same 113 tests in 12.64 seconds before the commit.
 
 The environment was macOS arm64, Darwin 25.6.0, local APFS, Node.js 22.23.2 with SQLite 3.51.3, and pnpm 11.4.0. The build syntax-checks and copies local ESM source. Dependencies resolve from the workspace. No registry packages or external services are needed at runtime.
 
-The [acceptance assertion map](acceptance-coverage.md) maps all 150 required scenarios to exact test titles, source locations, assertions, and evidence boundaries. Scenario counts differ from test counts: some tests cover several related scenarios, some scenarios use several tests, and several tests iterate through a matrix. The map is an assertion inventory, while the passing runs above establish execution evidence.
+The [acceptance assertion map](acceptance-coverage.md) maps the original 150 scenarios and five revision 3 additions to exact test titles, source locations, assertions, and evidence boundaries. Scenario counts differ from test counts: some tests cover several related scenarios, some scenarios use several tests, and several tests iterate through a matrix. The map is an assertion inventory, while the recorded test runs establish execution evidence for their respective revisions.
 
 The published schema inventory covers all 30 operation names. Bounded operations have API/CLI parity checks. The foreground engine lifecycle is exercised separately through its handle and CLI signals. The CLI tests include complete JSON input, real files/stdin, convenience input, selector precedence, aliases, schemas, output classification, and an isolated snapshot installation that remains usable after the original package snapshot is removed.
 
