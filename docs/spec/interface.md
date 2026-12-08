@@ -2,7 +2,7 @@
 
 This is the normative interface appendix to the [first-version specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for version 1.0. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to draft revision 2, which adds notice-scoped listing while preserving API major version 1.
+This appendix corresponds to draft revision 3, which adds message-filtered attempt history to revision 2 notice-scoped listing while preserving API major version 1. Existing persisted data and unfiltered cursors remain compatible.
 
 ## 1. Common contract
 
@@ -158,7 +158,7 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 | `setRouteEnabled` | `notification route enable` or `disable` | `{requestId, inboxId, enabled, expectedRevision?}` | `MutationReceipt`. Requires a configured route. Enabling reconciles. Disabling does not reset controls or progress. |
 | `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls or cooldown. |
 | `getNotificationStatus` | `notification status` | `{inboxId, messageIds?:[ID]}` | Status described in section 4. No mutation or attempt. |
-| `listNotificationAttempts` | `notification attempts` | `{inboxId, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
+| `listNotificationAttempts` | `notification attempts` | `{inboxId, messageId?:ID, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
 
 Friendly CLI aliases `notification suppress`, `postpone`, and `resume` MUST select suppressed, postponed-until, and active respectively. They require `--scope inbox` or `--scope messages` and an explicit inbox. Message scope requires selected message IDs. Postpone requires `--until` as an absolute instant. There is no ambiguous relative duration that can extend itself on retry.
 
@@ -240,7 +240,11 @@ An output diagnostic never proves model receipt and cannot execute instructions.
 
 `Attempt`: `{attemptId, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. StaleResult is boolean. The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
 
-Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`, a nullable position and boolean. Pruning may create gaps, and older cursors continue forward over retained records with historyTruncated=true when coverage has been lost. They never pretend the remaining records form a complete historical audit. Public inbox/message list cursors instead use their retained-state contract. When any cursor is supplied, omitted filters/page size inherit the cursor's bound values. Explicit values must agree.
+An optional `messageId` on `listNotificationAttempts` (CLI `notification attempts --message-id ID`) matches exact admission membership for the selected inbox. Return the unchanged attempt rows, including active attempts with null outcomes and settled attempts across route revisions and work generations. Current message state or deletion does not affect matching. Unknown IDs return ordinary empty pages. Do not retrieve message bodies or infer current delivery/read state.
+
+The cursor binds the message selector. Omitted selectors inherit it, and explicit mismatches return `CURSOR_INVALID`. Adding a selector to an unfiltered cursor is also a mismatch. Without a cursor, omission preserves the unfiltered query. The limit bounds scanned attempt candidates, so empty filtered pages may still have a next cursor. New admissions above the original upper attempt position require a new scan.
+
+Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`, a nullable position and boolean. Both describe the selected inbox's entire retained attempt history, independent of message filtering, page position, or an empty result. No retained match is not proof of no historical attempt. Pruning may create gaps, and older cursors continue forward over retained records with historyTruncated=true when coverage has been lost. They never pretend the remaining records form a complete historical audit. Public inbox/message list cursors instead use their retained-state contract. When any cursor is supplied, omitted filters/page size inherit the cursor's bound values. Explicit values must agree.
 
 ## 5. Errors and caller recovery
 
@@ -275,7 +279,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | Identities | `--message-id`, `--request-id`, `--inbox-id` for explicit creation. |
 | Sending | Repeatable `--to`, `--from` or `--no-sender`, `--reply-to`, `--in-reply-to`, `--quiet`, `--bypass-focus`. |
 | Body | Exactly one of `--text`, `--text-file`, `--body-json`, `--body-file`. A file value `-` reads stdin. |
-| Listing | `--read-state any|unread|read`, `--placement inbox|archived|any`, optional `--notice-id` for message listing, `--limit`, `--cursor`. |
+| Listing | `--read-state any|unread|read`, `--placement inbox|archived|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`. |
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
 | Notification mode | `--scope inbox|messages`, `--until` for postpone, selected IDs for messages. |
 | Focus | `--enabled true|false`, optional `--allow-bypass true|false`. |

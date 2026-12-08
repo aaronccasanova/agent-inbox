@@ -38,7 +38,7 @@ export const commands = {
   "notification route disable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: false } },
   "notification retry": { operation: "retryNotifications", inbox: true, flags: ["request-id"] },
   "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["message-id"] },
-  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["limit", "cursor"] },
+  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["message-id", "limit", "cursor"] },
   "engine status": { operation: "getEngineStatus" },
   "engine run": { operation: "runEngine", flags: ["inspection-cli"] },
   "engine step": { operation: "stepEngine", flags: ["max-attempts", "inspection-cli"] },

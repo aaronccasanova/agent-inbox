@@ -139,10 +139,15 @@ The default schedules repeat pending notifications after nominal 30, 60, 120, th
 
 ```sh
 agent-inbox notification attempts --inbox coordinator
+agent-inbox notification attempts --inbox coordinator --message-id update-001
 agent-inbox engine status
 agent-inbox notification retry --request-id retry-001 --inbox coordinator
 agent-inbox notification route disable --request-id disable-001 --inbox coordinator
 ```
+
+Use `notification attempts --message-id` to find attempts that included one message at admission. This reads retained history, including active attempts and attempts for messages subsequently read, archived, or deleted. It does not require the message to still exist. Results retain the normal attempt shape and admission order. `submitted` does not prove receiver confirmation or reading.
+
+Follow `nextCursor` until null, including empty filtered pages. A continuation can omit `--message-id` and `--limit` to inherit them. Explicit values must agree with the cursor, and an unfiltered cursor cannot acquire a message selector midway. Later admissions require a new scan. `earliestRetainedPosition` and `historyTruncated` describe the whole inbox history even when no matching attempts remain. Empty results do not establish that an older attempt never happened.
 
 Repair blocked configuration before retrying. Retry requests preserve controls and an unexpired failure cooldown. A configured route is not proof an engine is running. Inspect the engine observation and gate reasons.
 

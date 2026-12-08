@@ -1,5 +1,5 @@
 import { InboxError } from "./errors.mjs";
-import { getEffectiveMode, getPublicRoute, pageRows } from "./operations.mjs";
+import { getEffectiveMode, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
 
 export function getNotificationStatus(state, input, now = Date.now()) {
@@ -72,27 +72,37 @@ export function getEngineStatus(state, now = Date.now()) {
 export function listNotificationAttempts(state, input, now = Date.now()) {
   const inbox = state.inboxes[input.inboxId];
 
-  if (!inbox && input.cursor) {
-    pageRows(state, input, {
-      kind: "attempts", inboxId: input.inboxId, rows: [], upperPosition: "0",
-      filters: {}, now: new Date(now).toISOString(),
-    });
+  const pageOptions = {
+    kind: "attempts",
+    inboxId: input.inboxId,
+    filters: { messageId: input.messageId },
+    upperPosition: inbox?.attemptPosition ?? "0",
+    now: new Date(now).toISOString(),
+  };
+
+  if (!inbox) {
+    if (input.cursor) resolvePageContext(state, input, pageOptions);
+
+    throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
   }
 
-  if (!inbox) throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
+  const pageContext = resolvePageContext(state, input, pageOptions);
 
   const attempts = Object.values(state.attempts)
     .filter((attempt) => attempt.inboxId === input.inboxId)
     .sort((first, second) => comparePositions(first.position, second.position));
 
-  const page = pageRows(state, input, {
-    kind: "attempts",
-    inboxId: input.inboxId,
-    rows: attempts.map((attempt) => ({ position: attempt.position, value: getPublicAttempt(attempt) })),
-    upperPosition: inbox.attemptPosition,
-    filters: {},
-    now: new Date(now).toISOString(),
-  });
+  const rows = attempts.map((attempt) => ({
+    position: attempt.position,
+    value: getPublicAttempt(attempt),
+  }));
+
+  const page = pageRows(state, input, { ...pageOptions, pageContext, rows });
+
+  if (pageContext.filters.messageId !== undefined) {
+    page.items = page.items.filter((publicAttempt) => state.attempts[publicAttempt.attemptId].coverage
+      .some((member) => member.messageId === pageContext.filters.messageId));
+  }
 
   return {
     ...page,
