@@ -4,11 +4,17 @@ The initial Agent Inbox 0.1.0 validation covered the version 1.0 draft revision 
 
 ## Revision 3: message-filtered attempt history
 
-The [issue #2](https://github.com/aaronccasanova/agent-inbox/issues/2) change set passed `pnpm build` and the full `pnpm test` suite on December 7, 2026 (December 8 UTC): **121 tests passed, zero failed, zero skipped**, in 14.41 seconds. The environment remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final test-only output-shape assertions then passed the six-test history suite separately. No production code changed after the full run.
+The initial [issue #2](https://github.com/aaronccasanova/agent-inbox/issues/2) change set passed `pnpm build` and the full `pnpm test` suite on December 7, 2026 (December 8 UTC): **121 tests passed, zero failed, zero skipped**, in 14.41 seconds. The environment remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final test-only output-shape assertions then passed the six-test history suite separately. No production code changed after that run before the initial PR submission.
 
 Six new [history tests](../packages/core/test/notification-history.test.mjs) use real SQLite, public mutations, and engine admissions with injected clocks and delivery outcomes. They cover exact multi-message membership, active and settled attempts, failure evidence followed by success, read/archive/suppression changes, later generations, route replacement, deletion/reopen, empty unknown/inbox queries, cursor inheritance/conflicts, legacy-compatible unfiltered cursors, bounded new arrivals, and inbox-wide pruning metadata. Filtered rows match their unfiltered counterparts and expose neither bodies nor private coverage.
 
 Two added [CLI tests](../packages/cli/test/cli.test.mjs) verify convenience/JSON/API parity with real retained attempts and preserve repeated-ID selection on existing commands. Existing CLI validation tests now check the optional identifier schema, help, malformed/null/array inputs, repeated selectors, and mixed input rejection. The assertion map adds scenarios L17-L21. Public output shapes and API major version remain unchanged, and existing persisted coverage supports the feature without a storage migration. This validation does not claim live harness receipt or new performance measurements.
+
+### PR review follow-up
+
+The [PR review](https://github.com/aaronccasanova/agent-inbox/pull/3#issuecomment-7510593773) identified eager membership checks outside the current page and changed missing-inbox error precedence. Both regressions were reproduced against `711c7e8` before verification of the fixes. Filtering now runs only on the paginator's selected candidates, and a missing inbox without a cursor again returns `INBOX_NOT_FOUND` before page-size validation. Cursor validation retains its existing precedence.
+
+The revised change passed `pnpm build` and the full suite on December 8, 2026: **123 tests passed, zero failed, zero skipped**, in 14.87 seconds, on the same runtime profile. Two added history tests count coverage accesses for first, continuation, and terminal pages, including later admissions outside the original bound and zero accesses on unfiltered scans. They also verify missing/existing inboxes, invalid limits, and malformed or mismatched cursors. The coverage-count evidence does not measure latency or bound total storage work: full-state loading, attempt ordering, and public-row projection remain unchanged.
 
 ## Initial revision 2 execution evidence
 

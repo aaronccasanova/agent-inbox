@@ -6,6 +6,7 @@ import * as test from "node:test";
 
 import { stepEngine } from "../src/engine.mjs";
 import { execute } from "../src/index.mjs";
+import { listNotificationAttempts } from "../src/notification.mjs";
 import { openStore } from "../src/storage.mjs";
 
 const submitted = { outcome: "submitted", code: null, diagnostic: null, diagnosticTruncated: false };
@@ -287,6 +288,95 @@ test.test("Filtered history reports inbox-wide retention boundaries even for emp
     assert.equal(emptyPage.upperPosition, "4");
     assert.equal(emptyPage.earliestRetainedPosition, "4");
     assert.equal(emptyPage.historyTruncated, true);
+  }
+});
+
+test.test("Message membership checks are limited to the current attempt scan page", async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const firstAttemptId = await createSettledAttempt(fixture, "target");
+  const secondAttemptId = await createSettledAttempt(fixture, "other");
+  const thirdAttemptId = await createSettledAttempt(fixture, "target");
+  const coverageAccesses = [];
+
+  function readObservedState() {
+    const state = fixture.store.read((storedState) => storedState);
+
+    for (const attempt of Object.values(state.attempts)) {
+      const coverage = attempt.coverage;
+
+      Object.defineProperty(attempt, "coverage", {
+        get() {
+          coverageAccesses.push(attempt.attemptId);
+          return coverage;
+        },
+      });
+    }
+
+    return state;
+  }
+
+  const firstPage = listNotificationAttempts(readObservedState(), { inboxId: "receiver", messageId: "target", limit: 1 });
+
+  assert.deepEqual(coverageAccesses, [firstAttemptId]);
+  assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+  assert.equal(firstPage.upperPosition, "3");
+  assert.ok(firstPage.nextCursor);
+
+  const newestAttemptId = await createSettledAttempt(fixture, "target");
+  const stateWithNewAttempt = readObservedState();
+
+  assert.ok(stateWithNewAttempt.attempts[newestAttemptId]);
+  coverageAccesses.length = 0;
+
+  const continuedPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: firstPage.nextCursor });
+
+  assert.deepEqual(coverageAccesses, [secondAttemptId]);
+  assert.deepEqual(continuedPage.items, []);
+  assert.equal(continuedPage.upperPosition, "3");
+  assert.ok(continuedPage.nextCursor);
+  coverageAccesses.length = 0;
+
+  const terminalPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: continuedPage.nextCursor });
+
+  assert.deepEqual(coverageAccesses, [thirdAttemptId]);
+  assert.deepEqual(terminalPage.items.map((attempt) => attempt.attemptId), [thirdAttemptId]);
+  assert.equal(terminalPage.upperPosition, "3");
+  assert.equal(terminalPage.nextCursor, null);
+  coverageAccesses.length = 0;
+
+  const unfilteredPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", limit: 1 });
+  const unfilteredContinuation = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: unfilteredPage.nextCursor });
+
+  assert.deepEqual(coverageAccesses, []);
+  assert.deepEqual(unfilteredPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
+  assert.deepEqual(unfilteredContinuation.items.map((attempt) => attempt.attemptId), [secondAttemptId]);
+});
+
+test.test("History errors preserve inbox lookup precedence while invalid cursors remain authoritative", async (testContext) => {
+  const fixture = await createFixture(testContext, { limits: { pageSize: 1, pageSizeMax: 2 } });
+
+  await createSettledAttempt(fixture, "target");
+  await createSettledAttempt(fixture, "other");
+
+  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1 });
+
+  assert.ok(firstPage.nextCursor);
+
+  for (const expectation of [
+    { input: { inboxId: "missing", limit: 3 }, code: "INBOX_NOT_FOUND" },
+    { input: { inboxId: "missing", messageId: "target", limit: 3 }, code: "INBOX_NOT_FOUND" },
+    { input: { inboxId: "receiver", limit: 3 }, code: "LIMIT_EXCEEDED" },
+    { input: { inboxId: "receiver", messageId: "target", limit: 3 }, code: "LIMIT_EXCEEDED" },
+    { input: { inboxId: "missing", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
+    { input: { inboxId: "missing", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+    { input: { inboxId: "receiver", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
+    { input: { inboxId: "receiver", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+    { input: { inboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+  ]) {
+    const result = await execute("listNotificationAttempts", expectation.input, fixture.store);
+
+    assert.equal(result.ok, false, JSON.stringify(expectation.input));
+    assert.equal(result.error.code, expectation.code, JSON.stringify(expectation.input));
   }
 });
 

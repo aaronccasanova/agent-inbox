@@ -80,9 +80,13 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
     now: new Date(now).toISOString(),
   };
 
-  const pageContext = resolvePageContext(state, input, pageOptions);
+  if (!inbox) {
+    if (input.cursor) resolvePageContext(state, input, pageOptions);
 
-  if (!inbox) throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
+    throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
+  }
+
+  const pageContext = resolvePageContext(state, input, pageOptions);
 
   const attempts = Object.values(state.attempts)
     .filter((attempt) => attempt.inboxId === input.inboxId)
@@ -91,11 +95,14 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
   const rows = attempts.map((attempt) => ({
     position: attempt.position,
     value: getPublicAttempt(attempt),
-    matches: pageContext.filters.messageId === undefined
-      || attempt.coverage.some((member) => member.messageId === pageContext.filters.messageId),
   }));
 
   const page = pageRows(state, input, { ...pageOptions, pageContext, rows });
+
+  if (pageContext.filters.messageId !== undefined) {
+    page.items = page.items.filter((publicAttempt) => state.attempts[publicAttempt.attemptId].coverage
+      .some((member) => member.messageId === pageContext.filters.messageId));
+  }
 
   return {
     ...page,
