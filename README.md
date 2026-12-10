@@ -80,7 +80,7 @@ if (!result.ok) throw new Error(result.error.code);
 
 The `execute` dispatcher and named bounded operation wrappers return the same versioned result envelope as the CLI. The lower-level client helpers `getSchemaDocument` and `resolveClientContext` return data directly. The public operations `getSchema` and `resolveContext`, including calls through `execute`, return envelopes. The core accepts explicit instance context. It does not infer a sender from the environment. `resolveClientContext` is the explicit synchronous client convenience for selecting and validating environment/configuration defaults. `startEngine(context, input)` returns a foreground handle with a start observation, `stop()`, and a completion promise.
 
-See the [API guide](docs/api.md) for operation wrappers, schemas, contexts, and engine lifecycle.
+Use `iteratePages(operation, input, context, {maxPages})` for lazy traversal of list results, including filtered-empty pages. The CLI exposes the same helper through `--all-pages` and optional `--max-pages`. See the [API guide](docs/api.md) for traversal, operation wrappers, schemas, contexts, and engine lifecycle.
 
 ## Trust and delivery boundaries
 
