@@ -1,6 +1,8 @@
 # Agent Inbox first-version specification
 
-Specification version: 1.0 draft, revision 3. Prepared November 29, 2026, revised December 7. This specifies required behavior. It does not report an implemented or tested product.
+Specification version: 1.0 draft, revision 4. Prepared November 29, 2026, revised December 10. This specifies required behavior. It does not report an implemented or tested product.
+
+Revision 4 adds lazy page traversal in the SDK and an explicit streaming CLI mode. Existing bounded operations, result envelopes, API major version, and persistence remain unchanged. Traversal can stop at a caller-selected page cap while preserving a continuation cursor.
 
 Revision 3 adds optional message-ID filtering to retained notification attempt history. It preserves API major version 1, existing outputs, unfiltered cursors, and retention rules. Existing admission coverage supplies the filter, so no persisted-data migration or new delivery guarantee is required.
 
@@ -168,6 +170,8 @@ An optional `noticeId` on message listing restricts candidates to the exact reci
 Attempt history can be filtered by one message ID within the selected inbox. Match exact captured admission membership, independently of current message existence, read state, placement, controls, or work generation. Include retained active and settled attempts across route revisions. An unknown or deleted message ID does not cause a missing-message error. No retained matches yields an ordinary empty page, which does not establish that an older attempt never occurred. The message selector is bound to the cursor, inherited when omitted on continuation, and rejected with `CURSOR_INVALID` on explicit disagreement, including adding a selector to an unfiltered scan. Preserve bounded scanning and its original upper attempt position, even when a page has no matches. Retention metadata remains inbox-wide.
 
 Notice inspection is available only while its exact membership is retained under section 8.2. Validate membership availability consistently with each page read, including a terminal empty page. Unknown, pruned, or unavailable membership for the requested instance/inbox returns `NOTICE_UNAVAILABLE`, never a silently broadened inbox scan. A known retained notice with no items matching current filters returns an ordinary empty result. Cursor/selector mismatches remain `CURSOR_INVALID`. Callers can deliberately start a separate general inbox scan when notice inspection is unavailable.
+
+The SDK MUST provide lazy traversal over the existing list operations, and the CLI MUST expose that traversal explicitly. The helper yields each page result, including empty pages, and follows continuation cursors. It MUST preserve failures and page metadata, avoid prefetch, and permit early stopping and a positive page cap without claiming scan completion. It MUST NOT silently retry, restart, broaden selection, or mutate read state. Ordinary list calls retain their existing one-page behavior.
 
 Pages MUST make forward progress and terminate at the bound, even when all candidate items are filtered out. Invalid or mismatched cursors fail explicitly. Inbox inventory follows the same bounded-scan pattern using registration order. Engines MUST NOT rely solely on arrival cursors to discover changes to older items.
 

@@ -52,7 +52,7 @@ agent-inbox schema get --operation sendMessage
 }
 ```
 
-Do not mix JSON input with operation-specific flags. Context and output flags may accompany JSON. If JSON supplies an inbox, an explicit `--inbox` must agree. An explicit JSON inbox takes precedence over an ambient default. Fixed aliases reject contradictions, such as `message mark-read` with JSON `readState:"unread"`.
+Do not mix JSON input with operation-specific flags. Context, output, and traversal flags may accompany JSON. If JSON supplies an inbox, an explicit `--inbox` must agree. An explicit JSON inbox takes precedence over an ambient default. Fixed aliases reject contradictions, such as `message mark-read` with JSON `readState:"unread"`.
 
 Convenience sends resolve their default sender from the selected inbox, unless `--from` or `--no-sender` is supplied. Complete JSON input never inserts that sender default. Omitted or null JSON sender means no sender. Recipients are always explicit.
 
@@ -77,6 +77,22 @@ agent-inbox message delete --request-id delete-001 --inbox coordinator --message
 Listing returns metadata without bodies or previews, in acceptance order. Getting a body does not change read state, placement, or notification progress. Mark read explicitly when that declaration is appropriate. Read does not mean comprehension or completed work. Archive preserves read state and controls. Restore preserves them too. Delete permanently removes that recipient copy from public retrieval. Send retry records prevent an old retry from restoring a deleted copy.
 
 Follow `nextCursor` until null, including when a filtered page is empty. A cursor captures an upper acceptance position and binds context, filters, and page size. Omitted continuation filters inherit it. Explicit mismatches fail. A new scan is needed for later arrivals or an older item restored behind your scan.
+
+### Traverse multiple pages
+
+Use `--pages <count|all>` on `inbox list`, `message list`, or `notification attempts` to follow cursors through the core SDK helper:
+
+```sh
+agent-inbox message list --inbox coordinator --read-state unread --limit 100 --pages all
+agent-inbox notification attempts --inbox coordinator --message-id update-001 --pages 10
+agent-inbox message list --pages 3 --input @/absolute/path/to/list.json
+```
+
+JSON mode emits one existing result envelope per line, including empty pages. Text mode renders each page separately. Check every envelope's `ok` field. A failed read is emitted once and exits with the ordinary error status. Output is streamed without collecting the scan in memory, and output failure stops further page requests.
+
+`--pages` accepts a positive safe integer or the literal `all`. A count limits candidate pages, including empty pages. `--pages all` continues until the cursor is exhausted or a read fails. Reaching the cap is a successful bounded traversal, but a non-null final `nextCursor` means the scan is incomplete. Resume with `--cursor` and the same command/context. Only a successful page with `nextCursor: null` establishes completion of that scan. An empty items array or exit status zero alone does not.
+
+Without `--pages`, each invocation still returns one page. `--limit` remains the per-page candidate limit and `--deadline-ms` applies separately to each read. Traversal has no separate overall time limit. Use `--pages all` to traverse the captured bound, or stop the process when enough results have been received. Later arrivals require a new scan, and changing filters remain live at each page's observation point.
 
 Reply-route resolution does not send, mark read, or reply to all recipients. Prepare a new send with a new ID to the returned inbox and preserve the returned `inReplyToMessageId`.
 
@@ -153,7 +169,7 @@ Repair blocked configuration before retrying. Retry requests preserve controls a
 
 ## Recover outcomes
 
-Default CLI stdout is one result envelope for each bounded operation. `engine run` writes started and stopped envelopes. Check `version`, `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
+Default CLI stdout is one result envelope for each bounded operation. `--pages` streams page envelopes, and `engine run` writes started and stopped envelopes. Check `version`, `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
 
 | Exit | Interpretation |
 | --- | --- |

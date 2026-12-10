@@ -1,6 +1,6 @@
 # Acceptance assertion map
 
-This maps all 155 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence. Source/test links refer to the source checkout at the revision recorded in the validation report. Standalone snapshots contain built runtime and documentation and do not include those source/test files.
+This maps all 160 required scenarios in [the accepted specification](spec/acceptance.md) to concrete assertions. Test-title ranges are not evidence by themselves. Each row identifies the behavior actually asserted and the boundary of that evidence. Source/test links refer to the source checkout at the revision recorded in the validation report. Standalone snapshots contain built runtime and documentation and do not include those source/test files.
 
 This document inventories assertions. Passing runs, revision, platform, filesystem, timing measurements, and capacity measurements belong in the release verification report. An assertion covering one fault model does not prove every hardware failure, network filesystem, or harness integration. No power-loss test or live model/terminal integration is claimed.
 
@@ -16,6 +16,8 @@ The audit added targeted assertions where broad titles had hidden missing cases.
 - `J`: JSON profile, schema inventory, and validation tests.
 - `F`: Foundation review regressions for reserved storage paths, transaction budgets, timestamps, and malformed manifest bytes.
 - `C`: Spawned CLI and programmatic client tests. A helper-only assertion is identified explicitly.
+- `T`: SDK page traversal through real SQLite, with explicit read-count and storage-failure instrumentation where named.
+- `V`: Spawned traversal CLI tests and separately identified output-writer tests with controlled Writable streams.
 
 No automatic mapping treats an ID embedded in a title as proof. The catalog below gives exact titles and source files for the short references.
 
@@ -111,6 +113,11 @@ No automatic mapping treats an ID embedded in a title as proof. The catalog belo
 | L19 | [H04](../packages/core/test/notification-history.test.mjs#L188), [H05](../packages/core/test/notification-history.test.mjs#L227), [C16](../packages/cli/test/cli.test.mjs#L426), [H07](../packages/core/test/notification-history.test.mjs#L294) | Cursor-only and explicit-same continuations agree. Changed/added selectors fail CURSOR_INVALID. Empty intermediate pages progress and exclude new admissions. Unfiltered cursors retain the original empty-filter shape. Coverage access is limited to the current candidate page, with none on unfiltered scans. |
 | L20 | [H06](../packages/core/test/notification-history.test.mjs#L251) | Global earliest position differs from the first match. Pruning during a filtered scan preserves the old bound while reporting the new inbox-wide boundary and truncation on empty/terminal pages. |
 | L21 | [C16](../packages/cli/test/cli.test.mjs#L426), [C17](../packages/cli/test/cli.test.mjs#L517), [C05](../packages/cli/test/cli.test.mjs#L195), [C12](../packages/cli/test/cli.test.mjs#L542), [H08](../packages/core/test/notification-history.test.mjs#L355) | Convenience flags, JSON, and API return equivalent attempts. Published schema/help expose one optional identifier. Duplicate, mixed, null, malformed, and array inputs fail. Existing selected mutations/status still accept repeated IDs. Missing-inbox/limit precedence and cursor-validation precedence are preserved. |
+| L22 | [T01](../packages/core/test/pagination.test.mjs#L14), [T02](../packages/core/test/pagination.test.mjs#L36), [V01](../packages/cli/test/pagination.test.mjs#L18) | The exact red/read then blue/unread limit-one case yields empty then matching pages. Instrumented store reads prove construction and early break do not fetch extra pages; the caller-owned store remains usable. |
+| L23 | [T03](../packages/core/test/pagination.test.mjs#L69), [T06](../packages/core/test/pagination.test.mjs#L163), [T07](../packages/core/test/pagination.test.mjs#L195), [V02](../packages/cli/test/pagination.test.mjs#L63) | New arrivals stay outside the original upper bound and live read changes produce empty pages. Inbox/attempt envelopes retain metadata. Real pruning between helper advances changes the inbox-wide retention boundary on a terminal empty page. |
+| L24 | [T05](../packages/core/test/pagination.test.mjs#L121), [T08](../packages/core/test/pagination.test.mjs#L225), [T09](../packages/core/test/pagination.test.mjs#L261), [T10](../packages/core/test/pagination.test.mjs#L276), [T11](../packages/core/test/pagination.test.mjs#L297), [T12](../packages/core/test/pagination.test.mjs#L331), [V03](../packages/cli/test/pagination.test.mjs#L117), [V07](../packages/cli/test/pagination.test.mjs#L263) | Caller input/context/options and yielded-envelope edits cannot redirect an active scan. Invalid options and non-list operations fail before storage access. First/later cursor, storage, and lost-notice failures are yielded unchanged once. Retryable storage failure is not retried. The writer preserves earlier pages and error exit mapping. |
+| L25 | [T04](../packages/core/test/pagination.test.mjs#L97), [V01](../packages/cli/test/pagination.test.mjs#L18) | A one-page cap counts an empty page and retains its non-null cursor. A new traversal resumes to the later match and terminal null. The cap accepts the maximum safe integer. Page-level resumption is documented; no item-level cursor is introduced. |
+| L26 | [V01](../packages/cli/test/pagination.test.mjs#L18), [V02](../packages/cli/test/pagination.test.mjs#L63), [V03](../packages/cli/test/pagination.test.mjs#L117), [V04](../packages/cli/test/pagination.test.mjs#L169), [V05](../packages/cli/test/pagination.test.mjs#L206), [V06](../packages/cli/test/pagination.test.mjs#L239), [V07](../packages/cli/test/pagination.test.mjs#L263) | Spawned CLI tests cover all three list commands, JSON input, text output, caps/resume, empty terminal pages, ordinary one-page behavior, numeric and all-page selection, rejected legacy flags, validation, and errors. A real child process exits 4 after its output pipe closes and retains standard SIGTERM termination. Controlled Writable callbacks separately prove backpressure and generator cleanup without additional page pulls. |
 
 ## Notification controls
 
@@ -338,6 +345,26 @@ The process-crash template Q01 expands to `afterAdmissionCommit`, `beforeInvocat
 | C17 | `Selected-message commands still accept repeated message IDs` | [packages/cli/test/cli.test.mjs](../packages/cli/test/cli.test.mjs#L517) |
 | H07 | `Message membership checks are limited to the current attempt scan page` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L294) |
 | H08 | `History errors preserve inbox lookup precedence while invalid cursors remain authoritative` | [packages/core/test/notification-history.test.mjs](../packages/core/test/notification-history.test.mjs#L355) |
+
+| T01 | `Page iteration continues from an empty unread page to the next matching message` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L14) |
+| T02 | `Page iteration reads lazily, does not prefetch, and stops when the consumer breaks` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L36) |
+| T03 | `Page iteration keeps the original upper bound while evaluating filters live` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L69) |
+| T04 | `A page cap counts empty pages and leaves an ordinary resumable cursor` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L97) |
+| T05 | `Selection is captured on first advance and yielded objects cannot steer continuation` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L121) |
+| T06 | `Inbox and filtered notification attempt iteration preserve their page contracts` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L163) |
+| T07 | `Attempt iteration preserves current retention metadata when history is pruned between pages` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L195) |
+| T08 | `Invalid helper options and unsupported operations fail before accessing storage` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L225) |
+| T09 | `An ordinary first-page error is yielded unchanged and terminates iteration` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L261) |
+| T10 | `An invalidated continuation is yielded unchanged without restarting the scan` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L276) |
+| T11 | `A retryable storage error is yielded once without retrying` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L297) |
+| T12 | `Lost notice membership yields NOTICE_UNAVAILABLE instead of broadening the scan` | [packages/core/test/pagination.test.mjs](../packages/core/test/pagination.test.mjs#L331) |
+| V01 | `CLI traversal preserves empty filtered pages, max-page cursors, JSON input, and single-page defaults` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L18) |
+| V02 | `CLI inbox and message-filtered attempt traversal retain their ordinary page envelopes` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L63) |
+| V03 | `CLI traversal rejects invalid adapter flags and preserves operation errors` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L117) |
+| V04 | `CLI traversal stops on closed output and retains standard SIGTERM behavior` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L169) |
+| V05 | `Traversal output waits for slow writes and stops pulling pages after closure` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L206) |
+| V06 | `Traversal output handles broken and already closed streams without pulling further pages` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L239) |
+| V07 | `Traversal output preserves successful pages before an error and shares the text renderer` | [packages/cli/test/pagination.test.mjs](../packages/cli/test/pagination.test.mjs#L263) |
 
 ## Remaining evidence boundaries
 

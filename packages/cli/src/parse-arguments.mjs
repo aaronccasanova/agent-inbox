@@ -14,10 +14,10 @@ export const commands = {
   "mutation status": { operation: "getMutationStatus", flags: ["request-id"] },
   "inbox create": { operation: "createInbox", flags: ["inbox-id"] },
   "inbox get": { operation: "getInbox", inbox: true },
-  "inbox list": { operation: "listInboxes", flags: ["limit", "cursor"] },
+  "inbox list": { operation: "listInboxes", flags: ["limit", "cursor", "pages"] },
   "message send": { operation: "sendMessage", flags: ["message-id", "to", "from", "no-sender", "reply-to", "in-reply-to", "quiet", "bypass-focus", "text", "text-file", "body-json", "body-file"] },
   "message status": { operation: "getSendStatus", flags: ["message-id"] },
-  "message list": { operation: "listMessages", inbox: true, flags: ["notice-id", "read-state", "placement", "limit", "cursor"] },
+  "message list": { operation: "listMessages", inbox: true, flags: ["notice-id", "read-state", "placement", "limit", "cursor", "pages"] },
   "message get": { operation: "getMessage", inbox: true, flags: ["message-id"] },
   "message reply-route": { operation: "resolveReply", inbox: true, flags: ["message-id"] },
   "message mark": { operation: "setReadState", inbox: true, selected: true, flags: ["request-id", "message-id", "read-state"] },
@@ -38,7 +38,7 @@ export const commands = {
   "notification route disable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: false } },
   "notification retry": { operation: "retryNotifications", inbox: true, flags: ["request-id"] },
   "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["message-id"] },
-  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["message-id", "limit", "cursor"] },
+  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["message-id", "limit", "cursor", "pages"] },
   "engine status": { operation: "getEngineStatus" },
   "engine run": { operation: "runEngine", flags: ["inspection-cli"] },
   "engine step": { operation: "stepEngine", flags: ["max-attempts", "inspection-cli"] },
@@ -46,6 +46,7 @@ export const commands = {
 
 const globalFlags = { instance: "instanceManifestFilePath", inbox: "defaultInboxId", config: "clientConfigFilePath", format: "format", "deadline-ms": "deadlineMs" };
 const booleanFlags = new Set(["no-sender", "quiet", "bypass-focus", "help"]);
+const adapterFlags = new Set(["inspection-cli", "pages"]);
 const repeatableFlags = new Set(["to", "message-id"]);
 const fieldFlags = { "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
 
@@ -92,8 +93,18 @@ export function parseArguments(arguments_) {
     if (!allowedFlags.has(flagName)) throw createInputError(`Unknown or inapplicable flag --${flagName}.`, command.operation);
   }
 
-  if (flags.input && (command.flags ?? []).some((flagName) => flagName !== "inspection-cli" && Object.hasOwn(flags, flagName))) {
+  if (flags.input && (command.flags ?? []).some((flagName) => !adapterFlags.has(flagName) && Object.hasOwn(flags, flagName))) {
     throw createInputError("Do not combine --input with operation-specific convenience flags.", command.operation);
+  }
+
+  if (Object.hasOwn(flags, "pages") && flags.pages !== "all") {
+    const pageCount = Number(flags.pages);
+
+    if (!/^\d+$/.test(flags.pages) || !Number.isSafeInteger(pageCount) || pageCount < 1) {
+      throw createInputError("--pages requires a positive safe integer or all.", command.operation);
+    }
+
+    flags.pages = pageCount;
   }
 
   const selectors = {};

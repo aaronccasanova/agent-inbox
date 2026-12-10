@@ -3,7 +3,7 @@ import * as performanceHooks from 'node:perf_hooks';
 
 import { resolveContext as resolveContextData } from './context.mjs';
 import { createResult, getError, InboxError, fail } from './errors.mjs';
-import { fingerprint, parseJson } from './json.mjs';
+import { cloneJson, fingerprint, parseJson } from './json.mjs';
 import { executeOperation, isMutationOperation } from './operations.mjs';
 import { getSchema as getSchemaData, normalizeInput } from './schema.mjs';
 import { createStore, openStore } from './storage.mjs';
@@ -92,6 +92,55 @@ export async function execute(operation, input = {}, context = {}, options = {})
     return createResult(operation, instanceId, normalizedInput?.requestId ?? null, null, operationError);
   } finally {
     if (ownsStore) store?.close();
+  }
+}
+
+/** Lazily yield bounded page envelopes. Selection is captured on the first advance. */
+export async function* iteratePages(operation, input = {}, context = {}, options = {}) {
+  let pageInput;
+  let iterationContext;
+  let maxPages;
+
+  try {
+    if (!['listInboxes', 'listMessages', 'listNotificationAttempts'].includes(operation)) {
+      fail('INVALID_INPUT', 'Page iteration requires a paginated read operation.');
+    }
+
+    const iterationOptions = cloneJson(options);
+
+    if (!iterationOptions || typeof iterationOptions !== 'object' || Array.isArray(iterationOptions)
+      || Object.keys(iterationOptions).some((name) => name !== 'maxPages')) {
+      fail('INVALID_INPUT', 'Page iteration options only support maxPages.');
+    }
+
+    if (Object.hasOwn(iterationOptions, 'maxPages')
+      && (!Number.isSafeInteger(iterationOptions.maxPages) || iterationOptions.maxPages < 1)) {
+      fail('INVALID_INPUT', 'maxPages must be a positive safe integer.');
+    }
+
+    maxPages = iterationOptions.maxPages ?? Infinity;
+    pageInput = normalizeInput(operation, input);
+    iterationContext = context && typeof context === 'object' && !(context.read && context.transact)
+      ? { ...context } : context;
+  } catch (error) {
+    yield createResult(operation, null, null, null, getError(error));
+    return;
+  }
+
+  for (let pageNumber = 0; pageNumber < maxPages; pageNumber += 1) {
+    const result = await execute(operation, pageInput, iterationContext);
+    const completed = !result.ok || result.data.nextCursor === null;
+    const nextCursor = result.ok ? result.data.nextCursor : null;
+
+    if (!completed) {
+      pageInput = Object.hasOwn(pageInput, 'inboxId')
+        ? { inboxId: pageInput.inboxId, cursor: nextCursor }
+        : { cursor: nextCursor };
+    }
+
+    yield result;
+
+    if (completed) return;
   }
 }
 

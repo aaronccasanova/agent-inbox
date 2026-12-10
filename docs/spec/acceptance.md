@@ -1,6 +1,6 @@
 # Agent Inbox first-version acceptance criteria
 
-This is the normative verification appendix to draft revision 3 of the [first-version specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 contain 155 required core acceptance scenarios. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to draft revision 4 of the [first-version specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 contain 160 required core acceptance scenarios. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -102,6 +102,11 @@ Distinguish injected logical faults from actual process termination and durable 
 | L19 | Continue a filtered attempt scan with omitted/same/different selectors, or add a selector to an unfiltered cursor. | Omission inherits, explicit agreement succeeds, and disagreements return CURSOR_INVALID. Old unfiltered cursors work. Empty intermediate pages progress, and later admissions stay outside the original upper bound. |
 | L20 | Filter attempt history before/after pruning, including pruning between pages. | earliestRetainedPosition and historyTruncated remain inbox-wide, including empty/terminal pages. Absence does not claim complete history. |
 | L21 | Use message filtering through API, CLI convenience flags, JSON input, help, and schemas. | Equivalent result envelopes and validation. One optional identifier is accepted, repeated convenience selectors are rejected, and existing unfiltered behavior/output shapes remain compatible. |
+| L22 | Lazily traverse filtered pages, including the red/read then blue/unread example with limit one. | Empty pages continue to later matches and a terminal null cursor. Constructing or breaking the iterator causes no extra page reads. |
+| L23 | Traverse each list operation while arrivals, filters, or history retention change. | Original cursor bounds and live filtering remain authoritative. Preserve complete page envelopes and attempt-retention metadata. |
+| L24 | Fail the first or a later page, or pass an unsupported operation/helper option. | Yield one explicit failure and stop without retry, reset, scope broadening, or mutation. Consumer edits cannot redirect continuation. |
+| L25 | Cap a traversal, resume it, or stop within a page. | Positive safe-integer maxPages counts pages including empty ones. A non-null cursor remains visibly incomplete and resumes after the full page. |
+| L26 | Invoke traversal through CLI flags, JSON input, text output, errors, and a blocked or closed output pipe. | Same core traversal semantics and existing envelopes, streamed with backpressure. Invalid mode/flag combinations fail. Default single-page behavior remains compatible, and failed output stops further reads. |
 
 ## 6. Notification control matrix
 

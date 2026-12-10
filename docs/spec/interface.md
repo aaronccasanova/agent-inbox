@@ -2,7 +2,7 @@
 
 This is the normative interface appendix to the [first-version specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for version 1.0. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to draft revision 3, which adds message-filtered attempt history to revision 2 notice-scoped listing while preserving API major version 1. Existing persisted data and unfiltered cursors remain compatible.
+This appendix corresponds to draft revision 4, which adds SDK and CLI page traversal over revision 3 list operations while preserving API major version 1. Existing persisted data and unfiltered cursors remain compatible.
 
 ## 1. Common contract
 
@@ -79,6 +79,14 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 `Message` is `{metadata:<MessageMetadata>, recipientInboxIds:[ID], body:<JSON value>}`. The destination list is normalized and fixed. Metadata does not include a preview or generated summary. A deleted item is absent from get/list. Its minimal deletion/deduplication record is not a `Message` and cannot be fetched as content.
 
 `Page<T>` is `{items:[T], nextCursor:<string|null>, upperPosition:<decimal string>, evaluatedAt:<timestamp>}`. The initial default page size is 100 and maximum is 1,000, configurable through `limits.pageSize` and `limits.pageSizeMax`. Per-call `limit` selects a size within the effective maximum. An empty items array may still have a cursor when bounded scanning skipped filtered candidates. Consumers continue until `nextCursor=null`.
+
+#### Lazy traversal helper
+
+`iteratePages(operation, input={}, context={}, options={})` returns an async iterator of the existing result envelopes. Supported operations are `listInboxes`, `listMessages`, and `listNotificationAttempts`. The helper is separate from `execute` and the operation schema inventory. Unsupported operations MUST fail before execution. The closed options shape is `{maxPages?:positive safe integer}`. Invalid helper options or an unsupported operation yield one `INVALID_INPUT` envelope and terminate.
+
+Initialization and the first read occur only when iteration advances. Capture operation input and options at that point. Each advance performs at most one bounded list call and yields its unchanged envelope, including an empty page. Capture the continuation state before yielding so consumer edits cannot steer later reads. Continue using the bound cursor, preserving required context and selectors. End after `nextCursor=null`, a failed envelope, the optional page cap, or consumer termination. No prefetch, retries, scan restarts, or selection broadening occur. Caller-owned open-instance handles remain caller-owned.
+
+A page cap counts reads rather than matching items. If the cap ends traversal with a non-null cursor, preserve that cursor and all page metadata without claiming completion. A failed read is emitted once as its original error envelope. Each underlying call keeps its own deadline; there is no separate overall traversal deadline. Scope, upper bound, live filtering, retention, and page-level resumption retain the ordinary list contract.
 
 ### 2.3 Send outcomes
 
@@ -279,7 +287,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | Identities | `--message-id`, `--request-id`, `--inbox-id` for explicit creation. |
 | Sending | Repeatable `--to`, `--from` or `--no-sender`, `--reply-to`, `--in-reply-to`, `--quiet`, `--bypass-focus`. |
 | Body | Exactly one of `--text`, `--text-file`, `--body-json`, `--body-file`. A file value `-` reads stdin. |
-| Listing | `--read-state any|unread|read`, `--placement inbox|archived|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`. |
+| Listing | `--read-state any\|unread\|read`, `--placement inbox\|archived\|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`, and `--pages <count\|all>`. |
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
 | Notification mode | `--scope inbox|messages`, `--until` for postpone, selected IDs for messages. |
 | Focus | `--enabled true|false`, optional `--allow-bypass true|false`. |
@@ -288,6 +296,10 @@ The CLI MUST also provide ordinary flags for common agent operations:
 Do not mix operation fields supplied by JSON input with operation-specific convenience flags. That ambiguity is `INVALID_INPUT`. Global context/format flags may accompany JSON input. An inbox in JSON must agree with an explicit `--inbox` if both are supplied. Otherwise explicit operation input outranks default inbox resolution. Fixed-value aliases reject contradictory JSON values: for example, route enable with enabled=false or mark-read with readState=unread is invalid. The engine inspection-executable default is a documented CLI execution-context default and can accompany JSON input when omitted there, but an explicit contradictory override fails. Help MUST explain these rules and show lossless file/stdin input.
 
 Caller-known IDs are required before mutating dispatch. The CLI MUST NOT silently generate an ID only after beginning a send. `id generate` supports preparation, and wrappers may offer a documented prepare operation later. Automatic IDs are not required for version one. A text-file body is encoded as a JSON string exactly, including its trailing newline. JSON body files use value semantics and the canonicalization rules.
+
+`inbox list`, `message list`, and `notification attempts` accept `--pages <count|all>` to invoke the core traversal helper. The value MUST be a positive safe integer or the literal `all`. A numeric count maps to the SDK's `maxPages`; `all` omits that cap. Omission preserves the ordinary one-page call. This is an adapter control and MAY accompany `--input`; it MUST NOT enter operation JSON. Other commands reject this flag.
+
+Traversal streams one existing envelope per page as newline-delimited JSON, or renders each page separately in text mode. Empty pages and terminal empty pages remain visible. The CLI MUST wait for output acceptance before requesting another page and stop further reads on output failure. A failed page uses the existing error exit mapping. An intentional page cap exits zero but retains a non-null continuation cursor when incomplete. Consumers MUST check both success and the cursor to determine completion. Default single-page commands, per-page limits, and per-call deadlines are unchanged.
 
 ### 6.2 Context and client configuration
 
@@ -299,7 +311,7 @@ For each selector/setting: explicit CLI value, then its named environment variab
 
 ### 6.3 Output and exit status
 
-Default CLI output is JSON for both terminals and pipes. `--format text` is an optional human presentation of the same result. Bounded commands print exactly one result envelope to stdout with a trailing newline. Diagnostics go to stderr. ANSI colors and progress text MUST NOT corrupt JSON output. Help and schema output are available without engine execution.
+Default CLI output is JSON for both terminals and pipes. `--format text` is an optional human presentation of the same result. Without `--pages`, bounded commands print exactly one result envelope to stdout with a trailing newline. Diagnostics go to stderr. ANSI colors and progress text MUST NOT corrupt JSON output. Help and schema output are available without engine execution.
 
 | Exit code | Meaning |
 | --- | --- |

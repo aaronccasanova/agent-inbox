@@ -32,6 +32,37 @@ const result = await execute('sendMessage', {
 
 Plain text is a JSON string. Bodies are opaque data. `parseJson` detects duplicate keys before normal parsing can erase them. Both the parser and API reject non-finite numbers, unsafe integers, invalid Unicode, cyclic or non-JSON values, and nesting beyond 256 containers. Encode precision-sensitive quantities as strings. Arrays retain order and Unicode is not normalized.
 
+## Traverse pages lazily
+
+`iteratePages(operation, input, context, options)` is an async iterator over the existing result envelopes for `listInboxes`, `listMessages`, and `listNotificationAttempts`. It calls the same bounded operations used by `execute`. It is a client helper, not another operation in the schema inventory.
+
+```js
+import { iteratePages } from './packages/core/dist/index.mjs';
+
+for await (const pageResult of iteratePages('listMessages', {
+  inboxId: 'reviewer',
+  readState: 'unread',
+  limit: 100,
+}, context)) {
+  if (!pageResult.ok) throw new Error(pageResult.error.code);
+
+  const nextMessage = pageResult.data.items[0];
+
+  if (!nextMessage) continue;
+
+  console.log(nextMessage);
+  break;
+}
+```
+
+The iterator yields empty pages too, follows their continuation cursors, and stops after a page with `nextCursor: null`. It performs no reads until iteration starts and no prefetch. Breaking the loop prevents further page requests. It does not cancel an already pending read. Input and traversal options are captured when iteration first advances. Later edits to those values or to a yielded result cannot redirect the scan.
+
+Each page retains its original result envelope, including observation time, upper position, cursor, and any attempt-retention metadata. A failed read is yielded once with `ok: false`, then iteration ends. Check `ok` on every result: an error is not evidence of an empty or completed scan. There is no automatic retry, cursor reset, notice-scope fallback, body fetch, or read-state mutation.
+
+The optional fourth argument is `{maxPages: 10}`, where `maxPages` must be a positive safe integer. It caps page reads, including empty pages. A cap can leave the final successful page's `nextCursor` non-null. Save that cursor and start another iterator with the same operation/context and required inbox ID to resume. Unknown options and unsupported operations produce an `INVALID_INPUT` envelope before any operation executes. Omitting the cap traverses to the captured scan bound unless the consumer stops or a read fails.
+
+`limit` still controls candidates per page, and `context.deadlineMs` applies separately to each read. Neither is a total traversal budget. Pages retain live filtering within the captured upper position, so the traversal is not a historical snapshot. A page cursor resumes after the entire page: if you stop partway through its items, retain the remaining items before resuming from that cursor.
+
 ## Inspect a message's notification attempts
 
 ```js
