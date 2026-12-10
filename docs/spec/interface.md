@@ -287,7 +287,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | Identities | `--message-id`, `--request-id`, `--inbox-id` for explicit creation. |
 | Sending | Repeatable `--to`, `--from` or `--no-sender`, `--reply-to`, `--in-reply-to`, `--quiet`, `--bypass-focus`. |
 | Body | Exactly one of `--text`, `--text-file`, `--body-json`, `--body-file`. A file value `-` reads stdin. |
-| Listing | `--read-state any|unread|read`, `--placement inbox|archived|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`, `--all-pages`, and `--max-pages`. |
+| Listing | `--read-state any\|unread\|read`, `--placement inbox\|archived\|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`, and `--pages <count\|all>`. |
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
 | Notification mode | `--scope inbox|messages`, `--until` for postpone, selected IDs for messages. |
 | Focus | `--enabled true|false`, optional `--allow-bypass true|false`. |
@@ -297,7 +297,7 @@ Do not mix operation fields supplied by JSON input with operation-specific conve
 
 Caller-known IDs are required before mutating dispatch. The CLI MUST NOT silently generate an ID only after beginning a send. `id generate` supports preparation, and wrappers may offer a documented prepare operation later. Automatic IDs are not required for version one. A text-file body is encoded as a JSON string exactly, including its trailing newline. JSON body files use value semantics and the canonicalization rules.
 
-`inbox list`, `message list`, and `notification attempts` accept `--all-pages` to invoke the core traversal helper. Optional `--max-pages` requires that mode and a positive safe integer. These are adapter controls and MAY accompany `--input`; they MUST NOT enter operation JSON. Other commands reject these flags.
+`inbox list`, `message list`, and `notification attempts` accept `--pages <count|all>` to invoke the core traversal helper. The value MUST be a positive safe integer or the literal `all`. A numeric count maps to the SDK's `maxPages`; `all` omits that cap. Omission preserves the ordinary one-page call. This is an adapter control and MAY accompany `--input`; it MUST NOT enter operation JSON. Other commands reject this flag.
 
 Traversal streams one existing envelope per page as newline-delimited JSON, or renders each page separately in text mode. Empty pages and terminal empty pages remain visible. The CLI MUST wait for output acceptance before requesting another page and stop further reads on output failure. A failed page uses the existing error exit mapping. An intentional page cap exits zero but retains a non-null continuation cursor when incomplete. Consumers MUST check both success and the cursor to determine completion. Default single-page commands, per-page limits, and per-call deadlines are unchanged.
 
@@ -311,7 +311,7 @@ For each selector/setting: explicit CLI value, then its named environment variab
 
 ### 6.3 Output and exit status
 
-Default CLI output is JSON for both terminals and pipes. `--format text` is an optional human presentation of the same result. Without `--all-pages`, bounded commands print exactly one result envelope to stdout with a trailing newline. Diagnostics go to stderr. ANSI colors and progress text MUST NOT corrupt JSON output. Help and schema output are available without engine execution.
+Default CLI output is JSON for both terminals and pipes. `--format text` is an optional human presentation of the same result. Without `--pages`, bounded commands print exactly one result envelope to stdout with a trailing newline. Diagnostics go to stderr. ANSI colors and progress text MUST NOT corrupt JSON output. Help and schema output are available without engine execution.
 
 | Exit code | Meaning |
 | --- | --- |

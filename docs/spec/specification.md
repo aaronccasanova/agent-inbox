@@ -1,6 +1,6 @@
 # Agent Inbox first-version specification
 
-Specification version: 1.0 draft, revision 4. Prepared November 29, 2026, revised December 9. This specifies required behavior. It does not report an implemented or tested product.
+Specification version: 1.0 draft, revision 4. Prepared November 29, 2026, revised December 10. This specifies required behavior. It does not report an implemented or tested product.
 
 Revision 4 adds lazy page traversal in the SDK and an explicit streaming CLI mode. Existing bounded operations, result envelopes, API major version, and persistence remain unchanged. Traversal can stop at a caller-selected page cap while preserving a continuation cursor.
 

@@ -26,8 +26,8 @@ await test.test("CLI traversal preserves empty filtered pages, max-page cursors,
 
   const arguments_ = ["message", "list", "--inbox", "recipient", "--read-state", "unread", "--limit", "1"];
   const singlePage = fixture.run(arguments_);
-  const allPages = fixture.run([...arguments_, "--all-pages"]);
-  const limitedPages = fixture.run([...arguments_, "--all-pages", "--max-pages", "1"]);
+  const allPages = fixture.run([...arguments_, "--pages", "all"]);
+  const limitedPages = fixture.run([...arguments_, "--pages", "1"]);
 
   assert.equal(singlePage.status, 0, singlePage.stderr);
   assert.equal(singlePage.results.length, 1);
@@ -39,9 +39,9 @@ await test.test("CLI traversal preserves empty filtered pages, max-page cursors,
   assert.equal(limitedPages.status, 0, limitedPages.stderr);
   assert.deepEqual(limitedPages.results, singlePage.results.map((result) => ({ ...result, data: { ...result.data, evaluatedAt: limitedPages.results[0].data.evaluatedAt } })));
 
-  const resumed = fixture.run(["message", "list", "--all-pages", "--input", "-"], { inboxId: "recipient", cursor: limitedPages.results[0].data.nextCursor });
-  const jsonPages = fixture.run(["message", "list", "--all-pages", "--max-pages", "2", "--input", "-"], { inboxId: "recipient", readState: "unread", limit: 1 });
-  const terminalEmpty = fixture.run(["message", "list", "--all-pages", "--input", "-"], { inboxId: "recipient", readState: "read", limit: 1 });
+  const resumed = fixture.run(["message", "list", "--pages", "all", "--input", "-"], { inboxId: "recipient", cursor: limitedPages.results[0].data.nextCursor });
+  const jsonPages = fixture.run(["message", "list", "--pages", "2", "--input", "-"], { inboxId: "recipient", readState: "unread", limit: 1 });
+  const terminalEmpty = fixture.run(["message", "list", "--pages", "all", "--input", "-"], { inboxId: "recipient", readState: "read", limit: 1 });
 
   assert.equal(resumed.status, 0, resumed.stderr);
   assert.deepEqual(resumed.results.map((result) => result.data.items.map((message) => message.messageId)), [["blue"]]);
@@ -52,7 +52,7 @@ await test.test("CLI traversal preserves empty filtered pages, max-page cursors,
   assert.deepEqual(terminalEmpty.results.map((result) => result.data.items.map((message) => message.messageId)), [["red"], []]);
   assert.equal(terminalEmpty.results[1].data.nextCursor, null);
 
-  const textPages = fixture.run([...arguments_, "--all-pages", "--format", "text"]);
+  const textPages = fixture.run([...arguments_, "--pages", "all", "--format", "text"]);
 
   assert.equal(textPages.status, 0, textPages.stderr);
   assert.equal(textPages.stdout.match(/listMessages: ok\n/g).length, 2);
@@ -62,12 +62,29 @@ await test.test("CLI traversal preserves empty filtered pages, max-page cursors,
 
 await test.test("CLI inbox and message-filtered attempt traversal retain their ordinary page envelopes", async (testContext) => {
   const fixture = await createFixture(testContext);
-  const inboxPages = fixture.run(["inbox", "list", "--all-pages", "--input", "-"], { limit: 1 });
+
+  for (const inboxId of ["third", "fourth"]) await fixture.call("createInbox", { inboxId });
+
+  const inboxPages = fixture.run(["inbox", "list", "--pages", "all", "--input", "-"], { limit: 1 });
+  const cappedPages = fixture.run(["inbox", "list", "--pages", "3", "--limit", "1"]);
+  const largestCap = fixture.run(["inbox", "list", "--pages", "9007199254740991", "--limit", "1"]);
 
   assert.equal(inboxPages.status, 0, inboxPages.stderr);
-  assert.deepEqual(inboxPages.results.map((result) => result.data.items[0].inboxId), ["sender", "recipient"]);
+  assert.deepEqual(inboxPages.results.map((result) => result.data.items[0].inboxId), ["sender", "recipient", "third", "fourth"]);
   assert.ok(inboxPages.results.every((result) => result.operation === "listInboxes"));
-  assert.equal(inboxPages.results[1].data.nextCursor, null);
+  assert.equal(inboxPages.results[3].data.nextCursor, null);
+  assert.equal(cappedPages.status, 0, cappedPages.stderr);
+  assert.deepEqual(cappedPages.results.map((result) => result.data.items[0].inboxId), ["sender", "recipient", "third"]);
+  assert.ok(cappedPages.results[2].data.nextCursor);
+  assert.equal(largestCap.status, 0, largestCap.stderr);
+  assert.deepEqual(largestCap.results.map((result) => result.data.items[0].inboxId), ["sender", "recipient", "third", "fourth"]);
+  assert.equal(largestCap.results[3].data.nextCursor, null);
+
+  const resumedPages = fixture.run(["inbox", "list", "--pages=all", "--cursor", cappedPages.results[2].data.nextCursor]);
+
+  assert.equal(resumedPages.status, 0, resumedPages.stderr);
+  assert.deepEqual(resumedPages.results.map((result) => result.data.items[0].inboxId), ["fourth"]);
+  assert.equal(resumedPages.results[0].data.nextCursor, null);
 
   await fixture.call("configureRoute", { requestId: "route", inboxId: "recipient", action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixture.tempDirPath } });
   await fixture.call("setRouteEnabled", { requestId: "enable", inboxId: "recipient", enabled: true });
@@ -81,9 +98,9 @@ await test.test("CLI inbox and message-filtered attempt traversal retain their o
     await fixture.call("setReadState", { requestId: `read-${messageId}`, inboxId: "recipient", messageIds: [messageId], readState: "read" });
   }
 
-  const attemptPages = fixture.run(["notification", "attempts", "--inbox", "recipient", "--message-id", "blue", "--limit", "1", "--all-pages"]);
-  const attemptJsonPages = fixture.run(["notification", "attempts", "--all-pages", "--input", "-"], { inboxId: "recipient", messageId: "blue", limit: 1 });
-  const noMatches = fixture.run(["notification", "attempts", "--inbox", "recipient", "--message-id", "unknown", "--limit", "1", "--all-pages"]);
+  const attemptPages = fixture.run(["notification", "attempts", "--inbox", "recipient", "--message-id", "blue", "--limit", "1", "--pages", "all"]);
+  const attemptJsonPages = fixture.run(["notification", "attempts", "--pages", "all", "--input", "-"], { inboxId: "recipient", messageId: "blue", limit: 1 });
+  const noMatches = fixture.run(["notification", "attempts", "--inbox", "recipient", "--message-id", "unknown", "--limit", "1", "--pages", "all"]);
 
   for (const execution of [attemptPages, attemptJsonPages]) {
     assert.equal(execution.status, 0, execution.stderr);
@@ -100,17 +117,24 @@ await test.test("CLI inbox and message-filtered attempt traversal retain their o
 await test.test("CLI traversal rejects invalid adapter flags and preserves operation errors", async (testContext) => {
   const fixture = await createFixture(testContext);
   const invalidArguments = [
-    ["message", "list", "--max-pages", "1"],
-    ["message", "list", "--all-pages", "--max-pages", "0"],
-    ["message", "list", "--all-pages", "--max-pages", "-1"],
-    ["message", "list", "--all-pages", "--max-pages", "1.5"],
-    ["message", "list", "--all-pages", "--max-pages", "9007199254740992"],
+    ["message", "list", "--pages"],
+    ["message", "list", "--pages", "0"],
+    ["message", "list", "--pages", "-1"],
+    ["message", "list", "--pages", "1.5"],
+    ["message", "list", "--pages", "9007199254740992"],
+    ["message", "list", "--pages", "ALL"],
+    ["message", "list", "--pages", "true"],
+    ["message", "list", "--pages", "1e3"],
+    ["message", "list", "--pages="],
+    ["message", "list", "--pages", "all", "--pages", "all"],
+    ["message", "list", "--pages", "1", "--pages", "all"],
+    ["message", "get", "--pages", "1"],
+    ["version", "--pages", "all"],
+    ["inbox", "list", "--pages", "all", "--input", "-", "--limit", "1"],
+    ["message", "list", "--all-pages"],
     ["message", "list", "--all-pages=true"],
-    ["message", "list", "--all-pages", "--all-pages"],
-    ["message", "list", "--all-pages", "--max-pages", "1", "--max-pages", "2"],
-    ["message", "get", "--all-pages"],
-    ["version", "--all-pages"],
-    ["inbox", "list", "--all-pages", "--input", "-", "--limit", "1"],
+    ["message", "list", "--max-pages", "1"],
+    ["message", "list", "--pages", "all", "--max-pages", "1"],
   ];
 
   for (const arguments_ of invalidArguments) {
@@ -124,15 +148,22 @@ await test.test("CLI traversal rejects invalid adapter flags and preserves opera
   for (const [input, errorCode] of [
     [{ inboxId: "missing" }, "INBOX_NOT_FOUND"],
     [{ inboxId: "recipient", cursor: "invalid" }, "CURSOR_INVALID"],
+    [{ inboxId: "recipient", pages: "all" }, "INVALID_INPUT"],
     [{ inboxId: "recipient", allPages: true }, "INVALID_INPUT"],
     [{ inboxId: "recipient", maxPages: 1 }, "INVALID_INPUT"],
   ]) {
-    const execution = fixture.run(["message", "list", "--all-pages", "--input", "-"], input);
+    const execution = fixture.run(["message", "list", "--pages", "all", "--input", "-"], input);
 
     assert.equal(execution.status, 2, execution.stdout);
     assert.equal(execution.results.length, 1);
     assert.equal(execution.results[0].error.code, errorCode);
   }
+
+  const help = childProcess.spawnSync(process.execPath, [executableFilePath, "message", "list", "--help"], { env: environment, encoding: "utf8", timeout: 10000 });
+
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /--pages <count\|all>/);
+  assert.doesNotMatch(help.stdout, /--all-pages|--max-pages/);
 });
 
 await test.test("CLI traversal stops on closed output and retains standard SIGTERM behavior", async (testContext) => {
@@ -143,7 +174,7 @@ await test.test("CLI traversal stops on closed output and retains standard SIGTE
   }
 
   for (const interruption of ["close", "signal"]) {
-    const processHandle = childProcess.spawn(process.execPath, [executableFilePath, "inbox", "list", "--instance", fixture.context.instanceManifestFilePath, "--limit", "1", "--all-pages"], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    const processHandle = childProcess.spawn(process.execPath, [executableFilePath, "inbox", "list", "--instance", fixture.context.instanceManifestFilePath, "--limit", "1", "--pages", "all"], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
     let receivedOutput = false;
     let stderr = "";
     const timeout = setTimeout(() => processHandle.kill("SIGKILL"), 5000);

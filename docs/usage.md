@@ -80,19 +80,19 @@ Follow `nextCursor` until null, including when a filtered page is empty. A curso
 
 ### Traverse multiple pages
 
-Use `--all-pages` on `inbox list`, `message list`, or `notification attempts` to follow cursors through the core SDK helper:
+Use `--pages <count|all>` on `inbox list`, `message list`, or `notification attempts` to follow cursors through the core SDK helper:
 
 ```sh
-agent-inbox message list --inbox coordinator --read-state unread --limit 100 --all-pages
-agent-inbox notification attempts --inbox coordinator --message-id update-001 --all-pages --max-pages 10
-agent-inbox message list --all-pages --input @/absolute/path/to/list.json
+agent-inbox message list --inbox coordinator --read-state unread --limit 100 --pages all
+agent-inbox notification attempts --inbox coordinator --message-id update-001 --pages 10
+agent-inbox message list --pages 3 --input @/absolute/path/to/list.json
 ```
 
 JSON mode emits one existing result envelope per line, including empty pages. Text mode renders each page separately. Check every envelope's `ok` field. A failed read is emitted once and exits with the ordinary error status. Output is streamed without collecting the scan in memory, and output failure stops further page requests.
 
-`--max-pages` requires `--all-pages` and a positive safe integer. It limits candidate pages, including empty pages. Reaching the cap is a successful bounded traversal, but a non-null final `nextCursor` means the scan is incomplete. Resume with `--cursor` and the same command/context. Only a successful page with `nextCursor: null` establishes completion of that scan. An empty items array or exit status zero alone does not.
+`--pages` accepts a positive safe integer or the literal `all`. A count limits candidate pages, including empty pages. `--pages all` continues until the cursor is exhausted or a read fails. Reaching the cap is a successful bounded traversal, but a non-null final `nextCursor` means the scan is incomplete. Resume with `--cursor` and the same command/context. Only a successful page with `nextCursor: null` establishes completion of that scan. An empty items array or exit status zero alone does not.
 
-Without `--all-pages`, each invocation still returns one page. `--limit` remains the per-page candidate limit and `--deadline-ms` applies separately to each read. Traversal has no separate overall time limit. Omit the page cap to traverse the captured bound, or stop the process when enough results have been received. Later arrivals require a new scan, and changing filters remain live at each page's observation point.
+Without `--pages`, each invocation still returns one page. `--limit` remains the per-page candidate limit and `--deadline-ms` applies separately to each read. Traversal has no separate overall time limit. Use `--pages all` to traverse the captured bound, or stop the process when enough results have been received. Later arrivals require a new scan, and changing filters remain live at each page's observation point.
 
 Reply-route resolution does not send, mark read, or reply to all recipients. Prepare a new send with a new ID to the returned inbox and preserve the returned `inReplyToMessageId`.
 
@@ -169,7 +169,7 @@ Repair blocked configuration before retrying. Retry requests preserve controls a
 
 ## Recover outcomes
 
-Default CLI stdout is one result envelope for each bounded operation. `--all-pages` streams page envelopes, and `engine run` writes started and stopped envelopes. Check `version`, `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
+Default CLI stdout is one result envelope for each bounded operation. `--pages` streams page envelopes, and `engine run` writes started and stopped envelopes. Check `version`, `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
 
 | Exit | Interpretation |
 | --- | --- |

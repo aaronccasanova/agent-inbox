@@ -4,13 +4,19 @@ The initial Agent Inbox 0.1.0 validation covered the version 1.0 draft revision 
 
 ## Revision 4: lazy page traversal
 
-The [issue #4](https://github.com/aaronccasanova/agent-inbox/issues/4) change passed `pnpm build` and the full `pnpm test` suite on December 9, 2026 (December 10 UTC): **142 tests passed, zero failed, zero skipped**, in 17.38 seconds. The runtime remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final addition was a test for changing retention metadata; no production code changed after the successful build.
+The initial [issue #4](https://github.com/aaronccasanova/agent-inbox/issues/4) change passed `pnpm build` and the full `pnpm test` suite on December 9, 2026 (December 10 UTC): **142 tests passed, zero failed, zero skipped**, in 17.38 seconds. The runtime remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final addition was a test for changing retention metadata; no production code changed after the successful build.
 
 Twelve new [core traversal tests](../packages/core/test/pagination.test.mjs) exercise the public helper against real SQLite. They cover the reported filtered-empty first page, lazy reads and early break, fixed upper bounds with live filters, page caps and resumption, input/context/options capture, and consumer mutation of yielded results. All three list operations retain their page contracts. Pruning between attempt pages changes the retention boundary on a terminal empty page while preserving the original upper position. Unsupported operations and invalid helper options fail before storage access. First-page errors, invalidated cursors, injected retryable storage failure, and lost notice membership remain explicit and terminate without retry or broader selection.
 
 Seven new [CLI traversal tests](../packages/cli/test/pagination.test.mjs) cover convenience and JSON input, all three list surfaces, single-page compatibility, caps/resumption, empty terminal pages, text output, validation, and error exit codes. Spawned CLI processes verify downstream pipe closure and standard SIGTERM termination. Separate controlled Node Writable streams verify that slow writes prevent further page pulls and that output failure closes iteration. These controlled stream tests establish backpressure behavior, not a universal pipe-buffer or process-timing guarantee.
 
 Independent implementation and documentation review found no remaining issues. The assertion map adds L22-L26, bringing the contract to 160 scenarios. All local Markdown targets and 137 catalog test-title links were checked. The helper is an SDK export, so the existing 30-operation schema inventory, default one-page calls, result envelopes, and persisted data remain compatible. This change adds traversal ergonomics and streamed output. It does not change full-state storage loading, introduce a total traversal deadline, or claim new latency or memory measurements. Live consumer adoption remains separate from these tests.
+
+### CLI review refinement
+
+The [CLI review](https://github.com/aaronccasanova/agent-inbox/pull/5#issuecomment-7598918437) simplified traversal selection to `--pages <count|all>`. Omission still returns one page, a positive safe integer caps traversal, and `all` follows the captured cursor bound. The SDK helper and numeric `maxPages` option are unchanged. Help, examples, and the draft interface contract now use this single option.
+
+The refinement passed `pnpm build`, 24 focused CLI tests, and the full suite on December 10, 2026: **142 tests passed, zero failed, zero skipped**, in 17.13 seconds on the same runtime profile. Existing traversal tests now also verify counts one and three, the maximum safe integer, `--pages=all`, resumable capped scans, missing/malformed/duplicate values, rejection of the replaced flags, operation-JSON separation, and updated help. Independent review found no functional issues. All 137 catalog test links and local Markdown targets were rechecked.
 
 ## Revision 3: message-filtered attempt history
 
