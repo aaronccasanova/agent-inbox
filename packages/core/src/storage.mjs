@@ -115,10 +115,10 @@ function connectStore(context, manifest, initializing, options = {}) {
       read(callback, callOptions = {}) {
         try {
           const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
-          applyBudget(deadlineAtMonotonic);
+          applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
           database.exec('BEGIN');
           try {
-            const result = callback(readState());
+            const result = callback(callOptions.metadataOnly ? readMetadata() : readState());
             if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage reads must be synchronous.');
             requireBudget(deadlineAtMonotonic);
             database.exec('COMMIT');
@@ -134,14 +134,14 @@ function connectStore(context, manifest, initializing, options = {}) {
         let commitStarted = false;
         const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
         try {
-          applyBudget(deadlineAtMonotonic);
+          applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
           database.exec('BEGIN IMMEDIATE');
-          const state = readState();
+          const state = callOptions.metadataOnly ? readMetadata() : readState();
           validateState(state, manifest);
           const result = callback(state);
           if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage transactions must be synchronous.');
-          persistBodies(state);
-          const stateContent = persistRecords(state);
+          if (!callOptions.metadataOnly) persistBodies(state);
+          const stateContent = callOptions.metadataOnly ? JSON.stringify(state) : persistRecords(state);
           requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
           requireBudget(deadlineAtMonotonic);
@@ -188,15 +188,21 @@ function connectStore(context, manifest, initializing, options = {}) {
     throw getStorageError(error, 'noEffect');
   }
 
-  function applyBudget(deadlineAtMonotonic) {
+  function applyBudget(deadlineAtMonotonic, busyTimeoutMs) {
     requireBudget(deadlineAtMonotonic);
-    if (Number.isFinite(deadlineAtMonotonic)) database.exec(`PRAGMA busy_timeout=${Math.max(1, Math.ceil(deadlineAtMonotonic - performanceHooks.performance.now()))}`);
+    const remainingMs = Number.isFinite(deadlineAtMonotonic) ? deadlineAtMonotonic - performanceHooks.performance.now() : context.deadlineMs ?? 30000;
+    const waitMs = Math.max(1, Math.ceil(Math.min(remainingMs, busyTimeoutMs ?? remainingMs)));
+    database.exec(`PRAGMA busy_timeout=${waitMs}`);
+  }
+
+  function readMetadata() {
+    const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
+    if (!row) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
+    return JSON.parse(row.content);
   }
 
   function readState() {
-    const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
-    if (!row) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
-    const state = JSON.parse(row.content);
+    const state = readMetadata();
     const recordSnapshot = new Map();
 
     for (const collectionName of collectionNames) state[collectionName] = Object.create(null);

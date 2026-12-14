@@ -39,6 +39,7 @@ function adoptInstance(input, quarantine, options) {
 
   state.instance.schemaVersion = 2;
   state.instance.settings = mergeSettings(defaults, state.instance.settings);
+  state.cursorSecret = crypto.randomBytes(32).toString('hex');
   state.instance.recoveryGeneration = crypto.randomUUID();
   state.instance.recoveryBlocked = quarantine;
   state.instance.revision = String(BigInt(state.instance.revision) + 1n);

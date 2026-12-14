@@ -195,11 +195,14 @@ test.test("E07/E08: bounded coverage and persisted route rotation give fair conc
   const notices = [];
   let active = 0;
   let maximumActive = 0;
+  let releaseConcurrent;
+  const concurrent = new Promise((resolve) => { releaseConcurrent = resolve; });
   const deliver = async (_action, notice) => {
     active += 1;
     maximumActive = Math.max(maximumActive, active);
     notices.push(notice);
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    if (notices.length === 2) releaseConcurrent();
+    if (notices.length <= 2) await concurrent;
     active -= 1;
     return submitted;
   };

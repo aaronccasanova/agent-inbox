@@ -1,5 +1,4 @@
 import * as crypto from "node:crypto";
-import * as performanceHooks from "node:perf_hooks";
 
 import { InboxError } from "./errors.mjs";
 import { acceptIncomingMessage, getIncomingReceipt, getOutgoingEnvelope } from "./outbox.mjs";
@@ -23,10 +22,12 @@ export function recoverOutgoingClaims(state, runtime, now) {
   }
 }
 
-export function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) {
+export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) {
   let budgetStopped = false;
 
-  const attempt = runtime.store.transact((state) => {
+  const attempt = await runtime.store.transact((state) => {
+    if (runtime.stopping || runtime.failure) return null;
+
     requireOwnership(state, runtime, "outgoingAdmission");
 
     if (state.instance.recoveryBlocked) return null;
@@ -83,6 +84,7 @@ export function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnershi
 
       const attemptId = crypto.randomUUID();
       const receiptOnly = Boolean(record.cancelledAt);
+      const invocationDeadlineMonotonic = runtime.monotonic() + settings.attemptDeadlineMs;
       const envelope = receiptOnly ? null : getOutgoingEnvelope(state, record, recipient);
 
       const previousEvidence = recipient.evidence;
@@ -112,6 +114,7 @@ export function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnershi
         peer: peer ? structuredClone(peer) : null,
         envelope,
         deadlineMs: settings.attemptDeadlineMs,
+        invocationDeadlineMonotonic,
       };
     }
 
@@ -123,8 +126,15 @@ export function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnershi
 
 export async function invokeOutgoingAttempt(runtime, attempt, controller, requireOwnership) {
   runtime.options.fault?.("afterOutgoingAdmissionCommit", attempt);
+  const invocationDeadlineMonotonic = Math.min(attempt.invocationDeadlineMonotonic, runtime.stepDeadlineMonotonic ?? Infinity);
 
-  const disposition = runtime.store.read((state) => {
+  function getPreInvocationFailure(deadlineMs = invocationDeadlineMonotonic - runtime.monotonic()) {
+    if (controller.signal.aborted) return { kind: "unknown", code: "TRANSPORT_ABORTED", diagnostic: "The outgoing invocation was aborted before dispatch." };
+    if (deadlineMs <= 0) return { kind: "temporaryFailure", outcome: "noEffect", code: "TRANSPORT_DEADLINE_EXCEEDED", diagnostic: "The outgoing admission deadline elapsed before invocation." };
+    return null;
+  }
+
+  const disposition = await runtime.store.read((state) => {
     requireOwnership(state, runtime, "outgoingInvocation");
     const record = state.sends[attempt.messageId];
     const recipient = findRecipient(record, attempt);
@@ -139,23 +149,30 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
 
   const receiptOnly = attempt.receiptOnly || disposition.cancelled;
   runtime.options.fault?.("beforeOutgoingInvocation", attempt);
+  const preInvocationFailure = getPreInvocationFailure();
+
+  if (preInvocationFailure) return preInvocationFailure;
 
   if (attempt.local) {
-    let receipt;
+    let observation;
 
     try {
-      receipt = runtime.store.transact((state) => {
+      observation = await runtime.store.transact((state) => {
         requireOwnership(state, runtime, "outgoingLocalAcceptance");
         const record = state.sends[attempt.messageId];
         const recipient = findRecipient(record, attempt);
 
         requireClaim(recipient, attempt, runtime);
 
+        const preInvocationFailure = getPreInvocationFailure();
+
+        if (preInvocationFailure) return preInvocationFailure;
+
         if (record.cancelledAt || receiptOnly) {
-          return getIncomingReceipt(state, { originInstanceId: attempt.originInstanceId, messageId: attempt.messageId, inboxId: attempt.destination.inboxId, digest: attempt.digest });
+          return { kind: "receipt", receipt: getIncomingReceipt(state, { originInstanceId: attempt.originInstanceId, messageId: attempt.messageId, inboxId: attempt.destination.inboxId, digest: attempt.digest }) };
         }
 
-        return acceptIncomingMessage(state, attempt.envelope, { now: new Date(runtime.now()).toISOString(), authenticatedOriginInstanceId: attempt.originInstanceId });
+        return { kind: "receipt", receipt: acceptIncomingMessage(state, attempt.envelope, { now: new Date(runtime.now()).toISOString(), authenticatedOriginInstanceId: attempt.originInstanceId }) };
       });
 
     } catch (error) {
@@ -169,11 +186,10 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
     }
 
     runtime.options.fault?.("afterOutgoingInvocation", attempt);
-    return { kind: "receipt", receipt };
+    return observation;
   }
 
-  const startedAt = performanceHooks.performance.now();
-  const requestOptions = { deadlineMs: attempt.deadlineMs, signal: controller.signal };
+  const requestOptions = { signal: controller.signal };
   const receiptRequest = {
     protocolVersion: 1,
     originInstanceId: attempt.originInstanceId,
@@ -186,6 +202,12 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
   let observation;
 
   if (receiptOnly || attempt.previousEvidence === "unknown") {
+    const deadlineMs = invocationDeadlineMonotonic - runtime.monotonic();
+    const preInvocationFailure = getPreInvocationFailure(deadlineMs);
+
+    if (preInvocationFailure) return preInvocationFailure;
+
+    requestOptions.deadlineMs = deadlineMs;
     observation = await requestRemoteReceipt(attempt.peer, receiptRequest, requestOptions);
 
     if (observation.kind !== "receipt" || observation.receipt || receiptOnly) {
@@ -195,7 +217,7 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
   }
 
   // Cancellation can arrive while the read-only query is in flight.
-  const cancelled = runtime.store.read((state) => {
+  const cancelled = await runtime.store.read((state) => {
     requireOwnership(state, runtime, "outgoingDispatch");
     const record = state.sends[attempt.messageId];
 
@@ -205,15 +227,22 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
 
   if (cancelled) return { kind: "receipt", receipt: null };
 
-  requestOptions.deadlineMs = Math.max(1, attempt.deadlineMs - (performanceHooks.performance.now() - startedAt));
-  observation = await Promise.resolve().then(() => (runtime.options.deliverOutgoing ?? deliverRemoteMessage)(attempt.peer, attempt.envelope, requestOptions))
+  observation = await Promise.resolve().then(() => {
+    const deadlineMs = invocationDeadlineMonotonic - runtime.monotonic();
+    const preInvocationFailure = getPreInvocationFailure(deadlineMs);
+
+    if (preInvocationFailure) return preInvocationFailure;
+
+    requestOptions.deadlineMs = deadlineMs;
+    return (runtime.options.deliverOutgoing ?? deliverRemoteMessage)(attempt.peer, attempt.envelope, requestOptions);
+  })
     .catch(() => ({ kind: "unknown", code: "DELIVERY_RESULT_LOST", diagnostic: "The outgoing transport returned no reliable receipt." }));
   runtime.options.fault?.("afterOutgoingInvocation", attempt);
 
   return observation;
 }
 
-export function settleOutgoingAttempt(runtime, attempt, observation, requireOwnership) {
+export async function settleOutgoingAttempt(runtime, attempt, observation, requireOwnership) {
   try {
     if (!observation || !["receipt", "blocked", "temporaryFailure", "unknown", "cancelledBeforeInvocation"].includes(observation.kind)) throw new Error("Invalid observation");
     if (observation.kind === "receipt" && observation.receipt !== null) validateIncomingReceipt(observation.receipt, attempt);
@@ -221,7 +250,7 @@ export function settleOutgoingAttempt(runtime, attempt, observation, requireOwne
     observation = { kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The outgoing transport returned no valid receipt." };
   }
 
-  runtime.store.transact((state) => {
+  await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "outgoingSettlement");
     const record = state.sends[attempt.messageId];
     const recipient = findRecipient(record, attempt);

@@ -6,13 +6,27 @@ The initial verified implementation and tests are commit `3b35094469ae22ed3ee94c
 
 ### PR review corrections
 
-The response-validation, restore-quarantine, and CLI-diagnostic corrections passed `pnpm build` and the complete `pnpm test` suite on December 13, 2026 (December 14 UTC): **208 tests passed, zero failed, zero skipped**, in 25.30 seconds on the same runtime profile. The current [acceptance map](acceptance-coverage.md) retains 185 scenarios and has 184 verified test-title anchors. All 612 local documentation links were checked.
+The response-validation, restore-quarantine, and CLI-diagnostic corrections passed `pnpm build` and the complete `pnpm test` suite on December 13, 2026 (December 14 UTC): **208 tests passed, zero failed, zero skipped**, in 25.30 seconds on the same runtime profile. At that checkpoint, the [acceptance map](acceptance-coverage.md) retained 185 scenarios with 184 verified test-title anchors. All 612 local documentation links were checked.
 
 Nineteen real loopback transport cases commit recipient acceptance before returning an unusable response, including JSON primitives, malformed envelopes/receipts, nonboolean success, inconsistent status, authentication rejection, and unverified identity/generation/protocol. Each case preserves uncertainty, allows another destination to complete, and recovers the original receipt after cancellation and body pruning without a second body transmission. Separate preflight and TLS assertions preserve known non-acceptance without erasing earlier uncertainty. The new malformed-response regression fails on the prior PR head with an uncaught null-property error.
 
 Four restore regressions fail on the prior head and pass with the fix. Real backup/restoration and command-marker tests cover both engine modes with notification and outgoing work due, elapsed pacing, route re-enablement, explicit retry, and retained active-attempt history. A controlled admission-boundary injection verifies the invocation recheck. The CLI regression also fails on the prior head and passes with the fix: an unreadable temporary SQLite database yields the same normalized SDK and CLI failure envelope, including retryability and SQLite details. Selector validation and context-free commands retain their behavior.
 
 These corrections do not change storage layout or the wire/API version. The retained-history measurements, runtime workload, snapshot check, and actual prior-writer check below remain evidence for the initial clean source revision. They were not rerun for this focused correction, and no new performance, platform, deployment, or live-integration claim is made.
+
+### Worker progress and restored-history corrections
+
+These corrections passed `pnpm build` and the complete ordinary `pnpm test` suite on December 13, 2026 (December 14 UTC): **255 tests passed, zero failed, zero skipped**, in 28.10 seconds on the same runtime profile. The acceptance map retains 185 scenarios with 206 verified test-title anchors. All 668 local documentation links passed checks at this implementation checkpoint. The concurrency test now holds its first callback until the second arrives, replacing a 15 ms overlap assumption with an explicit assertion of concurrent invocation.
+
+The second integration review exposed a foreground-worker progress failure under retained-history load, cursor continuity across restored copies, and historical notification changes after a quarantined inspector crashed. The fixes keep the existing lease and outcome guarantees: the engine yields between storage operations, bounds admission batches, renews only a still-valid owner through the small metadata row, and retries only SQLite busy/locked failures known to have no effect. Unknown commit outcomes and expired or changed owners remain failures.
+
+New real-SQLite regressions verify metadata-only renewal preserves records and bodies, short engine lock waits do not leak into ordinary calls, base and extended lock errors retry safely, ambiguous commits never repeat, and persistent contention respects the step budget. Shutdown during admission or idle evaluation cannot start work or leave the engine sleeping. Delayed local acceptance is suppressed after its invocation timer aborts. Both worker lanes also compare elapsed monotonic time directly, so synchronous storage cannot bypass an overdue timer. Invocation, receipt lookup, and remote dispatch consume the time remaining since admission and the step budget instead of receiving a fresh full timeout. Focused regressions fail before the fixes and cover expiration during admission commit and state loading, shortened timers, preserved public deadlines, and unchanged expired-owner fencing. Earlier acceptance uncertainty stays unknown after a proven pre-invocation timeout.
+
+All four list cursors survive ordinary reopen but fail with `CURSOR_INVALID` across older, equal-position, source, and sibling restored generations. Real backup/restoration exercises public API, SDK traversal, and CLI `--pages all` behavior. A separate inspector process receives SIGKILL, then replacement ownership after lease expiry preserves historical attempts, route pacing, retained message progress, and exact notice membership even with a lowered retention limit. The prior PR head fails both restoration regressions. Opening copies restored before this fix does not retroactively rotate their secrets.
+
+A deterministic scheduling test makes individually bounded storage work span more than one lease and requires all eight outgoing commitments to settle under the same renewed owner. The dedicated [default-worker workload](../packages/core/test/workloads/worker-progress.test.mjs) separately uses real clocks, 10,000 distinct 1 KiB retained histories, 16 durable commitments from an exited sender, and three concurrent client processes making 60 sends, 60 read-state updates, and 60 page reads. It requires matching recipient receipts and bodies, no active claims, lease renewal under one owner epoch, and clean shutdown without caller resubmission or worker restart. This workload fails on the prior PR head with `ownLeaseExpired` and incomplete settlement. It is run separately from the ordinary suite to avoid competing test load.
+
+These corrections preserve the storage layout and wire/API versions. Earlier operation-cost, notification workload, snapshot, and prior-writer measurements remain evidence for their named revisions. The full-worker workload adds progress evidence for this finite local load, not a maximum-capacity, other-platform, or live-integration claim.
 
 ### Initial correctness and process evidence
 
@@ -61,6 +75,7 @@ Use the runtime and pnpm version above, a clean checkout, and permission to bind
 pnpm install --frozen-lockfile
 pnpm build
 pnpm test
+AGENT_INBOX_PROGRESS_REPORT=/absolute/path/to/worker-progress-verification.json node --test packages/core/test/workloads/worker-progress.test.mjs
 node scripts/benchmark-outbox.mjs /absolute/path/to/outbox-measurements.json 100,1000,10000
 node scripts/measure-runtime.mjs /absolute/path/to/runtime-measurements-v2.json
 node scripts/verify-schema-boundary.mjs /absolute/path/to/schema-1-checkout

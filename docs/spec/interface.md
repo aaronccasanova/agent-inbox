@@ -80,6 +80,8 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 
 `Page<T>` is `{items:[T], nextCursor:<string|null>, upperPosition:<decimal string>, evaluatedAt:<timestamp>}`. The initial default page size is 100 and maximum is 1,000, configurable through `limits.pageSize` and `limits.pageSizeMax`. Per-call `limit` selects a size within the effective maximum. An empty items array may still have a cursor when bounded scanning skipped filtered candidates. Consumers continue until `nextCursor=null`.
 
+Cursors survive ordinary process restart but not offline migration or restoration into another recovery generation. Every list operation returns `CURSOR_INVALID` for a cross-history cursor. SDK and CLI traversal preserve that failure and do not restart or report successful exhaustion.
+
 #### Lazy traversal helper
 
 `iteratePages(operation, input={}, context={}, options={})` returns an async iterator of the existing result envelopes. Supported operations are `listInboxes`, `listMessages`, `listOutgoingMessages`, and `listNotificationAttempts`. The helper is separate from `execute` and the operation schema inventory. Unsupported operations MUST fail before execution. The closed options shape is `{maxPages?:positive safe integer}`. Invalid helper options or an unsupported operation yield one `INVALID_INPUT` envelope and terminate.

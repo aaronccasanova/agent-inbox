@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as sqlite from "node:sqlite";
@@ -179,6 +180,106 @@ test.test("Notification invocation rechecks quarantine after durable admission w
     assert.equal(store.read((state) => state.routes.receiver.blocked), null);
     assert.equal(store.read((state) => state.routes.receiver.progress.activeAttemptId), null);
   } finally {
+    store.close();
+  }
+});
+
+test.test("Quarantined history survives inspector SIGKILL, lease reacquisition, and lower retention limits", async (testContext) => {
+  const fixture = await createNotificationFixture(testContext);
+  assert.equal((await fixture.call("setInstanceSettings", { requestId: "source-retention", settings: { engine: { attemptHistoryCount: 2 } } })).ok, true);
+
+  for (let attemptNumber = 0; attemptNumber < 2; attemptNumber += 1) {
+    const step = await execute("stepEngine", inspection, fixture.context, { clock: fixture.clock });
+    assert.equal(step.ok, true, JSON.stringify(step));
+    assert.equal(step.data.attemptsSettled, 1);
+    fixture.advance(60000);
+  }
+
+  assert.equal(fs.readFileSync(fixture.markerFilePath, "utf8"), "notification\nnotification\n");
+  fs.unlinkSync(fixture.markerFilePath);
+  const interrupted = await execute("stepEngine", inspection, fixture.context, {
+    clock: fixture.clock,
+    fault(phase) { if (phase === "afterAdmissionCommit") throw new Error("Original engine interrupted"); },
+  });
+
+  assert.equal(interrupted.ok, false);
+  assert.equal(interrupted.error.outcome, "unknown");
+  await addPendingOutgoing(fixture);
+  const context = await restoreFixture(fixture, createBackup(fixture), "inspector-crash");
+  const store = openStore(context);
+  let inspector;
+
+  try {
+    const before = store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends }));
+    const activeAttemptId = before.routes.receiver.progress.activeAttemptId;
+    const historyBefore = await execute("listNotificationAttempts", { inboxId: "receiver" }, store, { clock: fixture.clock });
+    const membershipsBefore = new Map();
+
+    assert.equal(Object.keys(before.attempts).length, 3);
+    assert.equal(before.attempts[activeAttemptId].outcome, null);
+
+    for (const attemptId of Object.keys(before.attempts)) {
+      const membership = await execute("listMessages", { inboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
+      assert.equal(membership.ok, true, JSON.stringify(membership));
+      membershipsBefore.set(attemptId, membership.data.items);
+    }
+
+    const coreModuleUrl = new URL("../src/index.mjs", import.meta.url).href;
+    const inspectorSource = `import { startEngine } from ${JSON.stringify(coreModuleUrl)}; const handle = await startEngine(${JSON.stringify(context)}, ${JSON.stringify(inspection)}, { clock: () => ${fixture.clock()} }); process.send(handle.started); await handle.completion;`;
+
+    inspector = childProcess.spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", inspectorSource], { stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    let inspectorDiagnostics = "";
+    inspector.stderr.on("data", (chunk) => { inspectorDiagnostics += chunk; });
+    const inspectorStarted = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Inspector startup timed out: ${inspectorDiagnostics}`)), 5000);
+      inspector.once("message", (message) => { clearTimeout(timer); resolve(message); });
+      inspector.once("error", (error) => { clearTimeout(timer); reject(error); });
+    });
+
+    assert.notEqual(inspectorStarted.ownerId, before.attempts[activeAttemptId].ownerId);
+    assert.deepEqual(store.read((state) => state.attempts), before.attempts);
+    assert.deepEqual(store.read((state) => state.routes), before.routes);
+    const competing = await execute("stepEngine", inspection, context, { clock: fixture.clock });
+    assert.equal(competing.error.code, "ENGINE_BUSY");
+    assert.equal(competing.error.details.reason, "activeCompetingOwner");
+
+    const inspectorExited = new Promise((resolve) => inspector.once("exit", (code, signal) => resolve({ code, signal })));
+    inspector.kill("SIGKILL");
+    assert.equal((await inspectorExited).signal, "SIGKILL");
+    inspector = null;
+    fixture.advance(11000);
+    const reacquired = await execute("stepEngine", inspection, store, { clock: fixture.clock });
+
+    assert.equal(reacquired.ok, true, JSON.stringify(reacquired));
+    assert.equal(reacquired.data.attemptsStarted, 0);
+    assert.equal(reacquired.data.outgoingAttemptsStarted, 0);
+    assert.equal(reacquired.data.nextEvaluationAt, null);
+    assert.ok(BigInt(reacquired.data.engineObservation.ownerEpoch) > BigInt(inspectorStarted.ownerEpoch));
+    assert.equal(reacquired.data.engineObservation.ownerId, null);
+    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends })), before);
+
+    const lowered = await execute("setInstanceSettings", { requestId: "restored-retention", settings: { engine: { attemptHistoryCount: 1 } } }, store, { clock: fixture.clock });
+    assert.equal(lowered.ok, true, JSON.stringify(lowered));
+    const reconciled = await execute("stepEngine", inspection, store, { clock: fixture.clock });
+    assert.equal(reconciled.ok, true, JSON.stringify(reconciled));
+    assert.equal(reconciled.data.attemptsStarted, 0);
+    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends })), before);
+    const historyAfter = await execute("listNotificationAttempts", { inboxId: "receiver" }, store, { clock: fixture.clock });
+    assert.deepEqual(historyAfter.data.items, historyBefore.data.items);
+    assert.equal(historyAfter.data.historyTruncated, historyBefore.data.historyTruncated);
+    assert.equal(historyAfter.data.earliestRetainedPosition, historyBefore.data.earliestRetainedPosition);
+
+    for (const [attemptId, items] of membershipsBefore) {
+      const membership = await execute("listMessages", { inboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
+      assert.deepEqual(membership.data.items, items);
+    }
+
+    assert.equal(fs.existsSync(fixture.markerFilePath), false);
+  } finally {
+    if (inspector) {
+      const inspectorExited = new Promise((resolve) => inspector.once("exit", resolve));
+      if (inspector.kill("SIGKILL")) await inspectorExited;
+    }
     store.close();
   }
 });

@@ -27,31 +27,31 @@ export async function stepEngine(store, input, options = {}) {
   runtime.stepDeadlineMonotonic = startedAt + deadlineMs;
   runtime.stepStorageDeadline = performanceHooks.performance.now() + deadlineMs;
 
-  const parallelAttempts = runtime.store.read((state) => Math.max(state.instance.settings.engine.parallelAttempts, state.instance.settings.delivery?.parallelAttempts ?? 0));
+  const parallelAttempts = await runtime.store.read((state) => Math.max(state.instance.settings.engine.parallelAttempts, state.instance.settings.delivery?.parallelAttempts ?? 0));
   const maxAttempts = input.maxAttempts ?? 1;
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > parallelAttempts) {
     throw new InboxError("INVALID_INPUT", "maxAttempts must be between one and the instance concurrency limit.");
   }
 
-  acquireOwnership(runtime);
+  await acquireOwnership(runtime);
   const heartbeatTimer = startHeartbeat(runtime);
   let budgetStopped = false;
 
   try {
-    reconcileEngine(runtime);
+    await reconcileEngine(runtime);
 
     while (runtime.attemptsStarted < maxAttempts && !runtime.stopping) {
       const remainingBudgetMs = deadlineMs - (runtime.monotonic() - startedAt);
-      const preferOutgoing = store.read((state) => state.engineLastWorkKind !== "outgoing");
+      const preferOutgoing = await runtime.store.read((state) => state.engineLastWorkKind !== "outgoing");
       let outgoing = preferOutgoing;
-      let admission = outgoing ? admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) : admitAttempt(runtime, remainingBudgetMs);
+      let admission = outgoing ? await admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) : await admitAttempt(runtime, remainingBudgetMs);
 
       if (admission.budgetStopped) budgetStopped = true;
 
       if (!admission.attempt) {
         outgoing = !outgoing;
-        admission = outgoing ? admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) : admitAttempt(runtime, remainingBudgetMs);
+        admission = outgoing ? await admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) : await admitAttempt(runtime, remainingBudgetMs);
       }
 
       if (admission.budgetStopped) budgetStopped = true;
@@ -65,9 +65,9 @@ export async function stepEngine(store, input, options = {}) {
 
     if (runtime.failure) throw runtime.failure;
 
-    releaseOwnership(runtime);
+    await releaseOwnership(runtime);
 
-    const observation = runtime.store.read((state) => {
+    const observation = await runtime.store.read((state) => {
       const evaluation = getInstanceEvaluation(state, runtime.now());
       const stoppedReason = budgetStopped
         ? "budget"
@@ -99,17 +99,18 @@ export async function stepEngine(store, input, options = {}) {
     throw runtime.failure;
   } finally {
     clearInterval(heartbeatTimer);
+    await runtime.renewal?.catch(() => {});
 
-    if (!runtime.released && !runtime.failure) releaseOwnership(runtime);
+    if (!runtime.released && !runtime.failure) await releaseOwnership(runtime);
   }
 }
 
 export async function runEngine(store, input, options = {}) {
   const runtime = createRuntime(store, input, options);
 
-  acquireOwnership(runtime);
+  await acquireOwnership(runtime);
 
-  const started = store.read((state) => getEngineStatus(state, runtime.now()));
+  const started = await runtime.store.read((state) => getEngineStatus(state, runtime.now()));
   const completion = executeEngineLoop(runtime);
 
   return {
@@ -166,19 +167,16 @@ function createRuntime(store, input, options) {
     lastClockObservation: { wall: now(), monotonic: monotonic() },
   };
 
+  runtime.storage = store;
+  runtime.leaseUntil = null;
+  runtime.renewal = null;
   runtime.store = {
     ...store,
     read(callback, budget = {}) {
-      return store.read(callback, runtime.stepStorageDeadline === undefined ? budget : {
-        ...budget,
-        deadlineAtMonotonic: Math.min(budget.deadlineAtMonotonic ?? Infinity, runtime.stepStorageDeadline),
-      });
+      return executeStorageOperation(runtime, "read", callback, budget);
     },
     transact(callback, budget = {}) {
-      return store.transact(callback, runtime.stepStorageDeadline === undefined ? budget : {
-        ...budget,
-        deadlineAtMonotonic: Math.min(budget.deadlineAtMonotonic ?? Infinity, runtime.stepStorageDeadline),
-      });
+      return executeStorageOperation(runtime, "transact", callback, budget);
     },
   };
 
@@ -199,8 +197,8 @@ function validateInspectionExecutable(executableFilePath) {
   }
 }
 
-function acquireOwnership(runtime) {
-  runtime.store.transact((state) => {
+async function acquireOwnership(runtime) {
+  const ownership = await runtime.store.transact((state) => {
     const now = runtime.now();
     const engine = state.engine;
 
@@ -221,11 +219,15 @@ function acquireOwnership(runtime) {
     engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
     engine.lastHeartbeatAt = new Date(now).toISOString();
     engine.inspectionExecutableFilePath = runtime.input.inspectionExecutableFilePath;
-    runtime.ownerEpoch = engine.ownerEpoch;
+    return { ownerEpoch: engine.ownerEpoch, leaseUntil: Date.parse(engine.leaseUntil) };
   });
+
+  Object.assign(runtime, ownership);
 }
 
 function recoverAbandonedOwnership(state, runtime, now) {
+  if (state.instance.recoveryBlocked) return;
+
   recoverOutgoingClaims(state, runtime, now);
 
   for (const route of Object.values(state.routes)) {
@@ -260,33 +262,74 @@ function startHeartbeat(runtime) {
   return setInterval(() => {
     if (runtime.released || runtime.failure) return;
 
-    try {
-      runtime.store.transact((state) => {
-        requireOwnership(state, runtime, "heartbeat");
-
-        const now = runtime.now();
-        const monotonic = runtime.monotonic();
-        const wallElapsed = now - runtime.lastClockObservation.wall;
-        const monotonicElapsed = monotonic - runtime.lastClockObservation.monotonic;
-
-        if (Math.abs(wallElapsed - monotonicElapsed) > 1000) {
-          state.engine.clockAnomalyCount = (state.engine.clockAnomalyCount ?? 0) + 1;
-          state.engine.lastClockAnomalyAt = new Date(now).toISOString();
-        }
-
-        runtime.lastClockObservation = { wall: now, monotonic };
-        state.engine.lastHeartbeatAt = new Date(now).toISOString();
-        state.engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
-      });
-    } catch (error) {
+    renewOwnership(runtime).catch((error) => {
       runtime.failure = buildEngineFailure(runtime, error);
       runtime.stopping = true;
 
       for (const active of [...runtime.active.values(), ...runtime.activeOutgoing.values()]) active.controller.abort();
 
       runtime.wake?.();
-    }
+    });
   }, heartbeatIntervalMs);
+}
+
+async function executeStorageOperation(runtime, method, callback, budget = {}, renewing = false) {
+  const deadlineAtMonotonic = Math.min(budget.deadlineAtMonotonic ?? Infinity, runtime.stepStorageDeadline ?? Infinity, performanceHooks.performance.now() + 30000);
+
+  while (true) {
+    // A real event-loop turn lets timers, receipts, and other attempts run before more synchronous storage work.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    if (!renewing && runtime.ownerEpoch !== null && !runtime.released && runtime.leaseUntil > runtime.now()
+      && (runtime.renewal || runtime.leaseUntil - runtime.now() <= leaseDurationMs - heartbeatIntervalMs)) {
+      await renewOwnership(runtime);
+    }
+
+    const leaseRemainingMs = runtime.leaseUntil === null || runtime.released ? Infinity : runtime.leaseUntil - runtime.now();
+    const storageDeadline = Math.min(deadlineAtMonotonic, performanceHooks.performance.now() + Math.max(100, leaseRemainingMs));
+
+    try {
+      return runtime.storage[method](callback, { ...budget, deadlineAtMonotonic: storageDeadline, busyTimeoutMs: 100 });
+    } catch (error) {
+      const sqliteCode = error.details?.sqliteCode;
+      const isBusy = error.code === "STORAGE_UNAVAILABLE" && error.outcome === "noEffect"
+        && typeof sqliteCode === "number" && [5, 6].includes(sqliteCode & 255);
+
+      if (!isBusy || performanceHooks.performance.now() >= deadlineAtMonotonic
+        || (runtime.leaseUntil !== null && !runtime.released && runtime.leaseUntil <= runtime.now())) throw error;
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}
+
+function renewOwnership(runtime) {
+  if (runtime.renewal) return runtime.renewal;
+  if (runtime.released || runtime.failure) return Promise.resolve();
+
+  runtime.renewal = executeStorageOperation(runtime, "transact", (state) => {
+    if (runtime.released) return null;
+
+    requireOwnership(state, runtime, "heartbeat");
+
+    const now = runtime.now();
+    const monotonic = runtime.monotonic();
+    const wallElapsed = now - runtime.lastClockObservation.wall;
+    const monotonicElapsed = monotonic - runtime.lastClockObservation.monotonic;
+
+    if (Math.abs(wallElapsed - monotonicElapsed) > 1000) {
+      state.engine.clockAnomalyCount = (state.engine.clockAnomalyCount ?? 0) + 1;
+      state.engine.lastClockAnomalyAt = new Date(now).toISOString();
+    }
+
+    state.engine.lastHeartbeatAt = new Date(now).toISOString();
+    state.engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
+    return { leaseUntil: now + leaseDurationMs, lastClockObservation: { wall: now, monotonic } };
+  }, { metadataOnly: true }, true).then((ownership) => {
+    if (ownership) Object.assign(runtime, ownership);
+  }).finally(() => { runtime.renewal = null; });
+
+  return runtime.renewal;
 }
 
 async function executeEngineLoop(runtime) {
@@ -303,7 +346,7 @@ async function executeEngineLoop(runtime) {
         if (fileName?.toString() !== signalFileName || eventTimer || runtime.stopping) return;
 
         try {
-          const eventTargetMs = runtime.store.read((state) => state.instance.settings.schedule.eventTargetMs);
+          const eventTargetMs = runtime.eventTargetMs ?? 100;
 
           eventTimer = setTimeout(() => {
             eventTimer = null;
@@ -323,26 +366,28 @@ async function executeEngineLoop(runtime) {
     }
 
     while (!runtime.stopping) {
-      const reconcileIntervalMs = runtime.store.read((state) => state.instance.settings.schedule.reconcileIntervalMs);
+      const settings = await runtime.store.read((state) => state.instance.settings, { metadataOnly: true });
+      const reconcileIntervalMs = settings.schedule.reconcileIntervalMs;
+      runtime.eventTargetMs = settings.schedule.eventTargetMs;
 
       if (runtime.monotonic() - lastReconciliationMonotonic >= reconcileIntervalMs) {
-        reconcileEngine(runtime);
+        await reconcileEngine(runtime);
         lastReconciliationMonotonic = runtime.monotonic();
       }
 
-      const parallelAttempts = runtime.store.read((state) => state.instance.settings.engine.parallelAttempts);
-      const outgoingParallelAttempts = runtime.store.read((state) => state.instance.settings.delivery?.parallelAttempts ?? 0);
+      const parallelAttempts = settings.engine.parallelAttempts;
+      const outgoingParallelAttempts = settings.delivery?.parallelAttempts ?? 0;
 
-      while (!runtime.stopping && runtime.activeOutgoing.size < outgoingParallelAttempts) {
-        const admission = admitOutgoingAttempt(runtime, Infinity, requireOwnership);
+      for (let admissionCount = 0; admissionCount < outgoingParallelAttempts && !runtime.stopping && runtime.activeOutgoing.size < outgoingParallelAttempts; admissionCount += 1) {
+        const admission = await admitOutgoingAttempt(runtime, Infinity, requireOwnership);
 
         if (!admission.attempt) break;
 
         startOutgoingAttempt(runtime, admission.attempt);
       }
 
-      while (!runtime.stopping && runtime.active.size < parallelAttempts) {
-        const admission = admitAttempt(runtime, Infinity);
+      for (let admissionCount = 0; admissionCount < parallelAttempts && !runtime.stopping && runtime.active.size < parallelAttempts; admissionCount += 1) {
+        const admission = await admitAttempt(runtime, Infinity);
 
         if (!admission.attempt) break;
 
@@ -352,7 +397,11 @@ async function executeEngineLoop(runtime) {
       if (runtime.failure) throw runtime.failure;
       if (runtime.stopping) break;
 
-      const evaluation = runtime.store.read((state) => getInstanceEvaluation(state, runtime.now(), runtime));
+      const evaluation = await runtime.store.read((state) => getInstanceEvaluation(state, runtime.now(), runtime));
+
+      if (runtime.failure) throw runtime.failure;
+      if (runtime.stopping) break;
+
       const untilReconciliationMs = reconcileIntervalMs - (runtime.monotonic() - lastReconciliationMonotonic);
       const untilNotificationMs = runtime.active.size < parallelAttempts && evaluation.notificationEvaluationAt
         ? Date.parse(evaluation.notificationEvaluationAt) - runtime.now() : Infinity;
@@ -379,11 +428,11 @@ async function executeEngineLoop(runtime) {
 
     if (runtime.failure) throw runtime.failure;
 
-    releaseOwnership(runtime);
+    await releaseOwnership(runtime);
 
     return {
       event: "stopped",
-      engineObservation: runtime.store.read((state) => getEngineStatus(state, runtime.now())),
+      engineObservation: await runtime.store.read((state) => getEngineStatus(state, runtime.now())),
       reason: runtime.stopReason,
       uncertainAttemptIds: [...runtime.uncertainAttemptIds],
     };
@@ -397,21 +446,22 @@ async function executeEngineLoop(runtime) {
     throw runtime.failure;
   } finally {
     clearInterval(heartbeatTimer);
+    await runtime.renewal?.catch(() => {});
     clearTimeout(eventTimer);
     watcher?.close();
   }
 }
 
-function reconcileEngine(runtime) {
-  runtime.store.transact((state) => {
+async function reconcileEngine(runtime) {
+  await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "reconciliation");
     state.engine.lastReconciliationAt = new Date(runtime.now()).toISOString();
     pruneAttempts(state);
   });
 }
 
-function admitAttempt(runtime, remainingBudgetMs) {
-  const candidates = runtime.store.read((state) => getFairRoutes(state).map((inboxId) => {
+async function admitAttempt(runtime, remainingBudgetMs) {
+  const candidates = await runtime.store.read((state) => getFairRoutes(state).map((inboxId) => {
     const route = state.routes[inboxId];
     const evaluation = getRouteEvaluation(state, inboxId, runtime.now());
     const schedule = getEffectiveSchedule(state, route);
@@ -433,7 +483,9 @@ function admitAttempt(runtime, remainingBudgetMs) {
       continue;
     }
 
-    const admittedAttempt = runtime.store.transact((state) => {
+    const admittedAttempt = await runtime.store.transact((state) => {
+      if (runtime.stopping || runtime.failure) return null;
+
       requireOwnership(state, runtime, "notificationAdmission");
 
       const now = runtime.now();
@@ -459,6 +511,7 @@ function admitAttempt(runtime, remainingBudgetMs) {
       const coveredItems = evaluation.dueItems.slice(0, state.instance.settings.engine.coverageLimit);
       const admittedAt = new Date(now).toISOString();
       const deadlineAt = new Date(now + schedule.actionDeadlineMs).toISOString();
+      const invocationDeadlineMonotonic = runtime.monotonic() + schedule.actionDeadlineMs;
 
       inbox.attemptPosition = (BigInt(inbox.attemptPosition ?? "0") + 1n).toString();
 
@@ -504,6 +557,7 @@ function admitAttempt(runtime, remainingBudgetMs) {
         action: structuredClone(route.action),
         notice,
         actionDeadlineMs: schedule.actionDeadlineMs,
+        invocationDeadlineMonotonic,
         minimumIntervalMs: schedule.minimumIntervalMs,
         outputBytesMax: state.instance.settings.engine.outputBytesMax,
         noticeTooLarge,
@@ -566,7 +620,7 @@ function startAttempt(runtime, admittedAttempt) {
 async function invokeAttempt(runtime, admittedAttempt, controller) {
   runtime.options.fault?.("afterAdmissionCommit", admittedAttempt);
 
-  const disposition = runtime.store.read((state) => {
+  const disposition = await runtime.store.read((state) => {
     requireOwnership(state, runtime, "notificationInvocation");
 
     const attempt = state.attempts[admittedAttempt.attemptId];
@@ -601,14 +655,29 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
 
   runtime.options.fault?.("beforeInvocation", admittedAttempt);
 
+  const invocationDeadlineMonotonic = Math.min(admittedAttempt.invocationDeadlineMonotonic, runtime.stepDeadlineMonotonic ?? Infinity);
+  const deadlineMs = invocationDeadlineMonotonic - runtime.monotonic();
+  const canceledBeforeInvocation = {
+    outcome: "canceledBeforeInvocation", code: "ACTION_DEADLINE_EXCEEDED",
+    diagnostic: "The admission deadline elapsed before invocation. The action was not invoked.", diagnosticTruncated: false,
+  };
+
+  if (deadlineMs <= 0) return canceledBeforeInvocation;
+
   let deadlineTimer;
 
   try {
-    const delivery = Promise.resolve().then(() => runtime.deliver(admittedAttempt.action, admittedAttempt.notice, {
-      deadlineMs: admittedAttempt.actionDeadlineMs,
-      outputBytesMax: admittedAttempt.outputBytesMax,
-      signal: controller.signal,
-    })).catch(() => ({
+    const delivery = Promise.resolve().then(() => {
+      const remainingDeadlineMs = invocationDeadlineMonotonic - runtime.monotonic();
+
+      if (remainingDeadlineMs <= 0) return canceledBeforeInvocation;
+
+      return runtime.deliver(admittedAttempt.action, admittedAttempt.notice, {
+        deadlineMs: remainingDeadlineMs,
+        outputBytesMax: admittedAttempt.outputBytesMax,
+        signal: controller.signal,
+      });
+    }).catch(() => ({
       outcome: "uncertain", code: "DELIVERY_RESULT_LOST",
       diagnostic: "Delivery failed without a reliable result. External effects may have occurred.", diagnosticTruncated: false,
     }));
@@ -620,7 +689,7 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
           outcome: "uncertain", code: "ACTION_TIMEOUT",
           diagnostic: "The action exceeded its invocation deadline. External effects may have occurred.", diagnosticTruncated: false,
         });
-      }, admittedAttempt.actionDeadlineMs);
+      }, deadlineMs);
     });
 
     const observation = await Promise.race([delivery, deadline]);
@@ -637,8 +706,8 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
   }
 }
 
-function settleAttempt(runtime, admittedAttempt, observation) {
-  runtime.store.transact((state) => {
+async function settleAttempt(runtime, admittedAttempt, observation) {
+  await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "notificationSettlement");
 
     const attempt = state.attempts[admittedAttempt.attemptId];
@@ -729,6 +798,8 @@ function selectDelay(nominalDelayMs, schedule, random) {
 }
 
 function pruneAttempts(state) {
+  if (state.instance.recoveryBlocked) return;
+
   for (const inbox of Object.values(state.inboxes)) {
     const settledAttempts = Object.values(state.attempts)
       .filter((attempt) => attempt.inboxId === inbox.inboxId && attempt.outcome !== null)
@@ -816,8 +887,8 @@ function buildOwnershipDetails(state, runtime, reason, phase, now) {
   };
 }
 
-function releaseOwnership(runtime) {
-  runtime.store.transact((state) => {
+async function releaseOwnership(runtime) {
+  await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "release");
     state.engine.ownerId = null;
     state.engine.leaseUntil = null;
@@ -843,15 +914,16 @@ function startOutgoingAttempt(runtime, attempt) {
 
   let deadlineTimer;
   const invocation = invokeOutgoingAttempt(runtime, attempt, controller, requireOwnership);
+  const deadlineMs = Math.max(0, Math.min(attempt.invocationDeadlineMonotonic, runtime.stepDeadlineMonotonic ?? Infinity) - runtime.monotonic());
   const deadline = new Promise((resolve) => {
     deadlineTimer = setTimeout(() => {
       controller.abort();
       resolve({ kind: "unknown", code: "TRANSPORT_TIMEOUT", diagnostic: "The outgoing invocation exceeded its deadline. Acceptance may have committed." });
-    }, attempt.deadlineMs);
+    }, deadlineMs);
   });
   const completion = Promise.race([invocation, deadline])
-    .then((observation) => {
-      settleOutgoingAttempt(runtime, attempt, observation, requireOwnership);
+    .then(async (observation) => {
+      await settleOutgoingAttempt(runtime, attempt, observation, requireOwnership);
       runtime.attemptsSettled += 1;
       runtime.outgoingAttemptsSettled += 1;
     })
