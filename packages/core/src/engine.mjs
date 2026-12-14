@@ -289,13 +289,15 @@ async function executeStorageOperation(runtime, method, callback, budget = {}, r
     const storageDeadline = Math.min(deadlineAtMonotonic, performanceHooks.performance.now() + Math.max(100, leaseRemainingMs));
 
     try {
-      return runtime.storage[method](callback, { ...budget, deadlineAtMonotonic: storageDeadline, busyTimeoutMs: 100 });
+      return runtime.storage[method](callback, { ...budget, deadlineAtMonotonic: storageDeadline, busyTimeoutMs: 100, maxSnapshotAttempts: 1 });
     } catch (error) {
       const sqliteCode = error.details?.sqliteCode;
-      const isBusy = error.code === "STORAGE_UNAVAILABLE" && error.outcome === "noEffect"
-        && typeof sqliteCode === "number" && [5, 6].includes(sqliteCode & 255);
+      const isSnapshotConflict = method === "transact" && error.retryable === true
+        && error.details?.storageCode === "SNAPSHOT_CHANGED" && sqliteCode == null;
+      const isRetryableContention = error.code === "STORAGE_UNAVAILABLE" && error.outcome === "noEffect"
+        && (isSnapshotConflict || (typeof sqliteCode === "number" && [5, 6].includes(sqliteCode & 255)));
 
-      if (!isBusy || performanceHooks.performance.now() >= deadlineAtMonotonic
+      if (!isRetryableContention || performanceHooks.performance.now() >= deadlineAtMonotonic
         || (runtime.leaseUntil !== null && !runtime.released && runtime.leaseUntil <= runtime.now())) throw error;
 
       await new Promise((resolve) => setTimeout(resolve, 20));

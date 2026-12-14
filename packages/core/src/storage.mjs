@@ -134,9 +134,18 @@ function connectStore(context, manifest, initializing, options = {}) {
         let commitStarted = false;
         const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
         try {
-          applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
-          database.exec('BEGIN IMMEDIATE');
-          const state = callOptions.metadataOnly ? readMetadata() : readState();
+          let state;
+
+          if (callOptions.metadataOnly) {
+            applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
+            database.exec('BEGIN IMMEDIATE');
+            state = readMetadata();
+          } else {
+            const preparationDeadlineAtMonotonic = Math.min(deadlineAtMonotonic ?? Infinity, performanceHooks.performance.now() + (context.deadlineMs ?? 30000));
+
+            state = prepareTransactionState(preparationDeadlineAtMonotonic, callOptions);
+          }
+
           validateState(state, manifest);
           const result = callback(state);
           if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage transactions must be synchronous.');
@@ -191,6 +200,41 @@ function connectStore(context, manifest, initializing, options = {}) {
     const remainingMs = Number.isFinite(deadlineAtMonotonic) ? deadlineAtMonotonic - performanceHooks.performance.now() : context.deadlineMs ?? 30000;
     const waitMs = Math.max(1, Math.ceil(Math.min(remainingMs, busyTimeoutMs ?? remainingMs)));
     database.exec(`PRAGMA busy_timeout=${waitMs}`);
+  }
+
+  function prepareTransactionState(deadlineAtMonotonic, callOptions) {
+    const maxSnapshotAttempts = callOptions.maxSnapshotAttempts ?? Infinity;
+
+    if (maxSnapshotAttempts !== Infinity && (!Number.isSafeInteger(maxSnapshotAttempts) || maxSnapshotAttempts < 1)) {
+      fail('CONFIG_INVALID', 'Invalid adapter snapshot-attempt cap.');
+    }
+
+    for (let snapshotAttempt = 1; ; snapshotAttempt += 1) {
+      applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
+
+      // The token precedes the read snapshot, so a concurrent commit can only cause a conservative retry.
+      const dataVersion = database.prepare('PRAGMA data_version').get().data_version;
+
+      database.exec('BEGIN');
+
+      const state = readState();
+
+      requireBudget(deadlineAtMonotonic);
+      database.exec('COMMIT');
+      applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
+      database.exec('BEGIN IMMEDIATE');
+
+      const currentDataVersion = database.prepare('PRAGMA data_version').get().data_version;
+
+      requireBudget(deadlineAtMonotonic);
+      if (currentDataVersion === dataVersion) return state;
+
+      database.exec('ROLLBACK');
+
+      if (snapshotAttempt >= maxSnapshotAttempts) {
+        throw new InboxError('STORAGE_UNAVAILABLE', 'Concurrent changes prevented a current transaction snapshot. Retry the original request.', { storageCode: 'SNAPSHOT_CHANGED', sqliteCode: null }, true, 'noEffect');
+      }
+    }
   }
 
   function readMetadata() {
