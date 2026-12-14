@@ -140,8 +140,7 @@ function connectStore(context, manifest, initializing, options = {}) {
           validateState(state, manifest);
           const result = callback(state);
           if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage transactions must be synchronous.');
-          if (!callOptions.metadataOnly) persistBodies(state);
-          const stateContent = callOptions.metadataOnly ? JSON.stringify(state) : persistRecords(state);
+          const stateContent = callOptions.metadataOnly ? JSON.stringify(state) : persistState(state);
           requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
           requireBudget(deadlineAtMonotonic);
@@ -163,8 +162,7 @@ function connectStore(context, manifest, initializing, options = {}) {
           const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
           if (!row) {
             const state = createState();
-            persistBodies(state);
-            database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(persistRecords(state));
+            database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(persistState(state));
           }
           requireBudget(options.deadlineAtMonotonic);
           database.exec(`PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}; COMMIT;`);
@@ -207,18 +205,35 @@ function connectStore(context, manifest, initializing, options = {}) {
 
     for (const collectionName of collectionNames) state[collectionName] = Object.create(null);
     for (const record of database.prepare('SELECT collection, record_key, content FROM records').iterate()) {
-      const value = JSON.parse(record.content);
-      recordSnapshot.set(`${record.collection}\0${record.record_key}`, record.content);
+      let records = state[record.collection];
+      let recordKey = record.record_key;
+
       if (record.collection === 'messages') {
         const separator = record.record_key.indexOf('/');
         const inboxId = record.record_key.slice(0, separator);
-        const itemKey = record.record_key.slice(separator + 1);
+
+        recordKey = record.record_key.slice(separator + 1);
         state.messages[inboxId] ??= Object.create(null);
-        state.messages[inboxId][itemKey] = value;
-        continue;
+        records = state.messages[inboxId];
       }
-      state[record.collection][record.record_key] = record.collection === 'acceptances'
-        ? Object.assign(Object.create(null), value) : value;
+
+      // Capture this snapshot's bytes. Copied descriptors materialize on their own receiver.
+      const savedRecord = {
+        content: record.content,
+        get() {
+          const parsedRecord = JSON.parse(record.content);
+          const value = record.collection === 'acceptances' ? Object.assign(Object.create(null), parsedRecord) : parsedRecord;
+
+          Object.defineProperty(this, recordKey, { value, enumerable: true, writable: true, configurable: true });
+          return value;
+        },
+        set(value) {
+          Object.defineProperty(this, recordKey, { value, enumerable: true, writable: true, configurable: true });
+        },
+      };
+
+      Object.defineProperty(records, recordKey, { get: savedRecord.get, set: savedRecord.set, enumerable: true, configurable: true });
+      recordSnapshot.set(`${record.collection}\0${record.record_key}`, savedRecord);
     }
     for (const inboxId of Object.keys(state.inboxes)) state.messages[inboxId] ??= Object.create(null);
     state.bodies = Object.create(null);
@@ -241,66 +256,137 @@ function connectStore(context, manifest, initializing, options = {}) {
     return state;
   }
 
-  function persistRecords(state) {
+  function persistState(state) {
     const previousRecords = recordSnapshots.get(state) ?? new Map();
     const currentKeys = new Set();
+    const bodyReferences = new Set();
+    const removedBodyReferences = new Set();
     const upsertRecord = database.prepare('INSERT INTO records (collection, record_key, content) VALUES (?, ?, ?) ON CONFLICT(collection, record_key) DO UPDATE SET content=excluded.content');
 
-    function persistRecord(collectionName, recordKey, value) {
+    function persistRecord(collectionName, recordKey, records, propertyKey) {
       const key = `${collectionName}\0${recordKey}`;
-      const content = JSON.stringify(value);
+      const previousRecord = previousRecords.get(key);
+      const descriptor = Object.getOwnPropertyDescriptor(records, propertyKey);
+
       currentKeys.add(key);
-      if (previousRecords.get(key) !== content) upsertRecord.run(collectionName, recordKey, content);
+      if (previousRecord && descriptor.get === previousRecord.get && descriptor.set === previousRecord.set) return;
+
+      const value = records[propertyKey];
+      const content = JSON.stringify(value);
+      const bodyRef = getBodyReference(collectionName, value);
+
+      if (bodyRef) bodyReferences.add(bodyRef);
+      if (previousRecord?.content === content) return;
+
+      if (previousRecord && (collectionName === 'sends' || collectionName === 'messages')) {
+        const previousBodyRef = getBodyReference(collectionName, JSON.parse(previousRecord.content));
+
+        if (previousBodyRef && previousBodyRef !== bodyRef) removedBodyReferences.add(previousBodyRef);
+      }
+
+      upsertRecord.run(collectionName, recordKey, content);
     }
 
     for (const collectionName of collectionNames) {
-      for (const [recordKey, value] of Object.entries(state[collectionName] ?? {})) {
+      const records = state[collectionName] ?? {};
+
+      for (const recordKey of Object.keys(records)) {
         if (collectionName === 'messages') {
-          for (const [itemKey, item] of Object.entries(value)) persistRecord(collectionName, `${recordKey}/${itemKey}`, item);
+          const items = records[recordKey];
+
+          for (const itemKey of Object.keys(items)) persistRecord(collectionName, `${recordKey}/${itemKey}`, items, itemKey);
           continue;
         }
-        persistRecord(collectionName, recordKey, value);
+
+        persistRecord(collectionName, recordKey, records, recordKey);
       }
     }
 
     const deleteRecord = database.prepare('DELETE FROM records WHERE collection=? AND record_key=?');
-    for (const key of previousRecords.keys()) {
+
+    for (const [key, previousRecord] of previousRecords) {
       if (currentKeys.has(key)) continue;
+
       const separator = key.indexOf('\0');
-      deleteRecord.run(key.slice(0, separator), key.slice(separator + 1));
+      const collectionName = key.slice(0, separator);
+
+      if (collectionName === 'sends' || collectionName === 'messages') {
+        const bodyRef = getBodyReference(collectionName, JSON.parse(previousRecord.content));
+
+        if (bodyRef) removedBodyReferences.add(bodyRef);
+      }
+
+      deleteRecord.run(collectionName, key.slice(separator + 1));
     }
 
+    persistBodies(state, bodyReferences, removedBodyReferences);
+
     const metadata = Object.fromEntries(Object.entries(state).filter(([key]) => !collectionNames.includes(key) && !['bodies', 'bodySizes', 'bodyBytesTotal'].includes(key)));
+
     return JSON.stringify(metadata);
   }
 
-  function persistBodies(state) {
-    const bodyReferences = new Set();
-    for (const record of Object.values(state.sends)) {
-      if (typeof record.intent?.bodyRef === 'string') bodyReferences.add(record.intent.bodyRef);
+  function persistBodies(state, bodyReferences, removedBodyReferences) {
+    state.bodySizes ??= Object.create(null);
+    state.bodyBytesTotal ??= Object.values(state.bodySizes).reduce((total, size) => total + size, 0);
+
+    const bodyCandidates = new Set([...removedBodyReferences, ...Object.keys(state.bodies ?? {})]);
+
+    if (!recordSnapshots.has(state)) {
+      for (const bodyRef of Object.keys(state.bodySizes)) bodyCandidates.add(bodyRef);
     }
-    for (const items of Object.values(state.messages)) {
-      for (const item of Object.values(items)) {
-        if (!item.deleted && typeof item.bodyRef === 'string') bodyReferences.add(item.bodyRef);
+
+    if (!bodyCandidates.size) return;
+
+    // The record patch is complete. Resolve only removals or staged bodies with no known owner.
+    if ([...bodyCandidates].some((bodyRef) => !bodyReferences.has(bodyRef))) {
+      const retainedBodies = database.prepare(`
+        SELECT json_extract(content, '$.intent.bodyRef') AS body_ref FROM records
+        WHERE collection='sends' AND json_type(content, '$.intent.bodyRef')='text'
+        UNION ALL
+        SELECT json_extract(content, '$.bodyRef') AS body_ref FROM records
+        WHERE collection='messages' AND json_extract(content, '$.deleted') IS NOT TRUE
+          AND json_type(content, '$.bodyRef')='text'
+      `);
+
+      for (const row of retainedBodies.iterate()) {
+        if (bodyCandidates.has(row.body_ref)) bodyReferences.add(row.body_ref);
       }
     }
-    state.bodySizes ??= Object.create(null);
+
     const insertBody = database.prepare('INSERT OR IGNORE INTO bodies (body_ref, content, byte_count) VALUES (?, ?, ?)');
+
     for (const [bodyRef, body] of Object.entries(state.bodies ?? {})) {
       if (!bodyReferences.has(bodyRef)) continue;
+
       const content = JSON.stringify(body);
+
       if (fingerprint(body) !== bodyRef) fail('INTERNAL_ERROR', 'Retained body does not match its immutable reference.');
-      insertBody.run(bodyRef, content, Buffer.byteLength(content));
-      state.bodySizes[bodyRef] = Buffer.byteLength(content);
+
+      const bodyBytes = Buffer.byteLength(content);
+
+      insertBody.run(bodyRef, content, bodyBytes);
+      state.bodyBytesTotal += bodyBytes - (state.bodySizes[bodyRef] ?? 0);
+      state.bodySizes[bodyRef] = bodyBytes;
     }
+
     const deleteBody = database.prepare('DELETE FROM bodies WHERE body_ref = ?');
-    for (const bodyRef of Object.keys(state.bodySizes)) {
+
+    for (const bodyRef of bodyCandidates) {
       if (bodyReferences.has(bodyRef)) continue;
+
       deleteBody.run(bodyRef);
+      state.bodyBytesTotal -= state.bodySizes[bodyRef] ?? 0;
       delete state.bodySizes[bodyRef];
     }
-    state.bodyBytesTotal = Object.values(state.bodySizes).reduce((total, size) => total + size, 0);
   }
+}
+
+function getBodyReference(collectionName, record) {
+  const bodyRef = collectionName === 'sends' ? record?.intent?.bodyRef
+    : collectionName === 'messages' && !record?.deleted ? record?.bodyRef : null;
+
+  return typeof bodyRef === 'string' ? bodyRef : null;
 }
 
 function readManifest(manifestFilePath) {

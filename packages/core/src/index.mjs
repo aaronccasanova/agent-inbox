@@ -246,9 +246,10 @@ function cloneMutationState(state, operation, input) {
     || (operation === 'setNotificationMode' && input.scope.kind === 'messages')) {
     const selection = operation === 'setNotificationMode' ? input.scope : input;
     const messages = state.messages[selection.inboxId] ?? {};
-    const selectedMessages = { ...messages };
+    const selectedMessages = Object.create(null, Object.getOwnPropertyDescriptors(messages));
 
-    candidate.messages = { ...state.messages, [selection.inboxId]: selectedMessages };
+    candidate.messages = Object.create(null, Object.getOwnPropertyDescriptors(state.messages));
+    candidate.messages[selection.inboxId] = selectedMessages;
 
     for (const messageId of selection.messageIds) {
       const messageKey = getMessageKey(state, selection.originInstanceId, messageId);
@@ -283,7 +284,7 @@ function cloneMutationState(state, operation, input) {
     return fallback;
   }
 
-  candidate[collection] = { ...state[collection] };
+  candidate[collection] = Object.create(null, Object.getOwnPropertyDescriptors(state[collection] ?? {}));
   if (Object.hasOwn(state[collection] ?? {}, key)) candidate[collection][key] = structuredClone(state[collection][key]);
   return candidate;
 }
