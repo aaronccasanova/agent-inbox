@@ -11,6 +11,21 @@ import { incomingEnvelopeSchema, incomingReceiptSchema, validateSchema } from ".
 
 const protocolVersion = 1;
 const maximumResponseBytes = 65536;
+const responseSchema = {
+  type: "object",
+  properties: {
+    protocolVersion: { type: "integer", minimum: 1 },
+    instanceId: incomingReceiptSchema.properties.instanceId,
+    recoveryGeneration: incomingReceiptSchema.properties.recoveryGeneration,
+    ok: { type: "boolean" },
+  },
+  required: ["protocolVersion", "ok"],
+};
+const responseErrorSchema = {
+  type: "object",
+  properties: { code: { type: "string", pattern: "^[A-Z][A-Z0-9_]{0,127}$" } },
+  required: ["code"],
+};
 const receiptRequestFields = ["protocolVersion", "originInstanceId", "messageId", "digest", "destination", "expectedRecoveryGeneration"];
 const receiptRequestSchema = {
   type: "object",
@@ -246,7 +261,7 @@ async function requestRemote(peer, endpointName, payload, options) {
     endpoint = validatePeerEndpoint(peer.endpointUrl);
     credential = readCredential(peer.credentialFilePath);
   } catch (error) {
-    return { kind: "blocked", code: error.code ?? "CONFIG_INVALID", diagnostic: error.message };
+    return { kind: "blocked", outcome: "noEffect", code: error.code ?? "CONFIG_INVALID", diagnostic: error.message };
   }
 
   const requestContent = Buffer.from(JSON.stringify(payload));
@@ -283,45 +298,13 @@ async function requestRemote(peer, endpointName, payload, options) {
       });
       response.on("error", () => finish({ kind: "unknown", code: "RESPONSE_LOST", diagnostic: "The remote response was incomplete. Acceptance may have committed." }));
       response.on("end", () => {
-        if ([401, 403].includes(response.statusCode)) {
-          finish({ kind: "blocked", code: "AUTHENTICATION_FAILED", diagnostic: "The remote endpoint rejected the configured origin credential." });
-          return;
-        }
-
-        let responsePayload;
-
-        try { responsePayload = parseJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
-        catch { finish({ kind: "unknown", code: "RESPONSE_INVALID", diagnostic: "The remote endpoint returned an invalid acceptance response." }); return; }
-
-        if (response.statusCode >= 500 || response.statusCode === 429) {
-          const remoteCode = responsePayload.error?.code;
-          finish({ kind: "unknown", code: typeof remoteCode === "string" && /^[A-Z][A-Z0-9_]{0,127}$/.test(remoteCode) ? remoteCode : "REMOTE_UNAVAILABLE", diagnostic: "The remote endpoint is temporarily unable to establish acceptance." });
-          return;
-        }
-
-        if (responsePayload.protocolVersion !== protocolVersion || responsePayload.instanceId !== peer.instanceId || responsePayload.recoveryGeneration !== payload.expectedRecoveryGeneration) {
-          finish({ kind: "blocked", code: "DESTINATION_MISMATCH", diagnostic: "The remote identity or recovery generation differs from the pinned destination." });
-          return;
-        }
-
-        if (!responsePayload.ok) {
-          const code = responsePayload.error?.code ?? "REMOTE_FAILURE";
-          const blocked = ["INTENT_CONFLICT", "DESTINATION_MISMATCH", "RECOVERY_BLOCKED", "PROTOCOL_MISMATCH", "INVALID_INPUT", "CONFIG_INVALID"].includes(code);
-
-          finish({ kind: blocked ? "blocked" : "unknown", code, diagnostic: "The remote endpoint did not establish recipient acceptance." });
-          return;
-        }
-
-        const receipt = responsePayload.receipt;
-
         try {
-          if (receipt !== null) validateIncomingReceipt(receipt, payload);
-        } catch {
-          finish({ kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The remote receipt did not match the committed message and destination." });
-          return;
-        }
+          const responsePayload = parseJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
 
-        finish({ kind: "receipt", receipt });
+          finish(readRemoteResponse(response.statusCode, responsePayload, peer, endpointName, payload));
+        } catch {
+          finish({ kind: "unknown", code: "RESPONSE_INVALID", diagnostic: "The remote endpoint returned an invalid acceptance response. Acceptance may have committed." });
+        }
       });
     });
 
@@ -334,7 +317,7 @@ async function requestRemote(peer, endpointName, payload, options) {
       const certificateFailure = ["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "ERR_TLS_CERT_ALTNAME_INVALID"].includes(error.code);
 
       finish(certificateFailure
-        ? { kind: "blocked", code: "TLS_UNTRUSTED", diagnostic: "TLS server authentication failed. Correct the trust configuration before retrying." }
+        ? { kind: "blocked", outcome: "noEffect", code: "TLS_UNTRUSTED", diagnostic: "TLS server authentication failed. Correct the trust configuration before retrying." }
         : { kind: "unknown", code: "TRANSPORT_UNAVAILABLE", diagnostic: "The remote endpoint could not provide a reliable receipt." });
     });
     deadlineTimer = setTimeout(() => {
@@ -347,6 +330,53 @@ async function requestRemote(peer, endpointName, payload, options) {
 
     request.end(requestContent);
   });
+}
+
+function readRemoteResponse(statusCode, responsePayload, peer, endpointName, payload) {
+  validateSchema(responsePayload, responseSchema);
+
+  if (responsePayload.ok) {
+    if (!Object.hasOwn(responsePayload, "receipt") || !Object.hasOwn(responsePayload, "instanceId") || !Object.hasOwn(responsePayload, "recoveryGeneration")) {
+      throw new InboxError("RESPONSE_INVALID", "A successful response requires a receipt and destination identity.");
+    }
+  } else {
+    validateSchema(responsePayload.error, responseErrorSchema);
+  }
+
+  // Scheduling diagnoses do not prove that a transmitted request had no effect.
+  if ([401, 403].includes(statusCode)) {
+    return { kind: "blocked", code: "AUTHENTICATION_FAILED", diagnostic: "The remote endpoint rejected the configured origin credential." };
+  }
+
+  if (statusCode >= 500 || statusCode === 429) {
+    return { kind: "unknown", code: responsePayload.ok ? "REMOTE_UNAVAILABLE" : responsePayload.error.code, diagnostic: "The remote endpoint is temporarily unable to establish acceptance." };
+  }
+
+  if (responsePayload.protocolVersion !== protocolVersion || responsePayload.instanceId !== peer.instanceId || responsePayload.recoveryGeneration !== payload.expectedRecoveryGeneration) {
+    return { kind: "blocked", code: "DESTINATION_MISMATCH", diagnostic: "The remote identity or recovery generation differs from the pinned destination." };
+  }
+
+  if (!responsePayload.ok) {
+    const code = responsePayload.error.code;
+    const blocked = ["INTENT_CONFLICT", "DESTINATION_MISMATCH", "RECOVERY_BLOCKED", "PROTOCOL_MISMATCH", "INVALID_INPUT", "CONFIG_INVALID"].includes(code);
+
+    return { kind: blocked ? "blocked" : "unknown", code, diagnostic: "The remote endpoint did not establish recipient acceptance." };
+  }
+
+  if (statusCode !== 200) {
+    return { kind: "unknown", code: "RESPONSE_INVALID", diagnostic: "The remote endpoint returned an unexpected acceptance response status." };
+  }
+
+  const receipt = responsePayload.receipt;
+
+  try {
+    if (receipt === null && endpointName !== "/v1/receipts") throw new InboxError("RECEIPT_INVALID", "Message acceptance requires a durable receipt.");
+    if (receipt !== null) validateIncomingReceipt(receipt, payload);
+  } catch {
+    return { kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The remote receipt did not match the committed message and destination." };
+  }
+
+  return { kind: "receipt", receipt };
 }
 
 function validateSecretFilePath(filePath) {

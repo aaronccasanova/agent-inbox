@@ -2,11 +2,21 @@
 
 ## Revision 5: durable outgoing responsibility
 
-The verified implementation and tests are commit `3b35094469ae22ed3ee94ce498f4c7a6bcce43a4`. A fresh local clone passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on December 13, 2026 (December 14 UTC): **181 tests passed, zero failed, zero skipped**, in 23.27 seconds. Tests require local socket and filesystem-event access. A restricted run that denied loopback binding was not used as conformance evidence. The successful run used macOS arm64, local APFS, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0.
+The initial verified implementation and tests are commit `3b35094469ae22ed3ee94ce498f4c7a6bcce43a4`. A fresh local clone passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on December 13, 2026 (December 14 UTC): **181 tests passed, zero failed, zero skipped**, in 23.27 seconds. Tests require local socket and filesystem-event access. A restricted run that denied loopback binding was not used as conformance evidence. The successful run used macOS arm64, local APFS, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0.
 
-### Correctness and process evidence
+### PR review corrections
 
-The [acceptance map](acceptance-coverage.md) covers 185 scenarios with 176 exact test-title anchors. Scenario and test counts differ as tests cover multiple related assertions and process templates expand into several executions. The public schema now contains 39 operations. API major version, result envelope version, and persistent schema are 2. Manifest, client configuration, command notification payloads, and HTTP transport have separate version markers.
+The response-validation, restore-quarantine, and CLI-diagnostic corrections passed `pnpm build` and the complete `pnpm test` suite on December 13, 2026 (December 14 UTC): **208 tests passed, zero failed, zero skipped**, in 25.30 seconds on the same runtime profile. The current [acceptance map](acceptance-coverage.md) retains 185 scenarios and has 184 verified test-title anchors. All 612 local documentation links were checked.
+
+Nineteen real loopback transport cases commit recipient acceptance before returning an unusable response, including JSON primitives, malformed envelopes/receipts, nonboolean success, inconsistent status, authentication rejection, and unverified identity/generation/protocol. Each case preserves uncertainty, allows another destination to complete, and recovers the original receipt after cancellation and body pruning without a second body transmission. Separate preflight and TLS assertions preserve known non-acceptance without erasing earlier uncertainty. The new malformed-response regression fails on the prior PR head with an uncaught null-property error.
+
+Four restore regressions fail on the prior head and pass with the fix. Real backup/restoration and command-marker tests cover both engine modes with notification and outgoing work due, elapsed pacing, route re-enablement, explicit retry, and retained active-attempt history. A controlled admission-boundary injection verifies the invocation recheck. The CLI regression also fails on the prior head and passes with the fix: an unreadable temporary SQLite database yields the same normalized SDK and CLI failure envelope, including retryability and SQLite details. Selector validation and context-free commands retain their behavior.
+
+These corrections do not change storage layout or the wire/API version. The retained-history measurements, runtime workload, snapshot check, and actual prior-writer check below remain evidence for the initial clean source revision. They were not rerun for this focused correction, and no new performance, platform, deployment, or live-integration claim is made.
+
+### Initial correctness and process evidence
+
+The initial acceptance map covered 185 scenarios with 176 exact test-title anchors. Scenario and test counts differ as tests cover multiple related assertions and process templates expand into several executions. The public schema now contains 39 operations. API major version, result envelope version, and persistent schema are 2. Manifest, client configuration, command notification payloads, and HTTP transport have separate version markers.
 
 Real SQLite and separate processes verify caller-independent recovery with mixed and initially unaccepted recipients, deleted recipient copies, disabled notifications, stopped-worker status polling, worker restart, and SIGKILL after durable admission. Authenticated HTTP and HTTPS tests exercise trust failure, wrong credentials, dropped acceptance responses, cancellation/pruning races, exact receipt reconciliation, origin-qualified identity, bounded receiver overload, and restored receiver generations. Deterministic tests cover fair progress, capped retry pacing and both jitter endpoints, stale owner fencing, storage-error diagnostics, and local acceptance failures without losing unrelated work.
 

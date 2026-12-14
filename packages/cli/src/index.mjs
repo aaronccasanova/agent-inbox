@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as core from "@agent-inbox/core";
 
 import { getExitCode } from "./get-exit-code.mjs";
-import { buildInput, commands, createInputError, parseArguments } from "./parse-arguments.mjs";
+import { buildInput, commands, parseArguments } from "./parse-arguments.mjs";
 import { renderResult, writeResults } from "./write-results.mjs";
 
 const contextFreeOperations = new Set(["generateId", "getVersion", "getSchema", "resolveContext", "createInstance", "migrateInstance", "restoreInstance"]);
@@ -44,7 +44,11 @@ async function main() {
 
     const invalidDiagnostics = contextFreeOperations.has(operation) ? context.diagnostics.filter((diagnostic) => ["INVALID_INPUT", "CONFIG_INVALID"].includes(diagnostic.code)) : context.diagnostics;
 
-    if (invalidDiagnostics.length) throw Object.assign(createInputError(invalidDiagnostics[0].message), { code: invalidDiagnostics[0].code });
+    if (invalidDiagnostics.length) {
+      const diagnostic = invalidDiagnostics[0];
+
+      throw new core.InboxError(diagnostic.code, diagnostic.message, diagnostic.details, diagnostic.retryable, diagnostic.outcome);
+    }
 
     if (operation === "runEngine") {
       await runEngine(input, context);

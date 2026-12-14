@@ -474,6 +474,7 @@ test.test("O12: HTTPS authenticates independent instances using a test authority
   const untrustedWorker = await runWorkerProcess(workerSource(), { NODE_EXTRA_CA_CERTS: "" });
   assert.equal(untrustedWorker.status, 0, untrustedWorker.stderr);
   assert.equal((await sender.call("getSendStatus", { messageId: "tls" })).recipients[0].code, "TLS_UNTRUSTED");
+  assert.equal((await sender.call("getSendStatus", { messageId: "tls" })).recipients[0].evidence, "notAccepted");
   assert.equal((await receiver.call("listMessages", { inboxId: "receiver" })).items.length, 0);
 
   sender.advance(1000);
@@ -594,4 +595,138 @@ test.test("O15: the transport caps active request bodies and returns paced overl
   assert.equal(overloaded.payload.error.code, "TRANSPORT_BUSY");
   assert.equal(receiver.store.read((state) => Object.keys(state.acceptances).length), 0);
   for (const request of sockets) request.destroy();
+});
+
+test.test("O16: unusable peer responses preserve uncertainty, independent progress, and receipt-only cancellation recovery", async (testContext) => {
+  const sender = await createFixture(testContext, "origin");
+  const receiver = await createFixture(testContext, "destination");
+  const healthyReceiver = await createFixture(testContext, "healthy-destination");
+  const deliveryCounts = new Map();
+  const receiptLookupCounts = new Map();
+  let responseCase;
+  const server = await receiver.serve([sender], { afterAcceptance({ request, receipt, response }) {
+    if (!request.intent) {
+      receiptLookupCounts.set(request.messageId, (receiptLookupCounts.get(request.messageId) ?? 0) + 1);
+      return;
+    }
+
+    deliveryCounts.set(request.messageId, (deliveryCounts.get(request.messageId) ?? 0) + 1);
+
+    const responsePayload = responseCase.buildResponse({ protocolVersion: 1, instanceId: receiver.instanceId, recoveryGeneration: request.expectedRecoveryGeneration, ok: true, receipt });
+
+    response.writeHead(responseCase.statusCode ?? 200, { "content-type": "application/json" });
+    response.end(JSON.stringify(responsePayload));
+  } });
+  const healthyServer = await healthyReceiver.serve([sender]);
+
+  await sender.peer(receiver, server.started.endpointUrl);
+  await sender.peer(healthyReceiver, healthyServer.started.endpointUrl);
+
+  const responseCases = [
+    { name: "null", buildResponse: () => null },
+    { name: "null-server-error", statusCode: 503, buildResponse: () => null },
+    { name: "array", buildResponse: () => [] },
+    { name: "number", buildResponse: () => 1 },
+    { name: "string", buildResponse: () => "unverified" },
+    { name: "boolean", buildResponse: () => false },
+    { name: "missing-ok", buildResponse: (payload) => { delete payload.ok; return payload; } },
+    { name: "nonboolean-ok", buildResponse: (payload) => ({ ...payload, ok: "false" }) },
+    { name: "missing-receipt", buildResponse: (payload) => { delete payload.receipt; return payload; } },
+    { name: "null-receipt", code: "RECEIPT_INVALID", buildResponse: (payload) => ({ ...payload, receipt: null }) },
+    { name: "malformed-receipt", code: "RECEIPT_INVALID", buildResponse: (payload) => ({ ...payload, receipt: { status: "accepted" } }) },
+    { name: "malformed-error", buildResponse: (payload) => ({ ...payload, ok: false, error: { code: { unsafe: "diagnostic" } } }) },
+    { name: "null-error", buildResponse: (payload) => ({ ...payload, ok: false, error: null }) },
+    { name: "status-mismatch", statusCode: 409, buildResponse: (payload) => payload },
+    { name: "protocol-mismatch", blocked: true, code: "DESTINATION_MISMATCH", buildResponse: (payload) => ({ ...payload, protocolVersion: 2 }) },
+    { name: "identity-mismatch", blocked: true, code: "DESTINATION_MISMATCH", buildResponse: (payload) => ({ ...payload, instanceId: "unverified" }) },
+    { name: "generation-mismatch", blocked: true, code: "DESTINATION_MISMATCH", buildResponse: (payload) => ({ ...payload, recoveryGeneration: "unverified" }) },
+    { name: "authentication-failure", statusCode: 401, blocked: true, code: "AUTHENTICATION_FAILED", buildResponse: () => ({ protocolVersion: 1, ok: false, error: { code: "AUTHENTICATION_FAILED" } }) },
+    { name: "verified-error-after-acceptance", statusCode: 409, blocked: true, code: "RECOVERY_BLOCKED", buildResponse: (payload) => ({ ...payload, ok: false, error: { code: "RECOVERY_BLOCKED", outcome: "noEffect", message: "untrusted-remote-diagnostic" } }) },
+  ];
+
+  for (responseCase of responseCases) {
+    await testContext.test(responseCase.name, async () => {
+      const messageId = `response-${responseCase.name}`;
+
+      await sender.send(messageId, [
+        { instanceId: receiver.instanceId, inboxId: "receiver" },
+        { instanceId: healthyReceiver.instanceId, inboxId: "receiver" },
+      ]);
+
+      const stepResult = await sender.step({}, { maxAttempts: 2 });
+      const sendStatus = await sender.call("getSendStatus", { messageId });
+      const uncertainRecipient = sendStatus.recipients.find((recipient) => recipient.instanceId === receiver.instanceId);
+      const healthyRecipient = sendStatus.recipients.find((recipient) => recipient.instanceId === healthyReceiver.instanceId);
+
+      assert.equal(stepResult.outgoingAttemptsSettled, 2);
+      assert.equal(uncertainRecipient.status, "unresolved");
+      assert.equal(uncertainRecipient.evidence, "unknown");
+      assert.equal(uncertainRecipient.dispatchState, responseCase.blocked ? "blocked" : "scheduled");
+      assert.equal(uncertainRecipient.code, responseCase.code ?? "RESPONSE_INVALID");
+      assert.equal(healthyRecipient.status, "accepted");
+      assert.equal(JSON.stringify(sendStatus).includes("untrusted-remote-diagnostic"), false);
+      assert.equal((await receiver.call("getMessage", { inboxId: "receiver", originInstanceId: sender.instanceId, messageId })).body.exact, "retained outbox body");
+      assert.equal((await sender.step()).outgoingAttemptsStarted, 0);
+
+      await sender.call("cancelOutgoingMessage", { inboxId: "sender", messageId });
+      await sender.call("pruneOutgoingMessage", { inboxId: "sender", messageId });
+      sender.advance(1000);
+      await sender.step();
+
+      assert.equal((await sender.call("getSendStatus", { messageId })).overall, "accepted");
+      assert.equal(deliveryCounts.get(messageId), 1);
+      assert.equal(receiptLookupCounts.get(messageId), 1);
+      assert.equal((await sender.call("getOutgoingMessage", { inboxId: "sender", messageId })).contentAvailable, false);
+    });
+  }
+});
+
+test.test("O17: proven no-effect failures preserve known non-acceptance and earlier uncertainty independently", async (testContext) => {
+  const sender = await createFixture(testContext, "origin");
+  const receiver = await createFixture(testContext, "destination");
+  let deliveryCount = 0;
+  let receiptLookupCount = 0;
+  const server = await receiver.serve([sender], { afterAcceptance({ request, response }) {
+    if (!request.intent) { receiptLookupCount += 1; return; }
+
+    deliveryCount += 1;
+    response.destroy();
+  } });
+
+  await sender.peer(receiver, server.started.endpointUrl);
+  await sender.send("never-invoked", [{ instanceId: receiver.instanceId, inboxId: "receiver" }]);
+  fs.rmSync(sender.credentialFilePath);
+  await sender.step();
+
+  const uninvokedStatus = await sender.call("getSendStatus", { messageId: "never-invoked" });
+
+  assert.equal(uninvokedStatus.recipients[0].evidence, "notAccepted");
+  assert.equal(uninvokedStatus.recipients[0].dispatchState, "blocked");
+  assert.equal(deliveryCount, 0);
+
+  await sender.call("cancelOutgoingMessage", { inboxId: "sender", messageId: "never-invoked" });
+  fs.writeFileSync(sender.credentialFilePath, "a".repeat(64), { mode: 0o600 });
+  await sender.send("already-uncertain", [{ instanceId: receiver.instanceId, inboxId: "receiver" }]);
+  await sender.step();
+
+  assert.equal((await sender.call("getSendStatus", { messageId: "already-uncertain" })).recipients[0].evidence, "unknown");
+
+  fs.rmSync(sender.credentialFilePath);
+  sender.advance(100);
+  await sender.step();
+
+  const uncertainStatus = await sender.call("getSendStatus", { messageId: "already-uncertain" });
+
+  assert.equal(uncertainStatus.recipients[0].evidence, "unknown");
+  assert.equal(uncertainStatus.recipients[0].dispatchState, "blocked");
+
+  await sender.call("cancelOutgoingMessage", { inboxId: "sender", messageId: "already-uncertain" });
+  fs.writeFileSync(sender.credentialFilePath, "a".repeat(64), { mode: 0o600 });
+  sender.advance(1000);
+  await sender.step();
+
+  assert.equal((await sender.call("getSendStatus", { messageId: "already-uncertain" })).overall, "accepted");
+  assert.equal((await sender.call("getSendStatus", { messageId: "never-invoked" })).recipients[0].evidence, "notAccepted");
+  assert.equal(deliveryCount, 1);
+  assert.equal(receiptLookupCount, 1);
 });

@@ -134,7 +134,7 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
     return { cancelled: Boolean(record.cancelledAt), recoveryBlocked: state.instance.recoveryBlocked };
   });
 
-  if (disposition.recoveryBlocked) return { kind: "blocked", code: "RECOVERY_BLOCKED", diagnostic: "The restored instance requires explicit reconciliation." };
+  if (disposition.recoveryBlocked) return { kind: "blocked", outcome: "noEffect", code: "RECOVERY_BLOCKED", diagnostic: "The restored instance requires explicit reconciliation." };
   if (disposition.cancelled && attempt.previousEvidence !== "unknown") return { kind: "cancelledBeforeInvocation" };
 
   const receiptOnly = attempt.receiptOnly || disposition.cancelled;
@@ -160,10 +160,10 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
 
     } catch (error) {
       if (["LIMIT_EXCEEDED", "CAPACITY_EXCEEDED"].includes(error.code)) {
-        return { kind: "temporaryFailure", code: error.code, diagnostic: error.message };
+        return { kind: "temporaryFailure", outcome: "noEffect", code: error.code, diagnostic: error.message };
       }
       if (["RECOVERY_BLOCKED", "RECOVERY_GENERATION_MISMATCH"].includes(error.code)) {
-        return { kind: "blocked", code: error.code, diagnostic: error.message };
+        return { kind: "blocked", outcome: "noEffect", code: error.code, diagnostic: error.message };
       }
       throw error;
     }
@@ -252,7 +252,7 @@ export function settleOutgoingAttempt(runtime, attempt, observation, requireOwne
       recipient.dispatchState = "cancelled";
       recipient.nextAttemptAt = null;
     } else {
-      recipient.evidence = ["blocked", "temporaryFailure"].includes(observation.kind) ? attempt.previousEvidence : "unknown";
+      recipient.evidence = ["blocked", "temporaryFailure"].includes(observation.kind) && observation.outcome === "noEffect" ? attempt.previousEvidence : "unknown";
       recipient.dispatchState = record.cancelledAt ? "cancelled" : observation.kind === "blocked" ? "blocked" : "scheduled";
       recipient.code = observation.code ?? "RECEIPT_NOT_FOUND";
       recipient.lastError = { code: recipient.code, message: observation.diagnostic ?? "No durable recipient receipt is available yet.", observedAt: new Date(now).toISOString() };

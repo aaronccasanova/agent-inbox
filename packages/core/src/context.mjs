@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { getError } from "./errors.mjs";
 import { parseJson } from "./json.mjs";
 import { openStore } from "./storage.mjs";
 
@@ -69,7 +70,7 @@ export function resolveContext(selectors = {}, options = {}) {
         store.close();
       }
     } catch (error) {
-      diagnostics.push({ code: error.code ?? "INSTANCE_NOT_FOUND", message: error.message });
+      diagnostics.push(getError(error));
     }
   }
 

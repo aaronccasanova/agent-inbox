@@ -566,26 +566,36 @@ function startAttempt(runtime, admittedAttempt) {
 async function invokeAttempt(runtime, admittedAttempt, controller) {
   runtime.options.fault?.("afterAdmissionCommit", admittedAttempt);
 
-  if (admittedAttempt.noticeTooLarge) {
-    return {
-      outcome: "blocked", code: "NOTICE_TOO_LARGE",
-      diagnostic: "The configured inspection cue exceeds the notice payload limit.", diagnosticTruncated: false,
-    };
-  }
-
-  const current = runtime.store.read((state) => {
+  const disposition = runtime.store.read((state) => {
     requireOwnership(state, runtime, "notificationInvocation");
 
     const attempt = state.attempts[admittedAttempt.attemptId];
     const route = state.routes[admittedAttempt.inboxId];
 
-    return attempt && route?.enabled && route.revision === attempt.routeRevision && route.progress.activeAttemptId === attempt.attemptId;
+    return {
+      recoveryBlocked: Boolean(state.instance.recoveryBlocked),
+      current: Boolean(attempt && route?.enabled && route.revision === attempt.routeRevision && route.progress.activeAttemptId === attempt.attemptId),
+    };
   });
 
-  if (!current) {
+  if (disposition.recoveryBlocked) {
+    return {
+      outcome: "canceledBeforeInvocation", code: "RECOVERY_BLOCKED",
+      diagnostic: "The restored instance requires explicit reconciliation before dispatch.", diagnosticTruncated: false,
+    };
+  }
+
+  if (!disposition.current) {
     return {
       outcome: "canceledBeforeInvocation", code: "ACTION_CANCELED",
       diagnostic: "The route changed before invocation.", diagnosticTruncated: false,
+    };
+  }
+
+  if (admittedAttempt.noticeTooLarge) {
+    return {
+      outcome: "blocked", code: "NOTICE_TOO_LARGE",
+      diagnostic: "The configured inspection cue exceeds the notice payload limit.", diagnosticTruncated: false,
     };
   }
 
