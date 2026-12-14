@@ -12,6 +12,15 @@ import { openStore } from '../packages/core/src/storage.mjs';
 
 import { createFixture } from './helpers.mjs';
 
+const optionalStorageObjects = [
+  ['bodies_reference_size', 'index'],
+  ['record_change_clock', 'table'],
+  ['record_change_events', 'table'],
+  ['record_change_insert', 'trigger'],
+  ['record_change_update', 'trigger'],
+  ['record_change_delete', 'trigger'],
+];
+
 test.test('O16: sender and recipient retain independent references to immutable content', async (testContext) => {
   const fixture = await createFixture(testContext);
   await fixture.call('createInbox', { inboxId: 'sender' });
@@ -59,12 +68,15 @@ test.test('O23: offline migration preserves v1 facts without inventing recoverab
   const sourceDatabaseFilePath = path.join(fixture.directoryPath, 'legacy.sqlite');
   createLegacySnapshot(sourceManifestFilePath, sourceDatabaseFilePath);
   const sourceBefore = fs.readFileSync(sourceDatabaseFilePath);
+  const sourceManifestBefore = fs.readFileSync(sourceManifestFilePath);
   const rejectedOpen = await execute('getInstance', {}, { instanceManifestFilePath: sourceManifestFilePath });
   assert.equal(rejectedOpen.error.code, 'SCHEMA_UNSUPPORTED');
 
   const input = { sourceManifestFilePath, targetManifestFilePath: path.join(fixture.directoryPath, 'migrated.json'), targetDatabaseFilePath: path.join(fixture.directoryPath, 'migrated.sqlite') };
   const migrated = await execute('migrateInstance', input);
   assert.equal(migrated.ok, true, JSON.stringify(migrated));
+  assertStorageAccelerators(input.targetDatabaseFilePath);
+  assert.deepEqual(fs.readFileSync(sourceManifestFilePath), sourceManifestBefore);
   assert.equal(migrated.data.legacySendCount, 1);
   assert.equal(migrated.data.quarantined, false);
   assert.deepEqual(fs.readFileSync(sourceDatabaseFilePath), sourceBefore);
@@ -104,11 +116,16 @@ test.test('O21/O22: restoring older history rotates generation and blocks sender
   const backupManifest = JSON.parse(fs.readFileSync(fixture.context.instanceManifestFilePath, 'utf8'));
   backupManifest.storage.options.databaseFilePath = backupDatabaseFilePath;
   fs.writeFileSync(backupManifestFilePath, JSON.stringify(backupManifest));
+  const sourceDatabaseBefore = fs.readFileSync(backupDatabaseFilePath);
+  const sourceManifestBefore = fs.readFileSync(backupManifestFilePath);
   assert.equal((await fixture.call('cancelOutgoingMessage', { requestId: 'later-cancellation', inboxId: 'sender', messageId: 'uncertain' })).ok, true);
   assert.equal((await fixture.call('getSendStatus', { messageId: 'uncertain' })).data.sendResult.dispatchState, 'cancelled');
   const input = { sourceManifestFilePath: backupManifestFilePath, targetManifestFilePath: path.join(fixture.directoryPath, 'restored.json'), targetDatabaseFilePath: path.join(fixture.directoryPath, 'restored.sqlite') };
   const restored = await execute('restoreInstance', input);
   assert.equal(restored.ok, true, JSON.stringify(restored));
+  assertStorageAccelerators(input.targetDatabaseFilePath);
+  assert.deepEqual(fs.readFileSync(backupDatabaseFilePath), sourceDatabaseBefore);
+  assert.deepEqual(fs.readFileSync(backupManifestFilePath), sourceManifestBefore);
   assert.equal(restored.data.quarantined, true);
   assert.notEqual(restored.data.instance.recoveryGeneration, originalGeneration);
   const context = { instanceManifestFilePath: input.targetManifestFilePath };
@@ -236,6 +253,103 @@ test.test('O23: source snapshot failures preserve storage diagnostics without ta
   assert.equal(fs.existsSync(input.targetManifestFilePath), false);
   assert.equal(fs.existsSync(input.targetDatabaseFilePath), false);
 });
+
+test.test('A01/O23: fresh schema-2 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const instance = (await fixture.call('getInstance', {})).data;
+
+  assertStorageAccelerators(fixture.databaseFilePath);
+  const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
+  const repeated = await execute('createInstance', fixture.input);
+
+  assert.equal(repeated.ok, true, JSON.stringify(repeated));
+  assert.deepEqual(repeated.data, instance);
+  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
+  assert.equal((await execute('getVersion')).data.apiVersion, 2);
+  assert.equal(instance.schemaVersion, 2);
+});
+
+test.test('A01/O23: existing schema-2 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  for (const inboxId of ['sender', 'recipient']) assert.equal((await fixture.call('createInbox', { inboxId })).ok, true);
+  const sendInput = { messageId: 'original', senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: { retained: 'original content' } };
+
+  assert.equal((await fixture.call('sendMessage', sendInput)).data.overall, 'accepted');
+  const instance = (await fixture.call('getInstance', {})).data;
+  const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+
+  database.exec('BEGIN; DROP TRIGGER record_change_insert; DROP TRIGGER record_change_update; DROP TRIGGER record_change_delete; DROP TABLE record_change_events; DROP TABLE record_change_clock; DROP INDEX bodies_reference_size; COMMIT;');
+  database.close();
+
+  const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
+  const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
+
+  assert.equal(storageDefinition.userVersion, 2);
+  assert.deepEqual(storageDefinition.objects.filter((object) => optionalNames.has(object.name)), []);
+  const readOnlyStore = openStore(fixture.context, { readOnly: true });
+
+  try {
+    const message = await execute('getMessage', { inboxId: 'recipient', messageId: 'original' }, readOnlyStore);
+
+    assert.equal(message.ok, true, JSON.stringify(message));
+    assert.deepEqual(message.data.body, sendInput.body);
+  } finally {
+    readOnlyStore.close();
+  }
+  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
+
+  assert.deepEqual((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'original' })).data.body, sendInput.body);
+  assert.equal((await fixture.call('sendMessage', { ...sendInput, messageId: 'later', body: 'later content' })).data.overall, 'accepted');
+  assert.equal((await fixture.call('setReadState', { requestId: 'read-original', inboxId: 'recipient', messageIds: ['original'], readState: 'read' })).ok, true);
+  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'original' })).data.metadata.readState, 'read');
+  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
+
+  assert.equal((await fixture.call('pruneOutgoingMessage', { requestId: 'prune-original', inboxId: 'sender', messageId: 'original' })).ok, true);
+  assert.deepEqual((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'original' })).data.body, sendInput.body);
+  assert.equal((await fixture.call('deleteMessages', { requestId: 'delete-original', inboxId: 'recipient', messageIds: ['original'] })).ok, true);
+  assert.equal((await fixture.call('getOutgoingMessage', { inboxId: 'sender', messageId: 'original' })).data.contentAvailable, false);
+  assert.equal((await fixture.call('sendMessage', sendInput)).data.overall, 'accepted');
+  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'original' })).error.code, 'MESSAGE_NOT_FOUND');
+  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'later' })).data.body, 'later content');
+  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
+
+  const repeated = await execute('createInstance', fixture.input);
+
+  assert.equal(repeated.ok, true, JSON.stringify(repeated));
+  assert.deepEqual(repeated.data, instance);
+  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
+});
+
+function assertStorageAccelerators(databaseFilePath) {
+  const storageDefinition = getStorageDefinition(databaseFilePath);
+  const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
+  const presentObjects = storageDefinition.objects.filter((object) => optionalNames.has(object.name)).map((object) => [object.name, object.type]);
+
+  assert.equal(storageDefinition.userVersion, 2);
+  assert.deepEqual(presentObjects.sort(), [...optionalStorageObjects].sort());
+  const coveringIndex = storageDefinition.bodyIndexes.find((index) => index.name === 'bodies_reference_size');
+
+  assert.equal(coveringIndex.unique, 0);
+  assert.equal(coveringIndex.partial, 0);
+  assert.deepEqual(storageDefinition.bodyIndexColumns, ['body_ref', 'byte_count']);
+}
+
+function getStorageDefinition(databaseFilePath) {
+  const database = new sqlite.DatabaseSync(databaseFilePath, { readOnly: true });
+
+  try {
+    return {
+      userVersion: database.prepare('PRAGMA user_version').get().user_version,
+      schemaVersion: database.prepare('PRAGMA schema_version').get().schema_version,
+      objects: database.prepare('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name').all().map((row) => ({ ...row })),
+      bodyIndexes: database.prepare('PRAGMA index_list(bodies)').all().map((row) => ({ ...row })),
+      bodyIndexColumns: database.prepare('PRAGMA index_info(bodies_reference_size)').all().map((row) => row.name),
+    };
+  } finally {
+    database.close();
+  }
+}
 
 function createLegacySnapshot(manifestFilePath, databaseFilePath) {
   const now = '2026-01-01T00:00:00.000Z';

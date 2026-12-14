@@ -1,0 +1,1246 @@
+{
+  "runs": [
+    {
+      "measuredAt": "2026-12-14T04:51:52.729Z",
+      "sourceCommit": "14b9205ffd14849159d27399872069d88b097dab",
+      "sourceDigest": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56",
+      "harnessDigest": "fb7236ab4252c345c9d4672828205de62a2819fab8b64414a92287f68f2cb7d6",
+      "workingTreeDirty": false,
+      "environment": {
+        "platform": "darwin",
+        "architecture": "arm64",
+        "osRelease": "25.6.0",
+        "cpu": "Apple M1 Max",
+        "node": "v22.23.2",
+        "sqlite": "3.51.3"
+      },
+      "workload": {
+        "historyCount": 10000,
+        "bodyBytes": 1024,
+        "pendingCommitments": 16,
+        "clientOperationCount": 60,
+        "workloadDeadlineMs": 60000,
+        "settings": "defaults",
+        "clock": "real",
+        "engineStarts": 1
+      },
+      "heartbeatObservations": [
+        {
+          "elapsedMs": 503.27537499999744,
+          "observedAt": "2026-12-14T04:52:31.837Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:31.495Z",
+          "leaseUntil": "2026-12-14T04:52:41.495Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 2510.9763329999987,
+          "observedAt": "2026-12-14T04:52:33.845Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:33.833Z",
+          "leaseUntil": "2026-12-14T04:52:43.833Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 5024.857666999997,
+          "observedAt": "2026-12-14T04:52:36.358Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:35.862Z",
+          "leaseUntil": "2026-12-14T04:52:45.862Z",
+          "settledCount": 1
+        },
+        {
+          "elapsedMs": 7035.2203329999975,
+          "observedAt": "2026-12-14T04:52:38.369Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:37.898Z",
+          "leaseUntil": "2026-12-14T04:52:47.898Z",
+          "settledCount": 1
+        },
+        {
+          "elapsedMs": 9045.475457999994,
+          "observedAt": "2026-12-14T04:52:40.379Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:39.924Z",
+          "leaseUntil": "2026-12-14T04:52:49.924Z",
+          "settledCount": 1
+        },
+        {
+          "elapsedMs": 11055.315917,
+          "observedAt": "2026-12-14T04:52:42.389Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:42.028Z",
+          "leaseUntil": "2026-12-14T04:52:52.028Z",
+          "settledCount": 2
+        },
+        {
+          "elapsedMs": 13064.124791999995,
+          "observedAt": "2026-12-14T04:52:44.398Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:44.191Z",
+          "leaseUntil": "2026-12-14T04:52:54.191Z",
+          "settledCount": 4
+        },
+        {
+          "elapsedMs": 15074.7575,
+          "observedAt": "2026-12-14T04:52:46.408Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:46.277Z",
+          "leaseUntil": "2026-12-14T04:52:56.277Z",
+          "settledCount": 4
+        },
+        {
+          "elapsedMs": 17585.778625,
+          "observedAt": "2026-12-14T04:52:48.919Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:48.412Z",
+          "leaseUntil": "2026-12-14T04:52:58.412Z",
+          "settledCount": 6
+        },
+        {
+          "elapsedMs": 19595.200332999993,
+          "observedAt": "2026-12-14T04:52:50.929Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:50.516Z",
+          "leaseUntil": "2026-12-14T04:53:00.516Z",
+          "settledCount": 7
+        },
+        {
+          "elapsedMs": 21605.185291999995,
+          "observedAt": "2026-12-14T04:52:52.939Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:52.535Z",
+          "leaseUntil": "2026-12-14T04:53:02.535Z",
+          "settledCount": 7
+        },
+        {
+          "elapsedMs": 23614.821458,
+          "observedAt": "2026-12-14T04:52:54.948Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:54.539Z",
+          "leaseUntil": "2026-12-14T04:53:04.539Z",
+          "settledCount": 8
+        },
+        {
+          "elapsedMs": 25623.338832999994,
+          "observedAt": "2026-12-14T04:52:56.957Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:56.727Z",
+          "leaseUntil": "2026-12-14T04:53:06.727Z",
+          "settledCount": 9
+        },
+        {
+          "elapsedMs": 27633.59329199999,
+          "observedAt": "2026-12-14T04:52:58.967Z",
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:52:58.745Z",
+          "leaseUntil": "2026-12-14T04:53:08.745Z",
+          "settledCount": 13
+        }
+      ],
+      "workCompletedAtMs": 29141.450417,
+      "failures": [],
+      "seed": {
+        "retainedHistoryCount": 10000,
+        "acceptedHistoryCount": 10000,
+        "retainedBodyCount": 10000,
+        "retainedBodyBytes": 10240000,
+        "everyBodySizeMatches": true,
+        "elapsedMs": 36268.619792000005
+      },
+      "sender": {
+        "kind": "sender",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "committed": 16
+        }
+      },
+      "before": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "0",
+          "leaseUntil": null,
+          "lastHeartbeatAt": null,
+          "status": "stopped"
+        },
+        "settledCount": 0,
+        "unresolvedCount": 16,
+        "attemptCount": 0
+      },
+      "beforeStop": {
+        "engine": {
+          "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+          "ownerEpoch": "1",
+          "leaseUntil": "2026-12-14T04:53:08.745Z",
+          "lastHeartbeatAt": "2026-12-14T04:52:58.745Z",
+          "status": "running"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "engine": {
+        "kind": "engine",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "started": {
+            "status": "running",
+            "observedAt": "2026-12-14T04:52:31.729Z",
+            "ownerId": "221bc730-513a-4291-9ed2-47f37ffa3e5d",
+            "ownerEpoch": "1",
+            "lastHeartbeatAt": "2026-12-14T04:52:31.495Z",
+            "lastReconciliationAt": null,
+            "activeAttemptCount": 0,
+            "outgoingActiveAttemptCount": 0,
+            "blockedRouteCount": 0,
+            "heartbeatStaleAfterMs": 10000,
+            "clockAnomalyCount": 0,
+            "lastClockAnomalyAt": null
+          },
+          "completion": {
+            "version": 2,
+            "operation": "runEngine",
+            "instanceId": "worker-progress",
+            "requestId": null,
+            "ok": true,
+            "data": {
+              "event": "stopped",
+              "engineObservation": {
+                "status": "stopped",
+                "observedAt": "2026-12-14T04:53:00.879Z",
+                "ownerId": null,
+                "ownerEpoch": "1",
+                "lastHeartbeatAt": "2026-12-14T04:52:58.745Z",
+                "lastReconciliationAt": "2026-12-14T04:53:00.154Z",
+                "activeAttemptCount": 0,
+                "outgoingActiveAttemptCount": 0,
+                "blockedRouteCount": 0,
+                "heartbeatStaleAfterMs": 10000,
+                "clockAnomalyCount": 0,
+                "lastClockAnomalyAt": null
+              },
+              "reason": "requested",
+              "uncertainAttemptIds": []
+            },
+            "error": null,
+            "replayed": false
+          }
+        }
+      },
+      "clients": [
+        {
+          "kind": "send",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "readState",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "page",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        }
+      ],
+      "elapsedMs": 29599.560541999992,
+      "after": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "1",
+          "leaseUntil": null,
+          "lastHeartbeatAt": "2026-12-14T04:52:58.745Z",
+          "status": "stopped"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "receipts": [
+        {
+          "messageId": "pending-0",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-1",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-2",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-3",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-4",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-5",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-6",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-7",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-8",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-9",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-10",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-11",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-12",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-13",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-14",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-15",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        }
+      ],
+      "sourceDigestAfter": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56"
+    },
+    {
+      "measuredAt": "2026-12-14T04:53:01.197Z",
+      "sourceCommit": "14b9205ffd14849159d27399872069d88b097dab",
+      "sourceDigest": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56",
+      "harnessDigest": "fb7236ab4252c345c9d4672828205de62a2819fab8b64414a92287f68f2cb7d6",
+      "workingTreeDirty": false,
+      "environment": {
+        "platform": "darwin",
+        "architecture": "arm64",
+        "osRelease": "25.6.0",
+        "cpu": "Apple M1 Max",
+        "node": "v22.23.2",
+        "sqlite": "3.51.3"
+      },
+      "workload": {
+        "historyCount": 10000,
+        "bodyBytes": 1024,
+        "pendingCommitments": 16,
+        "clientOperationCount": 60,
+        "workloadDeadlineMs": 60000,
+        "settings": "defaults",
+        "clock": "real",
+        "engineStarts": 1
+      },
+      "heartbeatObservations": [
+        {
+          "elapsedMs": 19603.487792,
+          "observedAt": "2026-12-14T04:53:59.165Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:53:58.608Z",
+          "leaseUntil": "2026-12-14T04:54:08.608Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 21110.464125,
+          "observedAt": "2026-12-14T04:54:00.671Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:00.611Z",
+          "leaseUntil": "2026-12-14T04:54:10.611Z",
+          "settledCount": 2
+        },
+        {
+          "elapsedMs": 21613.004625,
+          "observedAt": "2026-12-14T04:54:01.174Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:01.024Z",
+          "leaseUntil": "2026-12-14T04:54:11.024Z",
+          "settledCount": 2
+        },
+        {
+          "elapsedMs": 23623.017458000002,
+          "observedAt": "2026-12-14T04:54:03.184Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:03.043Z",
+          "leaseUntil": "2026-12-14T04:54:13.043Z",
+          "settledCount": 6
+        },
+        {
+          "elapsedMs": 26135.1065,
+          "observedAt": "2026-12-14T04:54:05.696Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:05.194Z",
+          "leaseUntil": "2026-12-14T04:54:15.194Z",
+          "settledCount": 10
+        },
+        {
+          "elapsedMs": 28143.656249999993,
+          "observedAt": "2026-12-14T04:54:07.705Z",
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:07.351Z",
+          "leaseUntil": "2026-12-14T04:54:17.351Z",
+          "settledCount": 14
+        }
+      ],
+      "workCompletedAtMs": 29148.876666999997,
+      "failures": [],
+      "seed": {
+        "retainedHistoryCount": 10000,
+        "acceptedHistoryCount": 10000,
+        "retainedBodyCount": 10000,
+        "retainedBodyBytes": 10240000,
+        "everyBodySizeMatches": true,
+        "elapsedMs": 36025.315666999995
+      },
+      "sender": {
+        "kind": "sender",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "committed": 16
+        }
+      },
+      "before": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "0",
+          "leaseUntil": null,
+          "lastHeartbeatAt": null,
+          "status": "stopped"
+        },
+        "settledCount": 0,
+        "unresolvedCount": 16,
+        "attemptCount": 0
+      },
+      "beforeStop": {
+        "engine": {
+          "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+          "ownerEpoch": "1",
+          "leaseUntil": "2026-12-14T04:54:17.351Z",
+          "lastHeartbeatAt": "2026-12-14T04:54:07.351Z",
+          "status": "running"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "engine": {
+        "kind": "engine",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "started": {
+            "status": "running",
+            "observedAt": "2026-12-14T04:53:58.803Z",
+            "ownerId": "a919dfc6-4d1b-4ce4-82a2-018dcf94c370",
+            "ownerEpoch": "1",
+            "lastHeartbeatAt": "2026-12-14T04:53:58.608Z",
+            "lastReconciliationAt": null,
+            "activeAttemptCount": 0,
+            "outgoingActiveAttemptCount": 0,
+            "blockedRouteCount": 0,
+            "heartbeatStaleAfterMs": 10000,
+            "clockAnomalyCount": 0,
+            "lastClockAnomalyAt": null
+          },
+          "completion": {
+            "version": 2,
+            "operation": "runEngine",
+            "instanceId": "worker-progress",
+            "requestId": null,
+            "ok": true,
+            "data": {
+              "event": "stopped",
+              "engineObservation": {
+                "status": "stopped",
+                "observedAt": "2026-12-14T04:54:09.195Z",
+                "ownerId": null,
+                "ownerEpoch": "1",
+                "lastHeartbeatAt": "2026-12-14T04:54:07.351Z",
+                "lastReconciliationAt": "2026-12-14T04:54:08.470Z",
+                "activeAttemptCount": 0,
+                "outgoingActiveAttemptCount": 0,
+                "blockedRouteCount": 0,
+                "heartbeatStaleAfterMs": 10000,
+                "clockAnomalyCount": 0,
+                "lastClockAnomalyAt": null
+              },
+              "reason": "requested",
+              "uncertainAttemptIds": []
+            },
+            "error": null,
+            "replayed": false
+          }
+        }
+      },
+      "clients": [
+        {
+          "kind": "send",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "readState",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "page",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        }
+      ],
+      "elapsedMs": 29701.657167000005,
+      "after": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "1",
+          "leaseUntil": null,
+          "lastHeartbeatAt": "2026-12-14T04:54:07.351Z",
+          "status": "stopped"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "receipts": [
+        {
+          "messageId": "pending-0",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-1",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-2",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-3",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-4",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-5",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-6",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-7",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-8",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-9",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-10",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-11",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-12",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-13",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-14",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-15",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        }
+      ],
+      "sourceDigestAfter": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56"
+    },
+    {
+      "measuredAt": "2026-12-14T04:54:09.529Z",
+      "sourceCommit": "14b9205ffd14849159d27399872069d88b097dab",
+      "sourceDigest": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56",
+      "harnessDigest": "fb7236ab4252c345c9d4672828205de62a2819fab8b64414a92287f68f2cb7d6",
+      "workingTreeDirty": false,
+      "environment": {
+        "platform": "darwin",
+        "architecture": "arm64",
+        "osRelease": "25.6.0",
+        "cpu": "Apple M1 Max",
+        "node": "v22.23.2",
+        "sqlite": "3.51.3"
+      },
+      "workload": {
+        "historyCount": 10000,
+        "bodyBytes": 1024,
+        "pendingCommitments": 16,
+        "clientOperationCount": 60,
+        "workloadDeadlineMs": 60000,
+        "settings": "defaults",
+        "clock": "real",
+        "engineStarts": 1
+      },
+      "heartbeatObservations": [
+        {
+          "elapsedMs": 503.0720419999998,
+          "observedAt": "2026-12-14T04:54:48.408Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:48.067Z",
+          "leaseUntil": "2026-12-14T04:54:58.067Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 2514.8595420000056,
+          "observedAt": "2026-12-14T04:54:50.420Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:50.169Z",
+          "leaseUntil": "2026-12-14T04:55:00.169Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 3017.6122500000056,
+          "observedAt": "2026-12-14T04:54:50.923Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:50.698Z",
+          "leaseUntil": "2026-12-14T04:55:00.698Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 5028.419250000006,
+          "observedAt": "2026-12-14T04:54:52.934Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:52.800Z",
+          "leaseUntil": "2026-12-14T04:55:02.800Z",
+          "settledCount": 0
+        },
+        {
+          "elapsedMs": 7040.892500000002,
+          "observedAt": "2026-12-14T04:54:54.946Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:54.895Z",
+          "leaseUntil": "2026-12-14T04:55:04.895Z",
+          "settledCount": 1
+        },
+        {
+          "elapsedMs": 9050.265208000004,
+          "observedAt": "2026-12-14T04:54:56.955Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:56.927Z",
+          "leaseUntil": "2026-12-14T04:55:06.927Z",
+          "settledCount": 5
+        },
+        {
+          "elapsedMs": 11566.863208000002,
+          "observedAt": "2026-12-14T04:54:59.472Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:54:59.074Z",
+          "leaseUntil": "2026-12-14T04:55:09.074Z",
+          "settledCount": 5
+        },
+        {
+          "elapsedMs": 13577.338292,
+          "observedAt": "2026-12-14T04:55:01.482Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:01.109Z",
+          "leaseUntil": "2026-12-14T04:55:11.109Z",
+          "settledCount": 5
+        },
+        {
+          "elapsedMs": 15587.596000000005,
+          "observedAt": "2026-12-14T04:55:03.493Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:03.214Z",
+          "leaseUntil": "2026-12-14T04:55:13.214Z",
+          "settledCount": 7
+        },
+        {
+          "elapsedMs": 17595.737625,
+          "observedAt": "2026-12-14T04:55:05.501Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:05.329Z",
+          "leaseUntil": "2026-12-14T04:55:15.329Z",
+          "settledCount": 8
+        },
+        {
+          "elapsedMs": 19605.588417000006,
+          "observedAt": "2026-12-14T04:55:07.511Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:07.429Z",
+          "leaseUntil": "2026-12-14T04:55:17.429Z",
+          "settledCount": 8
+        },
+        {
+          "elapsedMs": 22119.866042,
+          "observedAt": "2026-12-14T04:55:10.025Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:09.568Z",
+          "leaseUntil": "2026-12-14T04:55:19.568Z",
+          "settledCount": 10
+        },
+        {
+          "elapsedMs": 24130.783875,
+          "observedAt": "2026-12-14T04:55:12.036Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:11.667Z",
+          "leaseUntil": "2026-12-14T04:55:21.667Z",
+          "settledCount": 12
+        },
+        {
+          "elapsedMs": 26141.553833000005,
+          "observedAt": "2026-12-14T04:55:14.047Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:13.814Z",
+          "leaseUntil": "2026-12-14T04:55:23.814Z",
+          "settledCount": 13
+        },
+        {
+          "elapsedMs": 28159.452000000005,
+          "observedAt": "2026-12-14T04:55:16.065Z",
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "lastHeartbeatAt": "2026-12-14T04:55:15.952Z",
+          "leaseUntil": "2026-12-14T04:55:25.952Z",
+          "settledCount": 14
+        }
+      ],
+      "workCompletedAtMs": 29665.410958000008,
+      "failures": [],
+      "seed": {
+        "retainedHistoryCount": 10000,
+        "acceptedHistoryCount": 10000,
+        "retainedBodyCount": 10000,
+        "retainedBodyBytes": 10240000,
+        "everyBodySizeMatches": true,
+        "elapsedMs": 36085.152624999995
+      },
+      "sender": {
+        "kind": "sender",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "committed": 16
+        }
+      },
+      "before": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "0",
+          "leaseUntil": null,
+          "lastHeartbeatAt": null,
+          "status": "stopped"
+        },
+        "settledCount": 0,
+        "unresolvedCount": 16,
+        "attemptCount": 0
+      },
+      "beforeStop": {
+        "engine": {
+          "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+          "ownerEpoch": "1",
+          "leaseUntil": "2026-12-14T04:55:25.952Z",
+          "lastHeartbeatAt": "2026-12-14T04:55:15.952Z",
+          "status": "running"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "engine": {
+        "kind": "engine",
+        "code": 0,
+        "signal": null,
+        "diagnostic": "",
+        "result": {
+          "started": {
+            "status": "running",
+            "observedAt": "2026-12-14T04:54:48.301Z",
+            "ownerId": "826dc26d-68ac-4ad1-b380-d57388209ffa",
+            "ownerEpoch": "1",
+            "lastHeartbeatAt": "2026-12-14T04:54:48.067Z",
+            "lastReconciliationAt": null,
+            "activeAttemptCount": 0,
+            "outgoingActiveAttemptCount": 0,
+            "blockedRouteCount": 0,
+            "heartbeatStaleAfterMs": 10000,
+            "clockAnomalyCount": 0,
+            "lastClockAnomalyAt": null
+          },
+          "completion": {
+            "version": 2,
+            "operation": "runEngine",
+            "instanceId": "worker-progress",
+            "requestId": null,
+            "ok": true,
+            "data": {
+              "event": "stopped",
+              "engineObservation": {
+                "status": "stopped",
+                "observedAt": "2026-12-14T04:55:18.036Z",
+                "ownerId": null,
+                "ownerEpoch": "1",
+                "lastHeartbeatAt": "2026-12-14T04:55:15.952Z",
+                "lastReconciliationAt": "2026-12-14T04:55:17.479Z",
+                "activeAttemptCount": 0,
+                "outgoingActiveAttemptCount": 0,
+                "blockedRouteCount": 0,
+                "heartbeatStaleAfterMs": 10000,
+                "clockAnomalyCount": 0,
+                "lastClockAnomalyAt": null
+              },
+              "reason": "requested",
+              "uncertainAttemptIds": []
+            },
+            "error": null,
+            "replayed": false
+          }
+        }
+      },
+      "clients": [
+        {
+          "kind": "send",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "readState",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        },
+        {
+          "kind": "page",
+          "code": 0,
+          "signal": null,
+          "diagnostic": "",
+          "result": {
+            "completed": 60
+          }
+        }
+      ],
+      "elapsedMs": 30186.800541999997,
+      "after": {
+        "engine": {
+          "ownerId": null,
+          "ownerEpoch": "1",
+          "leaseUntil": null,
+          "lastHeartbeatAt": "2026-12-14T04:55:15.952Z",
+          "status": "stopped"
+        },
+        "settledCount": 16,
+        "unresolvedCount": 0,
+        "attemptCount": 16
+      },
+      "receipts": [
+        {
+          "messageId": "pending-0",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-1",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-2",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-3",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-4",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-5",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-6",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-7",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-8",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-9",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-10",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-11",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-12",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-13",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-14",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        },
+        {
+          "messageId": "pending-15",
+          "status": "accepted",
+          "evidence": "terminal",
+          "attemptId": null,
+          "attemptCount": 1,
+          "receiptMatchesCopy": true,
+          "bodyMatches": true
+        }
+      ],
+      "sourceDigestAfter": "bb0ee7ba76476d63fe6d8e3c2ab0e2d664b6e54cad7a9b107a1b09ab6d982d56"
+    }
+  ]
+}

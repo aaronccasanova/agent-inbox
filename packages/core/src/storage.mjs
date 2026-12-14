@@ -7,6 +7,7 @@ import * as sqlite from 'node:sqlite';
 import { InboxError, fail } from './errors.mjs';
 import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
+import { captureRecordRows, initializeRecordJournal } from './storage-record-journal.mjs';
 
 const schemaVersion = 2;
 const applicationId = 1095323202;
@@ -170,6 +171,8 @@ function connectStore(context, manifest, initializing, options = {}) {
           database.exec('CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, record_key TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(collection, record_key)) WITHOUT ROWID');
           const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
           if (!row) {
+            database.exec('CREATE INDEX bodies_reference_size ON bodies (body_ref, byte_count)');
+            initializeRecordJournal(database);
             const state = createState();
             database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(persistState(state));
           }
@@ -209,6 +212,8 @@ function connectStore(context, manifest, initializing, options = {}) {
       fail('CONFIG_INVALID', 'Invalid adapter snapshot-attempt cap.');
     }
 
+    const preparationRecords = maxSnapshotAttempts === 1 ? null : {};
+
     for (let snapshotAttempt = 1; ; snapshotAttempt += 1) {
       applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
 
@@ -217,7 +222,7 @@ function connectStore(context, manifest, initializing, options = {}) {
 
       database.exec('BEGIN');
 
-      const state = readState();
+      const state = readState(preparationRecords);
 
       requireBudget(deadlineAtMonotonic);
       database.exec('COMMIT');
@@ -243,12 +248,14 @@ function connectStore(context, manifest, initializing, options = {}) {
     return JSON.parse(row.content);
   }
 
-  function readState() {
+  function readState(preparationRecords = null) {
     const state = readMetadata();
     const recordSnapshot = new Map();
 
     for (const collectionName of collectionNames) state[collectionName] = Object.create(null);
-    for (const record of database.prepare('SELECT collection, record_key, content FROM records').iterate()) {
+    const rawRecords = preparationRecords ? captureRecordRows(database, preparationRecords) : database.prepare('SELECT collection, record_key, content FROM records').iterate();
+
+    for (const record of rawRecords) {
       let records = state[record.collection];
       let recordKey = record.record_key;
 

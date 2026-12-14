@@ -28,7 +28,7 @@ async function runBenchmark() {
   const versionDatabase = new sqlite.DatabaseSync(':memory:');
   const sqliteVersion = versionDatabase.prepare('SELECT sqlite_version() AS version').get().version;
   versionDatabase.close();
-  const results = { measuredAt: new Date().toISOString(), sourceCommit: childProcess.execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), sourceDigest: getSourceDigest(), workingTreeDirty: childProcess.execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0, environment: { platform: process.platform, architecture: process.arch, osRelease: os.release(), cpu: os.cpus()[0].model, cpuCount: os.cpus().length, memoryBytes: os.totalmem(), node: process.version, sqlite: sqliteVersion }, workerCount, samplesPerWorker, warmupPerWorker, workloads: [] };
+  const results = { measuredAt: new Date().toISOString(), ...getSourceProvenance(), completed: false, environment: { platform: process.platform, architecture: process.arch, osRelease: os.release(), cpu: os.cpus()[0].model, cpuCount: os.cpus().length, memoryBytes: os.totalmem(), node: process.version, sqlite: sqliteVersion }, workerCount, samplesPerWorker, warmupPerWorker, workloads: [] };
 
   try {
     for (const count of counts) {
@@ -55,8 +55,8 @@ async function runBenchmark() {
       process.stderr.write(`Seeded ${count} histories in ${Math.round(seedMs)} ms.\n`);
 
       for (const kind of operationKinds) {
-        const measurements = (await Promise.all(Array.from({ length: workerCount }, (_, worker) => spawnWorker({ context, kind, worker, count, bodyBytes })))).flat().sort((first, second) => first - second);
-        workload.operations[kind] = { samples: measurements.length, p50Ms: percentile(measurements, 0.5), p95Ms: percentile(measurements, 0.95), maximumMs: measurements.at(-1) };
+        const workerMeasurements = await Promise.all(Array.from({ length: workerCount }, (_, worker) => spawnWorker({ context, kind, worker, count, bodyBytes })));
+        workload.operations[kind] = summarizeOperation(workerMeasurements);
         process.stderr.write(`${count} ${kind} p95=${workload.operations[kind].p95Ms.toFixed(2)} ms\n`);
       }
       const database = new sqlite.DatabaseSync(databaseFilePath, { readOnly: true });
@@ -66,13 +66,33 @@ async function runBenchmark() {
       workload.databaseBytes = fs.statSync(databaseFilePath).size;
       workload.walBytes = fs.existsSync(databaseFilePath + '-wal') ? fs.statSync(databaseFilePath + '-wal').size : 0;
       workload.passed = Object.values(workload.operations).every((measurement) => measurement.p95Ms <= workload.criterionP95Ms);
+      workload.passedIncludingWarmups = Object.values(workload.operations).every((measurement) => measurement.includingWarmups.p95Ms <= workload.criterionP95Ms);
       results.workloads.push(workload);
       if (outputFilePath) fs.writeFileSync(outputFilePath, `${JSON.stringify(results, null, 2)}\n`);
     }
-    process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
-    if (results.workloads.some((workload) => !workload.passed)) process.exitCode = 1;
+    results.completed = true;
   } finally {
-    fs.rmSync(benchmarkDirPath, { recursive: true, force: true });
+    try {
+      const sourceProvenanceAfter = getSourceProvenance();
+
+      results.finishedAt = new Date().toISOString();
+      results.sourceCommitAfter = sourceProvenanceAfter.sourceCommit;
+      results.sourceDigestAfter = sourceProvenanceAfter.sourceDigest;
+      results.workingTreeDirtyAfter = sourceProvenanceAfter.workingTreeDirty;
+      results.harnessDigestAfter = sourceProvenanceAfter.harnessDigest;
+      results.sourceUnchanged = results.sourceCommit === results.sourceCommitAfter
+        && results.sourceDigest === results.sourceDigestAfter
+        && results.harnessDigest === results.harnessDigestAfter;
+      if (!results.completed || !results.sourceUnchanged || results.workloads.some((workload) => !workload.passed)) process.exitCode = 1;
+
+      const resultsContent = `${JSON.stringify(results, null, 2)}\n`;
+
+      // Replace interim checkpoints with final provenance even when a gate fails.
+      if (outputFilePath) fs.writeFileSync(outputFilePath, resultsContent);
+      process.stdout.write(resultsContent);
+    } finally {
+      fs.rmSync(benchmarkDirPath, { recursive: true, force: true });
+    }
   }
 }
 
@@ -95,7 +115,7 @@ async function runWorker(request) {
         requireSuccess(result);
         if (result.data.items.length !== 100) throw new Error('Benchmark page did not contain 100 candidates.');
       }
-      if (sample >= 0) measurements.push(performanceHooks.performance.now() - startedAt);
+      measurements.push({ worker: request.worker, sample: sample + warmupPerWorker, phase: sample < 0 ? 'warmup' : 'measured', durationMs: performanceHooks.performance.now() - startedAt });
     }
     process.stdout.write(JSON.stringify(measurements));
   } finally {
@@ -118,12 +138,43 @@ function spawnWorker(request) {
   });
 }
 
+function summarizeOperation(workerMeasurements) {
+  const measurements = workerMeasurements.flat();
+  const measured = measurements.filter((measurement) => measurement.phase === 'measured');
+
+  return {
+    ...summarizeMeasurements(measured),
+    includingWarmups: summarizeMeasurements(measurements),
+    clients: workerMeasurements.map((clientMeasurements, worker) => ({
+      worker,
+      measured: summarizeMeasurements(clientMeasurements.filter((measurement) => measurement.phase === 'measured')),
+      includingWarmups: summarizeMeasurements(clientMeasurements),
+    })),
+    measurements,
+  };
+}
+
+function summarizeMeasurements(measurements) {
+  const durations = measurements.map((measurement) => measurement.durationMs).sort((first, second) => first - second);
+
+  return { samples: durations.length, p50Ms: percentile(durations, 0.5), p95Ms: percentile(durations, 0.95), maximumMs: durations.at(-1) };
+}
+
 function requireSuccess(result) {
   if (!result.ok) throw new Error(JSON.stringify(result.error));
 }
 
 function percentile(values, fraction) {
   return values[Math.ceil(values.length * fraction) - 1];
+}
+
+function getSourceProvenance() {
+  return {
+    sourceCommit: childProcess.execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    sourceDigest: getSourceDigest(),
+    workingTreeDirty: childProcess.execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim().length > 0,
+    harnessDigest: crypto.createHash('sha256').update(fs.readFileSync(scriptFilePath)).digest('hex'),
+  };
 }
 
 function getSourceDigest() {
