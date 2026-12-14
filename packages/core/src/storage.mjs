@@ -8,8 +8,9 @@ import { InboxError, fail } from './errors.mjs';
 import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
 
-const schemaVersion = 1;
+const schemaVersion = 2;
 const applicationId = 1095323202;
+const collectionNames = ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
 
 /** Durable adapter boundary: synchronous consistent read and serialized atomic transaction.
  * Callbacks must not perform asynchronous work or external side effects. */
@@ -28,7 +29,7 @@ export function createStore(input, options = {}) {
   validateArtifactLocations(input.manifestFilePath, input.storage.options.databaseFilePath);
   const context = { instanceManifestFilePath: input.manifestFilePath, deadlineMs: options.deadlineMs };
   const settings = mergeSettings(defaults, input.settings);
-  const creationDigest = fingerprint({ ...input, settings });
+  const creationDigest = fingerprint({ ...input, settings, ...(options.initialState ? { adoptionDigest: fingerprint(options.initialState) } : {}) });
   const initializationFilePath = `${input.storage.options.databaseFilePath}.init`;
   const marker = { version: 1, instanceId: input.instanceId, creationDigest, manifestFilePath: input.manifestFilePath };
 
@@ -53,11 +54,13 @@ export function createStore(input, options = {}) {
     try {
       store.initialize(() => {
         const now = new Date().toISOString();
+        if (options.initialState) return { ...structuredClone(options.initialState), creationDigest };
         return {
-          instance: { instanceId: input.instanceId, schemaVersion, createdAt: now, revision: '0', storageDriver: 'sqlite', settings },
+          instance: { instanceId: input.instanceId, schemaVersion, createdAt: now, revision: '0', storageDriver: 'sqlite', settings, recoveryGeneration: crypto.randomUUID(), recoveryBlocked: false },
           creationDigest,
           cursorSecret: crypto.randomBytes(32).toString('hex'),
-          inboxes: {}, messages: {}, sends: {}, mutations: {}, routes: {}, attempts: {},
+          inboxes: {}, messages: {}, sends: {}, mutations: {}, routes: {}, attempts: {}, acceptances: {}, peers: {},
+          bodies: {}, bodySizes: {}, bodyBytesTotal: 0,
           inboxPosition: '0', engineCursor: '0',
           engine: { ownerId: null, ownerEpoch: '0', leaseUntil: null, status: 'stopped', lastHeartbeatAt: null, lastReconciliationAt: null, inspectionExecutableFilePath: null },
         };
@@ -77,6 +80,7 @@ export function createStore(input, options = {}) {
 
 function connectStore(context, manifest, initializing, options = {}) {
   let database;
+  const recordSnapshots = new WeakMap();
   const databaseFilePath = manifest.storage.options.databaseFilePath;
   try {
     database = new sqlite.DatabaseSync(databaseFilePath, { open: true, readOnly: options.readOnly ?? false, enableForeignKeyConstraints: true });
@@ -85,9 +89,13 @@ function connectStore(context, manifest, initializing, options = {}) {
     if (sqliteVersion[0] < 3 || (sqliteVersion[0] === 3 && (sqliteVersion[1] < 51 || (sqliteVersion[1] === 51 && sqliteVersion[2] < 3)))) fail('STORAGE_UNSUPPORTED', 'SQLite 3.51.3 or newer is required for the concurrent WAL storage profile.');
     const storedSchema = database.prepare('PRAGMA user_version').get().user_version;
     const storedApplication = database.prepare('PRAGMA application_id').get().application_id;
-    if (storedSchema > schemaVersion) fail('SCHEMA_UNSUPPORTED', 'This database requires a newer schema reader.');
+    if (storedSchema !== schemaVersion && !(initializing && storedSchema === 0)) fail('SCHEMA_UNSUPPORTED', 'This database requires an explicit offline migration or a matching reader.');
     if ((!initializing && storedSchema !== schemaVersion) || (storedApplication !== applicationId && !(initializing && storedSchema === 0 && storedApplication === 0))) fail('INSTANCE_MISMATCH', 'Storage is not a compatible Agent Inbox instance.');
-    if (!initializing || storedSchema !== 0) validateState(readState(), manifest);
+    if (!initializing || storedSchema !== 0) {
+      const metadataRow = database.prepare('SELECT content FROM state WHERE id=1').get();
+      if (!metadataRow) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
+      validateState(JSON.parse(metadataRow.content), manifest);
+    }
     if (initializing && storedSchema === 0 && database.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) fail('INSTANCE_MISMATCH', 'Initialization refuses unrelated existing database tables.');
 
     if (!options.readOnly) {
@@ -101,15 +109,24 @@ function connectStore(context, manifest, initializing, options = {}) {
     const changeSignalFilePath = `${databaseFilePath}.signal`;
     return {
       context,
+      instanceId: manifest.instanceId,
       storageFilePath: databaseFilePath,
       changeSignalFilePath,
       read(callback, callOptions = {}) {
         try {
           const deadlineAtMonotonic = callOptions.deadlineAtMonotonic ?? options.deadlineAtMonotonic;
           applyBudget(deadlineAtMonotonic);
-          const result = callback(readState());
-          requireBudget(deadlineAtMonotonic);
-          return result;
+          database.exec('BEGIN');
+          try {
+            const result = callback(readState());
+            if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage reads must be synchronous.');
+            requireBudget(deadlineAtMonotonic);
+            database.exec('COMMIT');
+            return result;
+          } catch (error) {
+            try { database.exec('ROLLBACK'); } catch { /* Preserve the original read error. */ }
+            throw error;
+          }
         }
         catch (error) { throw getStorageError(error, 'noEffect'); }
       },
@@ -123,7 +140,8 @@ function connectStore(context, manifest, initializing, options = {}) {
           validateState(state, manifest);
           const result = callback(state);
           if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage transactions must be synchronous.');
-          const stateContent = JSON.stringify(state);
+          persistBodies(state);
+          const stateContent = persistRecords(state);
           requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
           requireBudget(deadlineAtMonotonic);
@@ -140,8 +158,14 @@ function connectStore(context, manifest, initializing, options = {}) {
           applyBudget(options.deadlineAtMonotonic);
           database.exec('BEGIN IMMEDIATE');
           database.exec('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL)');
+          database.exec('CREATE TABLE IF NOT EXISTS bodies (body_ref TEXT PRIMARY KEY, content TEXT NOT NULL, byte_count INTEGER NOT NULL)');
+          database.exec('CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, record_key TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(collection, record_key)) WITHOUT ROWID');
           const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
-          if (!row) database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(JSON.stringify(createState()));
+          if (!row) {
+            const state = createState();
+            persistBodies(state);
+            database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(persistRecords(state));
+          }
           requireBudget(options.deadlineAtMonotonic);
           database.exec(`PRAGMA application_id=${applicationId}; PRAGMA user_version=${schemaVersion}; COMMIT;`);
         } catch (error) {
@@ -172,11 +196,104 @@ function connectStore(context, manifest, initializing, options = {}) {
   function readState() {
     const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
     if (!row) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
-    // Storage is trusted JSON emitted by this adapter. Null prototypes prevent ID key collisions.
-    return JSON.parse(row.content, (_key, value) => {
-      if (value && typeof value === 'object' && !Array.isArray(value)) return Object.assign(Object.create(null), value);
-      return value;
+    const state = JSON.parse(row.content);
+    const recordSnapshot = new Map();
+
+    for (const collectionName of collectionNames) state[collectionName] = Object.create(null);
+    for (const record of database.prepare('SELECT collection, record_key, content FROM records').iterate()) {
+      const value = JSON.parse(record.content);
+      recordSnapshot.set(`${record.collection}\0${record.record_key}`, record.content);
+      if (record.collection === 'messages') {
+        const separator = record.record_key.indexOf('/');
+        const inboxId = record.record_key.slice(0, separator);
+        const itemKey = record.record_key.slice(separator + 1);
+        state.messages[inboxId] ??= Object.create(null);
+        state.messages[inboxId][itemKey] = value;
+        continue;
+      }
+      state[record.collection][record.record_key] = record.collection === 'acceptances'
+        ? Object.assign(Object.create(null), value) : value;
+    }
+    for (const inboxId of Object.keys(state.inboxes)) state.messages[inboxId] ??= Object.create(null);
+    state.bodies = Object.create(null);
+    state.bodySizes = Object.create(null);
+    state.bodyBytesTotal = 0;
+    for (const bodyRow of database.prepare('SELECT body_ref, byte_count FROM bodies').iterate()) {
+      state.bodySizes[bodyRow.body_ref] = bodyRow.byte_count;
+      state.bodyBytesTotal += bodyRow.byte_count;
+    }
+    recordSnapshots.set(state, recordSnapshot);
+    Object.defineProperty(state, 'loadBody', {
+      configurable: true,
+      value(bodyRef) {
+        if (Object.hasOwn(state.bodies, bodyRef)) return structuredClone(state.bodies[bodyRef]);
+        const bodyRow = database.prepare('SELECT content FROM bodies WHERE body_ref = ?').get(bodyRef);
+        if (!bodyRow) throw new InboxError('STORAGE_UNAVAILABLE', 'Retained content is missing from durable storage.', { bodyRef }, false, 'noEffect');
+        return JSON.parse(bodyRow.content);
+      },
     });
+    return state;
+  }
+
+  function persistRecords(state) {
+    const previousRecords = recordSnapshots.get(state) ?? new Map();
+    const currentKeys = new Set();
+    const upsertRecord = database.prepare('INSERT INTO records (collection, record_key, content) VALUES (?, ?, ?) ON CONFLICT(collection, record_key) DO UPDATE SET content=excluded.content');
+
+    function persistRecord(collectionName, recordKey, value) {
+      const key = `${collectionName}\0${recordKey}`;
+      const content = JSON.stringify(value);
+      currentKeys.add(key);
+      if (previousRecords.get(key) !== content) upsertRecord.run(collectionName, recordKey, content);
+    }
+
+    for (const collectionName of collectionNames) {
+      for (const [recordKey, value] of Object.entries(state[collectionName] ?? {})) {
+        if (collectionName === 'messages') {
+          for (const [itemKey, item] of Object.entries(value)) persistRecord(collectionName, `${recordKey}/${itemKey}`, item);
+          continue;
+        }
+        persistRecord(collectionName, recordKey, value);
+      }
+    }
+
+    const deleteRecord = database.prepare('DELETE FROM records WHERE collection=? AND record_key=?');
+    for (const key of previousRecords.keys()) {
+      if (currentKeys.has(key)) continue;
+      const separator = key.indexOf('\0');
+      deleteRecord.run(key.slice(0, separator), key.slice(separator + 1));
+    }
+
+    const metadata = Object.fromEntries(Object.entries(state).filter(([key]) => !collectionNames.includes(key) && !['bodies', 'bodySizes', 'bodyBytesTotal'].includes(key)));
+    return JSON.stringify(metadata);
+  }
+
+  function persistBodies(state) {
+    const bodyReferences = new Set();
+    for (const record of Object.values(state.sends)) {
+      if (typeof record.intent?.bodyRef === 'string') bodyReferences.add(record.intent.bodyRef);
+    }
+    for (const items of Object.values(state.messages)) {
+      for (const item of Object.values(items)) {
+        if (!item.deleted && typeof item.bodyRef === 'string') bodyReferences.add(item.bodyRef);
+      }
+    }
+    state.bodySizes ??= Object.create(null);
+    const insertBody = database.prepare('INSERT OR IGNORE INTO bodies (body_ref, content, byte_count) VALUES (?, ?, ?)');
+    for (const [bodyRef, body] of Object.entries(state.bodies ?? {})) {
+      if (!bodyReferences.has(bodyRef)) continue;
+      const content = JSON.stringify(body);
+      if (fingerprint(body) !== bodyRef) fail('INTERNAL_ERROR', 'Retained body does not match its immutable reference.');
+      insertBody.run(bodyRef, content, Buffer.byteLength(content));
+      state.bodySizes[bodyRef] = Buffer.byteLength(content);
+    }
+    const deleteBody = database.prepare('DELETE FROM bodies WHERE body_ref = ?');
+    for (const bodyRef of Object.keys(state.bodySizes)) {
+      if (bodyReferences.has(bodyRef)) continue;
+      deleteBody.run(bodyRef);
+      delete state.bodySizes[bodyRef];
+    }
+    state.bodyBytesTotal = Object.values(state.bodySizes).reduce((total, size) => total + size, 0);
   }
 }
 

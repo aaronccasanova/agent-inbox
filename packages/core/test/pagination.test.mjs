@@ -55,14 +55,14 @@ test.test("Page iteration reads lazily, does not prefetch, and stops when the co
     assert.equal(page.ok, true);
     assert.deepEqual(page.data.items.map((item) => item.messageId), ["first"]);
     assert.ok(page.data.nextCursor);
-    assert.equal(readCount, 2);
+    assert.equal(readCount, 1);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(readCount, 2);
+    assert.equal(readCount, 1);
     break;
   }
 
   assert.deepEqual(await iterator.next(), { value: undefined, done: true });
-  assert.equal(readCount, 2);
+  assert.equal(readCount, 1);
   assert.equal((await execute("getInbox", { inboxId: "receiver" }, observedStore)).ok, true);
 });
 
@@ -371,7 +371,7 @@ async function collectPages(iterator, validate = true) {
 
 async function createFixture(testContext, settings = {}) {
   const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-pagination-"));
-  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json") };
+  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json"), defaultInboxId: "receiver" };
   let now = Date.parse("2030-01-01T00:00:00.000Z");
   let requestNumber = 0;
 

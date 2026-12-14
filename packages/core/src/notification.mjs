@@ -1,6 +1,7 @@
 import { InboxError } from "./errors.mjs";
 import { getEffectiveMode, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
+import { getMessageKey } from "./outbox.mjs";
 
 export function getNotificationStatus(state, input, now = Date.now()) {
   const inbox = state.inboxes[input.inboxId];
@@ -34,8 +35,9 @@ export function getNotificationStatus(state, input, now = Date.now()) {
       ? getPublicAttempt(state.attempts[route.progress.activeAttemptId])
       : null,
     messages: input.messageIds ? [...new Set(input.messageIds)].map((messageId) => {
-      const item = state.messages[inbox.inboxId]?.[messageId];
-      const messageStatus = getMessageNotificationStatus(state, inbox, item, now, messageId);
+      const originInstanceId = input.originInstanceId ?? state.instance.instanceId;
+      const item = state.messages[inbox.inboxId]?.[getMessageKey(state, originInstanceId, messageId)];
+      const messageStatus = getMessageNotificationStatus(state, inbox, item, now, messageId, originInstanceId);
 
       messageStatus.gateReasons.push(...routeEvaluation.routeGateReasons);
 
@@ -61,6 +63,7 @@ export function getEngineStatus(state, now = Date.now()) {
     lastHeartbeatAt: engine.lastHeartbeatAt,
     lastReconciliationAt: engine.lastReconciliationAt,
     activeAttemptCount: Object.values(state.attempts).filter((attempt) => attempt.outcome === null).length,
+    outgoingActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + (record.recipients ?? []).filter((recipient) => recipient.attemptId).length, 0),
     blockedRouteCount: Object.values(state.routes).filter((route) => route.blocked !== null).length,
     inspectionExecutableFilePath: engine.inspectionExecutableFilePath,
     heartbeatStaleAfterMs: 10000,
@@ -75,7 +78,7 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
   const pageOptions = {
     kind: "attempts",
     inboxId: input.inboxId,
-    filters: { messageId: input.messageId },
+    filters: { messageId: input.messageId, originInstanceId: input.originInstanceId },
     upperPosition: inbox?.attemptPosition ?? "0",
     now: new Date(now).toISOString(),
   };
@@ -99,9 +102,10 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
 
   const page = pageRows(state, input, { ...pageOptions, pageContext, rows });
 
-  if (pageContext.filters.messageId !== undefined) {
+  if (pageContext.filters.messageId !== undefined || pageContext.filters.originInstanceId !== undefined) {
     page.items = page.items.filter((publicAttempt) => state.attempts[publicAttempt.attemptId].coverage
-      .some((member) => member.messageId === pageContext.filters.messageId));
+      .some((member) => (pageContext.filters.messageId === undefined || member.messageId === pageContext.filters.messageId)
+        && (member.originInstanceId ?? state.instance.instanceId) === (pageContext.filters.originInstanceId ?? state.instance.instanceId)));
   }
 
   return {
@@ -202,10 +206,11 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   };
 }
 
-export function getMessageNotificationStatus(state, inbox, item, now, messageId = item?.metadata.messageId) {
+export function getMessageNotificationStatus(state, inbox, item, now, messageId = item?.metadata.messageId, originInstanceId = item?.metadata.originInstanceId ?? state.instance.instanceId) {
   if (!item || item.deleted) {
     return {
       messageId,
+      originInstanceId,
       retained: false,
       readState: null,
       placement: null,
@@ -238,6 +243,7 @@ export function getMessageNotificationStatus(state, inbox, item, now, messageId 
 
   return {
     messageId,
+    originInstanceId,
     retained: true,
     readState: item.metadata.readState,
     placement: item.metadata.placement,

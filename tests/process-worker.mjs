@@ -5,6 +5,7 @@ import { createStore } from '../packages/core/src/storage.mjs';
 
 const request = JSON.parse(process.env.AGENT_INBOX_TEST_REQUEST);
 const options = {};
+if (request.operation === 'sendMessage' && request.input.senderInboxId === undefined && !request.context.defaultInboxId) request.input.senderInboxId = request.input.recipientInboxIds?.[0];
 if (request.now !== undefined) options.clock = () => request.now;
 if (request.random !== undefined) options.random = () => request.random;
 if (request.crashPoint) options.fault = (point) => { if (point === request.crashPoint) process.kill(process.pid, 'SIGKILL'); };

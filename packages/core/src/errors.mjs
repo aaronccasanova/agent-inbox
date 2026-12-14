@@ -22,5 +22,5 @@ export function getError(error) {
 }
 
 export function createResult(operation, instanceId, requestId, data, error = null, replayed = false) {
-  return { version: 1, operation, instanceId: instanceId ?? null, requestId: requestId ?? null, ok: error === null, data: error ? null : structuredClone(data), error: error ? structuredClone(error) : null, replayed };
+  return { version: 2, operation, instanceId: instanceId ?? null, requestId: requestId ?? null, ok: error === null, data: error ? null : structuredClone(data), error: error ? structuredClone(error) : null, replayed };
 }

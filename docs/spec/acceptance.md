@@ -1,6 +1,6 @@
-# Agent Inbox first-version acceptance criteria
+# Agent Inbox acceptance criteria
 
-This is the normative verification appendix to draft revision 4 of the [first-version specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 contain 160 required core acceptance scenarios. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to revision 5 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -49,7 +49,7 @@ Distinguish injected logical faults from actual process termination and durable 
 | S16 | Supply duplicate JSON keys, invalid Unicode, NaN/infinity through API, unsafe integer, or oversized body. | Validation before acceptance. No truncation or silent precision loss. |
 | S17 | Supply negative zero and zero in otherwise equivalent inputs. | Canonical equivalence according to the documented profile. |
 | S18 | Send same body twice with distinct IDs. | Two intentional messages. |
-| S19 | Send without sender, with explicit reply destination, and with sender fallback. | Correct independent behavior in all cases. No authentication inference. |
+| S19 | Send with explicit sender, configured default, absent default, and null sender. | Existing resolved sender required. Reply remains independent. No authentication inference. |
 | S20 | Resolve reply when both return fields absent. | Explicit no-reply-destination error and no send. |
 | S21 | Reply, then delete original in one inbox. | Reply and other recipients' copies remain. No cascading deletion. |
 | S22 | Reply to an unknown declared return inbox. | Ordinary recipient rejection, no implicit creation. |
@@ -198,7 +198,7 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 | C03 | JSON file/stdin input with spaces, Unicode, quotes, and structured bodies. | No shell corruption, implicit execution, or silent field loss. |
 | C04 | Mix convenience operation flags and JSON input fields. | Explicit ambiguity error according to contract. |
 | C05 | Exercise flags/env/client-config/default precedence. | Higher value chosen, invalid explicit value never falls back. |
-| C06 | Explicit null sender, default sender convenience, and `--no-sender`. | Documented attribution, no hidden terminal inference. |
+| C06 | Default sender for flags and complete JSON, explicit sender, null, and removed `--no-sender`. | Both input paths resolve the same explicit context. Null/no-sender rejected. No hidden terminal inference. |
 | C07 | Read stdout as one JSON result for bounded commands. | No progress noise; stderr diagnostics separate. |
 | C08 | Partial, rejected, and unresolved sends. | Exit status and structured result preserve all recipient distinctions. |
 | C09 | Fail stdout after committed mutation. | Mutation stays committed; same identity recovers. |
@@ -214,7 +214,7 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 
 ## 10. Release evidence and handoff gate
 
-Before declaring version one conforming, the implementation owner MUST provide:
+Before declaring this revision conforming, the implementation owner MUST provide:
 
 - An operation/schema inventory and CLI parity results.
 - Passing contract, process-crash, concurrency, and engine-fault test results with test revisions and execution conditions.
@@ -234,3 +234,38 @@ These scenarios guide consuming integrations and may inform configuration. They 
 
 - Queue a compact notice and return submitted while the recipient remains busy for ten minutes. Measure submitted attempts, actual queued cues, and additional turns after the recipient resumes, including what happens when it marks read or uses notification controls. Repeated notices follow the configured schedule. This experiment can inform consumer coalescing and cadence choices without treating submission as reading or requiring the core to detect a busy model.
 - Route two inboxes to one endpoint, focus one, and send eligible ordinary work to each. The engine must suppress admission for the focused inbox while allowing the other route under its own controls. Evaluate how the consumer protects shared input if it requires endpoint-wide protection, for example by coordinating focus across those inboxes. Do not infer shared endpoints from command similarity or silently mark either inbox read. External input and already-admitted notices remain outside the per-inbox gate.
+
+
+## 12. Durable outgoing and transport acceptance
+
+These gates apply alongside the retained recipient/notification scenarios. The normative details and numerical workload criteria are in [durable outgoing communication](outbox.md).
+
+| ID | Scenario | Required result |
+| --- | --- | --- |
+| O01 | Complete request commits before caller exit/response loss. | Discover exact content, sender, destinations, and known outcomes from outbox. |
+| O02 | Caller exits with mixed accepted/rejected/unavailable recipients. | Fresh process worker advances only unresolved work, with notifications disabled. |
+| O03 | No recipient initially accepts, then worker restarts. | Recover entirely from durable outbox without resubmission. |
+| O04 | Poll status with worker stopped. | No acceptance progression. |
+| O05 | Acceptance-based CLI exits. | Zero only when every recipient accepted. Committed nonzero results preserve worker obligation. |
+| O06 | Same identity and same/different intent. | Reconcile or conflict without duplicate effects or changed terminal outcomes. |
+| O07 | Acceptance commits but response is dropped. | Read-only receipt/replay establishes one acceptance. |
+| O08 | Cancellation races with admitted remote work. | No new dispatch, no claimed recall, uncertainty retained, later receipt may establish acceptance. |
+| O09 | Cancelled uncertain content pruned. | Metadata-only receipt reconciliation remains possible. |
+| O10 | Active unresolved content pruning requested. | Reject without losing recovery intent. |
+| O11 | Worker crashes after durable admission. | Epoch-fenced recovery retains uncertainty and paced scheduling. |
+| O12 | Delayed stale result and new owner. | Cannot overwrite claim/outcome. Diagnostics report observed owner/epoch facts. |
+| O13 | Blocked authentication/configuration and repair. | Bounded rechecks, no hot loop, original identity and pinned destination retained. |
+| O14 | Two origins share the same message ID. | Distinct receiver items, replies, controls, and captured notification membership. |
+| O15 | Notification controls and disabled routes. | Acceptance/outgoing recovery independent of notification availability. |
+| O16 | Recipient delete and sender prune. | Independent retention, no recreation, content removed only after final real reference disappears. |
+| O17 | Outbox filtered empty pages, caps, continuation, and offline destinations. | Metadata-only bounded traversal with honest cursor, retained get works locally. |
+| O18 | Capacity and storage failures. | Refuse new commitment accurately, preserve existing obligations and uncertainty. |
+| O19 | Long outage and multiple destinations. | Bounded fair progression, capped jittered backoff, no missed-timer burst. |
+| O20 | Real authenticated HTTP/HTTPS transport. | Destination identity/generation/digest checked, malformed/auth failures cannot accept, secrets stay out of diagnostics. |
+| O21 | Receiver restores before lost acceptance. | Quarantine/generation discontinuity blocks uncertain replay. No same-ID continuity claim from unchanged address alone. |
+| O22 | Sender restores before cancellation/outcomes. | Quarantine blocks automatic resumption. Surviving receipts remain historical evidence. |
+| O23 | Offline migration and incompatible writers. | Preserve legacy facts, unavailable history explicit, no old send replay, source/target artifacts protected. |
+| O24 | Retained-history writes and pages. | All four operation types meet declared p95 gates under four client processes. Report actual environment and limits. |
+| O25 | Ownership observation unavailable. | Preserve actual storage error and absent observation, never fabricate competing-owner evidence. |
+
+The process proof for O02-O04 deletes accepted recipient copies before recovery, creates a previously rejected inbox without reviving its rejection, and removes caller-body recovery sources. In-memory transition tests supplement this proof but cannot replace it.

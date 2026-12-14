@@ -55,7 +55,7 @@ async function createFixture(testContext, settings = {}) {
       await fixture.call("setRouteEnabled", { inboxId, enabled: true });
     },
     async send(messageId, input = {}) {
-      return await fixture.call("sendMessage", { messageId, recipientInboxIds: ["receiver"], body: "retained message", ...input });
+      return await fixture.call("sendMessage", { messageId, senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: "retained message", ...input });
     },
     async step(options = {}, input = {}) {
       return await stepEngine(store, { ...inspection, ...input }, { clock: () => now, random: () => 1, deliver: async () => submitted, ...options });
@@ -297,7 +297,7 @@ test.test("R03/R13/R17: abandoned attempt becomes uncertain and recovery floor i
 
   fixture.advance(3000);
   assert.equal((await fixture.step()).attemptsStarted, 1);
-  assert.equal(fixture.store.read((state) => Object.values(state.attempts)[0].outcome), "uncertain");
+  assert.equal(fixture.store.read((state) => Object.values(state.attempts).find((attempt) => attempt.position === "1").outcome), "uncertain");
 });
 
 test.test("L15/L16/C16: attempt pruning removes membership together and keeps recent history across route revisions", async (testContext) => {
@@ -483,7 +483,7 @@ test.test("R12: a backward wall-clock jump does not extend a hanging invocation'
 
   assert.ok(performance.now() - startedAt < 1500);
   assert.equal(result.attemptsSettled, 1);
-  assert.equal(fixture.store.read((state) => Object.values(state.attempts)[0].outcome), "uncertain");
+  assert.equal(fixture.store.read((state) => Object.values(state.attempts).find((attempt) => attempt.position === "1").outcome), "uncertain");
 });
 
 test.test("R01/R02: an event hint wakes a running engine before its long reconciliation timer", async (testContext) => {
@@ -565,7 +565,7 @@ test.test("E14: real command side effect before timeout is uncertain and keeps w
   await fixture.step({ deliver: undefined });
 
   assert.equal(fs.readFileSync(sideEffectFilePath, "utf8"), "effect");
-  assert.equal(fixture.store.read((state) => Object.values(state.attempts)[0].outcome), "uncertain");
+  assert.equal(fixture.store.read((state) => Object.values(state.attempts).find((attempt) => attempt.position === "1").outcome), "uncertain");
   assert.equal(fixture.store.read((state) => state.messages.receiver.message.repeatStage), 0);
   assert.ok(fixture.store.read((state) => state.routes.receiver.progress.retryNotBefore));
 });
@@ -819,7 +819,7 @@ test.test("R14: graceful stop waits for a bounded active action and preserves un
   assert.ok(performance.now() - stopStartedAt < 1500);
   assert.equal(stopped.engineObservation.status, "stopped");
   assert.equal(stopped.reason, "requested");
-  assert.equal(fixture.store.read((state) => Object.values(state.attempts)[0].outcome), "uncertain");
+  assert.equal(fixture.store.read((state) => Object.values(state.attempts).find((attempt) => attempt.position === "1").outcome), "uncertain");
   assert.equal(fixture.store.read((state) => state.messages.receiver.message.repeatStage), 0);
   assert.equal(fixture.store.read((state) => state.messages.receiver.message.metadata.readState), "unread");
 });
@@ -842,7 +842,7 @@ test.test("E21: editing an action deadline during invocation changes only later 
   fixture.advance(30000);
   await fixture.step();
 
-  const attempts = fixture.store.read((state) => Object.values(state.attempts));
+  const attempt = fixture.store.read((state) => Object.values(state.attempts).find((candidate) => candidate.position === "2"));
 
-  assert.equal(Date.parse(attempts[1].deadlineAt) - Date.parse(attempts[1].admittedAt), 100);
+  assert.equal(Date.parse(attempt.deadlineAt) - Date.parse(attempt.admittedAt), 100);
 });

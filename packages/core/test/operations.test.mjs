@@ -128,13 +128,14 @@ test.test("S07/S08/S24: replay cannot resurrect content or reset recipient state
   assert.deepEqual(fixture.call("getMessage", { inboxId: "second", messageId: "message" }), secondBefore);
   assert.throws(() => fixture.call("getMessage", { inboxId: "recipient", messageId: "message" }), { code: "MESSAGE_NOT_FOUND" });
   assert.deepEqual(Object.keys(fixture.state.messages.recipient.message).sort(), ["deleted", "metadata"]);
-  assert.deepEqual(Object.keys(fixture.state.messages.recipient.message.metadata).sort(), ["inboxId", "messageId", "position", "revision"]);
+  assert.deepEqual(Object.keys(fixture.state.messages.recipient.message.metadata).sort(), ["inboxId", "messageId", "originInstanceId", "position", "revision"]);
   assert.equal(JSON.stringify(deletion).includes("unique-body-marker"), false);
   assert.equal(JSON.stringify(fixture.call("getSendStatus", { messageId: "message" })).includes("unique-body-marker"), false);
 
   fixture.call("deleteMessages", { requestId: "delete-second", inboxId: "second", messageIds: ["message"] });
 
-  assert.equal(JSON.stringify(fixture.state).includes("unique-body-marker"), false);
+  assert.equal(JSON.stringify(fixture.state.messages).includes("unique-body-marker"), false);
+  assert.equal(JSON.stringify(fixture.call("getOutgoingMessage", { inboxId: "recipient", messageId: "message" })).includes("unique-body-marker"), true);
 });
 
 test.test("S14/S15/S17: canonical intent ignores key/recipient ordering and preserves body array ordering", () => {
@@ -162,22 +163,22 @@ test.test("S14/S15/S17: canonical intent ignores key/recipient ordering and pres
 });
 
 test.test("S19-S23: reply resolution is explicit, does not reply-all, and changes no state", () => {
-  const fixture = createFixture(["recipient", "second"]);
+  const fixture = createFixture(["recipient", "second", "sender"]);
 
-  fixture.send("no-return");
+  fixture.send("default-return");
   fixture.send("sender-return", { senderInboxId: "sender" });
   fixture.send("explicit-return", { senderInboxId: "sender", replyInboxId: "return", recipientInboxIds: ["recipient", "second"] });
 
-  assert.throws(() => fixture.call("resolveReply", { inboxId: "recipient", messageId: "no-return" }), {
-    code: "NO_REPLY_DESTINATION",
+  assert.deepEqual(fixture.call("resolveReply", { inboxId: "recipient", messageId: "default-return" }), {
+    recipientAddresses: [{ instanceId: "instance", inboxId: "recipient" }], inReplyToMessageId: "default-return", inReplyToOriginInstanceId: "instance",
   });
 
   assert.deepEqual(fixture.call("resolveReply", { inboxId: "recipient", messageId: "sender-return" }), {
-    recipientInboxIds: ["sender"], inReplyToMessageId: "sender-return",
+    recipientAddresses: [{ instanceId: "instance", inboxId: "sender" }], inReplyToMessageId: "sender-return", inReplyToOriginInstanceId: "instance",
   });
 
   assert.deepEqual(fixture.call("resolveReply", { inboxId: "recipient", messageId: "explicit-return" }), {
-    recipientInboxIds: ["return"], inReplyToMessageId: "explicit-return",
+    recipientAddresses: [{ instanceId: "instance", inboxId: "return" }], inReplyToMessageId: "explicit-return", inReplyToOriginInstanceId: "instance",
   });
 
   const reply = fixture.send("reply", {
@@ -876,7 +877,7 @@ async function createDurableFixture(testContext) {
 
   testContext.after(() => fs.rmSync(temporaryDirPath, { recursive: true, force: true }));
 
-  const context = { instanceManifestFilePath: path.join(temporaryDirPath, "instance.json") };
+  const context = { instanceManifestFilePath: path.join(temporaryDirPath, "instance.json"), defaultInboxId: "recipient" };
 
   const fixture = {
     now: initialNow,
@@ -906,7 +907,8 @@ async function createDurableFixture(testContext) {
 
 function createFixture(inboxIds = ["recipient"]) {
   const state = {
-    instance: { instanceId: "instance", schemaVersion: 1, createdAt: initialNow, revision: "0", storageDriver: "sqlite", settings: structuredClone(defaults) },
+    instance: { instanceId: "instance", schemaVersion: 2, recoveryGeneration: "generation", recoveryBlocked: false, createdAt: initialNow, revision: "0", storageDriver: "sqlite", settings: structuredClone(defaults) },
+    acceptances: {}, peers: {}, bodies: {}, bodySizes: {}, bodyBytesTotal: 0,
     cursorSecret: crypto.randomBytes(32).toString("hex"),
     inboxes: Object.create(null),
     messages: Object.create(null),
@@ -917,7 +919,7 @@ function createFixture(inboxIds = ["recipient"]) {
     inboxPosition: "0",
   };
 
-  const context = { now: initialNow, instanceManifestFilePath: "/tmp/agent-inbox-test-manifest.json" };
+  const context = { now: initialNow, defaultInboxId: inboxIds[0], instanceManifestFilePath: "/tmp/agent-inbox-test-manifest.json" };
 
   const fixture = {
     state,

@@ -30,7 +30,7 @@ await test.test("Local snapshot includes sibling packages and runs after moving 
     const versionResult = childProcess.spawnSync(executableFilePath, ["version"], { cwd: tempDirPath, encoding: "utf8", timeout: 5000 });
 
     assert.equal(versionResult.status, 0, versionResult.stderr);
-    assert.equal(JSON.parse(versionResult.stdout).data.apiVersion, 1);
+    assert.equal(JSON.parse(versionResult.stdout).data.apiVersion, 2);
 
     const createResult = childProcess.spawnSync(executableFilePath, ["instance", "create", "--input", "-"], { cwd: tempDirPath, encoding: "utf8", timeout: 5000, input: JSON.stringify({ instanceId: "snapshot-instance", manifestFilePath: path.join(tempDirPath, "instance.json"), storage: { driver: "sqlite", options: { databaseFilePath: path.join(tempDirPath, "data.sqlite") } } }) });
 

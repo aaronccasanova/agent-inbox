@@ -382,7 +382,7 @@ test.test("History errors preserve inbox lookup precedence while invalid cursors
 
 async function createFixture(testContext, settings = {}) {
   const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-history-"));
-  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json") };
+  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json"), defaultInboxId: "receiver" };
   let now = Date.parse("2030-01-01T00:00:00.000Z");
   let requestNumber = 0;
 

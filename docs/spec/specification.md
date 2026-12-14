@@ -1,22 +1,19 @@
-# Agent Inbox first-version specification
+# Agent Inbox specification
 
-Specification version: 1.0 draft, revision 4. Prepared November 29, 2026, revised December 10. This specifies required behavior. It does not report an implemented or tested product.
+Specification revision: 5, revised December 13, 2026. API major 2 and persistent schema 2 deliberately replace the prior ordinary send contract. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
 
-Revision 4 adds lazy page traversal in the SDK and an explicit streaming CLI mode. Existing bounded operations, result envelopes, API major version, and persistence remain unchanged. Traversal can stop at a caller-selected page cap while preserving a continuation cursor.
-
-Revision 3 adds optional message-ID filtering to retained notification attempt history. It preserves API major version 1, existing outputs, unfiltered cursors, and retention rules. Existing admission coverage supplies the filter, so no persisted-data migration or new delivery guarantee is required.
-
-Revision 2 makes notice inspection select the messages covered by that notice and documents bounded coverage retention. It adds consumer integration test guidance without changing focus scope, notification scheduling, or read-state semantics. API major version remains 1. Implementations of revision 1 must add the notice selector and persist membership for retained attempt records. Old attempts without preserved membership return `NOTICE_UNAVAILABLE`; their membership must not be reconstructed from current eligibility. No product implementation or persisted-data migration is claimed here.
+Revisions 1-4 established recipient lifecycle, notification controls, exact notice membership, message-filtered attempt history, and lazy page traversal. Those controls remain except for the qualified identities and explicit changes below.
 
 Agent Inbox provides durable, addressed messages between agents and other producers, an explicit inbox lifecycle, and a notification engine that helps recipients notice waiting communication. Applications decide how participants are organized and what they do with messages. Humans and agents use the same controls to manage notifications and protect active interactions.
 
-**The core library, durable persistence, complete CLI, and notification engine are required first-version deliverables. Using notifications is optional for consumers.** Inbox operations work without a running notification engine, harness plugin, or receipt protocol.
+**The core library, durable persistence, complete CLI, outgoing recovery worker, and notification engine are required deliverables. Using notifications is optional for consumers.** Inbox operations work without a running notification engine, harness plugin, or receipt protocol.
 
-This specification consists of three normative documents:
+This specification consists of four normative documents:
 
 1. This behavioral contract, including state, scheduling, reliability, configuration, and boundaries.
 2. [CLI and API contract](interface.md), including request and result schemas, operations, errors, and command mappings.
 3. [Acceptance criteria](acceptance.md), including required failure and concurrency tests.
+4. [Durable outgoing communication](outbox.md), including sender history, delivery, transport, capacity, and safe data adoption.
 
 ## 1. Authority and requirement levels
 
@@ -30,11 +27,12 @@ The chronological design record preserves provenance and superseded proposals. I
 
 ## 2. Required delivery scope
 
-Version one MUST provide:
+The implementation MUST provide:
 
 - A reusable core library implementing the public operations in the interface contract.
 - At least one shipped durable local persistence implementation. Other storage implementations may follow, and every implementation advertised as conforming must satisfy the same behavioral guarantees.
 - A CLI exposing every public capability, including configuration, inspection, message management, notification controls, and engine execution.
+- An outgoing delivery worker with retained complete requests, independent outcomes, and recovery after caller exit.
 - A notification engine with recoverable work, event and timer evaluation, pacing, retries, backoff, coalescing, focus, and restart recovery.
 - A generic command delivery action usable from the CLI without a harness-specific adapter. Programmatic delivery callbacks may also be supported behind the same attempt contract.
 - Machine-readable results, inspectable effective settings and failures, public schemas, command help, and usage instructions sufficient for an agent to participate through ordinary commands.
@@ -51,8 +49,9 @@ The engine is application behavior, not the language runtime. An instance is a d
 | Instance | A configured durable scope in which inbox IDs and message IDs resolve. |
 | Inbox | A stable address and retained collection of recipient items, including archived items accessible through explicit filters. |
 | Message | One immutable logical communication with a message ID, body, and envelope. |
-| Recipient item | One accepted copy of a message in a particular inbox, with independent read, placement, and notification state. Identified by inbox ID plus message ID. |
-| Sender | Optional declared originating inbox. This declaration is not authenticated authorship. |
+| Recipient item | One accepted copy of a message in a particular inbox, with independent read, placement, and notification state. Identified by recipient inbox plus origin instance and message ID. |
+| Sender | Existing originating inbox that owns outgoing history. This declaration is not authenticated authorship. |
+| Outbox | Retained sender requests and known outcomes, including completed history. |
 | Reply destination | Optional return inbox. It falls back to the sender when absent. |
 | Acceptance | Durable recording and availability of a recipient item. This is the meaning of an accepted send result. |
 | Read | A persisted declaration set through an explicit operation. It is not proof of comprehension or completed work. |
@@ -82,39 +81,39 @@ The engine MUST enforce each inbox's focus and other gates on its own notificati
 
 An inbox MUST be explicitly created before it can accept messages. Creation uses a caller-known ID so a lost response can be recovered by repeating the same creation. Opening, lookup, sending, or selecting an unknown instance/inbox MUST NOT silently create it or fall back to another scope.
 
-IDs are opaque, case-sensitive ASCII tokens matching `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. Generated IDs use UUIDv4 text. Caller-selected IDs are allowed. The system MUST NOT infer ancestry, role, presence, or routing from their spelling. Instance, inbox, message, and control-request IDs have separate namespaces. The same message ID identifies one immutable intent throughout an instance.
+IDs are opaque, case-sensitive ASCII tokens matching `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. Generated IDs use UUIDv4 text. Caller-selected IDs are allowed. The system MUST NOT infer ancestry, role, presence, or routing from their spelling. Instance, inbox, message, and control-request IDs have separate namespaces. An originating instance and message ID identify one immutable intent. Qualified references distinguish equal IDs from different origins.
 
-Inbox IDs are never automatically recycled. Version one has no inbox deletion, expiry, ownership transfer, or succession operation. An offline process does not invalidate its inbox. Reconnecting to the same instance and inbox recovers retained data and settings, without asserting that the same model context survives.
+Inbox IDs are never automatically recycled. The current contract has no inbox deletion, expiry, ownership transfer, or succession operation. An offline process does not invalidate its inbox. Reconnecting to the same instance and inbox recovers retained data and settings, without asserting that the same model context survives.
 
 ### 4.2 Inventory and recipients
 
 Basic inbox lookup and bounded listing MUST be available. They describe registered inboxes, not active agents or a permission directory. Consumers distribute IDs through instructions, configuration, metadata, or their own indexes. They may send directly to a known ID without listing first.
 
-A send supplies a fixed, nonempty set of recipient inbox IDs. Duplicate IDs normalize to one destination. Each recipient has independent acceptance, read status, placement, controls, and deletion. A later participant does not receive an earlier send merely by joining the instance. An announcement can compose inbox listing with an explicit send to that captured set. No named group, membership subscription, or broadcast-to-future-participants primitive is required.
+A send supplies a fixed, nonempty set of qualified recipient addresses. Duplicate addresses normalize to one destination. The same inbox ID on different instances identifies distinct destinations. Each recipient has independent acceptance, read status, placement, controls, and deletion. A later participant does not receive an earlier send merely by joining the instance. An announcement can compose inbox listing with an explicit send to that captured set. No named group, membership subscription, or broadcast-to-future-participants primitive is required.
 
 ### 4.3 Cooperative trust
 
-Version one assumes trusted callers with access to an instance. It does not enforce an organizational communication graph or bind inbox commands to particular terminals. Any caller with instance access can use the public inspection and mutation capabilities. Applications can impose narrower conventions or protect access outside this interface.
+The current contract assumes trusted callers with access to an instance. It does not enforce an organizational communication graph or bind inbox commands to particular terminals. Any caller with instance access can use the public inspection and mutation capabilities. Applications can impose narrower conventions or protect access outside this interface.
 
 Sender and reply declarations are data, not credentials. An inbox ID or environment variable conveys no authentication. There is no separate sender-visible read receipt feed, although trusted callers may inspect ordinary item state. Route commands execute with engine process privileges and MUST be configured deliberately by trusted callers. Message bodies MUST NOT be evaluated as commands or interpolated into configured shell code.
 
-The initial local package MUST default to private owner access to its durable files, with explicit sharing left to the operator. It MUST NOT expose an unauthenticated public listener. Remote storage/access, authentication, and hostile multi-tenant isolation need their own contract before being advertised. This does not prevent different local harnesses using one instance.
+The initial local package MUST default to private owner access to its durable files, with explicit sharing left to the operator. It MUST NOT expose an unauthenticated public listener. The authenticated independent-instance HTTP transport follows the separate outbox contract. Hosted shared storage and hostile multi-tenant isolation are not shipped guarantees. This does not prevent different local harnesses using one instance.
 
 ## 5. Message and send contract
 
 ### 5.1 Immutable envelope
 
-A send consists of a caller-known `messageId`, unique normalized `recipientInboxIds`, `body`, optional `senderInboxId`, optional `replyInboxId`, optional `inReplyToMessageId`, and notification intent: `quiet` and `bypassFocus`, both false by default.
+A send consists of a caller-known `messageId`, unique normalized qualified recipient addresses (or local `recipientInboxIds` shorthand), `body`, an existing `senderInboxId` selected explicitly or from context, optional qualified reply and correlation references, and notification intent: `quiet` and `bypassFocus`, both false by default.
 
 The body is opaque JSON-compatible application data. A plain text message is a JSON string. The core does not interpret instructions, infer tasks, or execute attachments. Body array order and Unicode string content MUST remain unchanged. Binary attachment storage, tags, search, and custom routing headers are deferred.
 
-Recipient IDs MUST be resolved in the current instance. Sender and reply IDs, when supplied, MUST be syntactically valid but need not currently exist. This permits declarations without inventing an identity-verification system. Actual sending to a reply destination uses normal recipient validation. `inReplyToMessageId` is an opaque reference and does not require the original item to exist.
+Local shorthand MUST resolve to qualified addresses before commitment. The sender inbox MUST exist in the originating instance. A reply destination need not yet exist and uses ordinary validation when a new reply is sent. `inReplyToMessageId` is an opaque reference and does not require the original item to exist.
 
-Quiet sending sets each new recipient item's notification mode to suppressed. It preserves ordinary visibility and unread state. Quiet plus focus bypass is invalid in version one. Recipient controls can later change that suppression. Retrying the send MUST NOT reapply its initial state over an existing item.
+Quiet sending sets each new recipient item's notification mode to suppressed. It preserves ordinary visibility and unread state. Quiet plus focus bypass is invalid in this contract. Recipient controls can later change that suppression. Retrying the send MUST NOT reapply its initial state over an existing item.
 
 ### 5.2 Intent comparison
 
-Normalize the recipient set to unique IDs sorted by ASCII order, materialize optional null fields and false boolean defaults, and canonicalize the intent using RFC 8785 JCS. Only these envelope normalization rules apply. Do not sort arrays inside the body or normalize Unicode strings. JSON parsing MUST reject duplicate object keys, invalid Unicode, non-finite values, and values outside the documented JCS number profile before lossy parsing can conceal them. Precision-sensitive application quantities SHOULD be encoded as strings.
+Resolve local shorthand, then normalize the recipient set to unique qualified addresses sorted by canonical address, materialize optional null fields and false boolean defaults, and canonicalize the intent using RFC 8785 JCS. Only these envelope normalization rules apply. Do not sort arrays inside the body or normalize Unicode strings. JSON parsing MUST reject duplicate object keys, invalid Unicode, non-finite values, and values outside the documented JCS number profile before lossy parsing can conceal them. Precision-sensitive application quantities SHOULD be encoded as strings.
 
 Server timestamps, current recipient controls, ordering positions, adapter outcomes, and presentation hints are excluded from immutable intent. A cryptographic digest may replace retained canonical content for retry comparison after body deletion. The release MUST name its digest and collision assumption. SHA-256 is the initial profile. A fingerprint is not body recovery or anonymization.
 
@@ -128,19 +127,19 @@ The same ID with the same normalized intent means retry. The same ID with differ
 | `rejected` | A definite terminal refusal for this send and recipient, with a reason. The implementation has fenced any earlier operation that could contradict it. |
 | `unresolved` | No terminal outcome is established. Evidence distinguishes `notAccepted` (known temporary inability) from `unknown` (commit may have happened). |
 
-Common malformed requests and limit violations are rejected before any acceptance. Once a valid send begins, recipients are independent. Acceptance at one destination is not rolled back because another rejects or remains unresolved. There is no group-atomic delivery guarantee.
+Common malformed requests and new-commitment limit violations are rejected before any acceptance. Once a valid send begins, recipients are independent. Acceptance at one destination is not rolled back because another rejects or remains unresolved. There is no group-atomic delivery guarantee.
 
 Accepted and rejected outcomes are terminal for that logical send. An inbox created after an unknown-destination rejection does not cause the old send to deliver later. A corrected or intentionally repeated delivery uses a new message ID, targeting only the intended destinations.
 
 An accepted result describes historical acceptance. A recipient may since have read, archived, or deleted the item. Retrying MUST NOT recreate it, reset state, reorder it, or create new notification work. Minimal intent fingerprints, terminal outcomes, acceptance positions/timestamps, and deletion facts MUST persist independently of retained content, without automatic expiry within the retained instance.
 
-The caller retains retry identity and full intent until unresolved destinations are settled. The library may perform bounded retries inside a call using that identity. The notification engine MUST NOT become an autonomous sender retry queue for unaccepted recipients. A bounded send call returns current outcomes. A read-only status operation does not progress them. Absence of a status record while another call is in flight is not proof that no acceptance can occur.
+Every send commits its complete request in the sender outbox before independently committed recipient effects. Agent Inbox then owns delivery progression under the durable outgoing contract. A bounded send call returns current acceptance outcomes. Exit zero requires every recipient to have accepted. A read-only status operation does not progress them. Absence of a status record while another call is in flight is not proof that no commitment or acceptance can occur.
 
 ### 5.4 Replies
 
-A reply is a new send with a new message ID and, normally, `inReplyToMessageId` referencing the original. The ordinary return route is explicit `replyInboxId`, otherwise `senderInboxId`. With neither, automatic return-route resolution fails explicitly. A consumer can always choose explicit recipients instead.
+A reply is a new send with a new message ID and, normally, `inReplyToMessageId` referencing the original. The ordinary return route is the qualified explicit reply address, otherwise the qualified sender address. Legacy messages may have neither, in which case automatic return-route resolution fails explicitly. A consumer can always choose explicit recipients instead.
 
-The CLI/API MUST provide read-only reply-route resolution. Sending the resulting reply uses ordinary send semantics. It MUST NOT imply reply-all, mark read, archive, completion, or an expectation of response. Deletion of an original item does not remove later replies or other recipients' copies. Resolving a deleted original requires the consumer's retained envelope information rather than an undisclosed sender outbox.
+The CLI/API MUST provide read-only reply-route resolution. Sending the resulting reply uses ordinary send semantics. It MUST NOT imply reply-all, mark read, archive, completion, or an expectation of response. Deletion of an original item does not remove later replies or other recipients' copies. Resolving a deleted original requires the consumer's retained envelope information or the explicitly retained sender outbox when accessible.
 
 ## 6. Recipient lifecycle and retrieval
 
@@ -155,7 +154,7 @@ Each accepted recipient item starts `readState=unread`, `placement=inbox`, and `
 | Restore | `inbox` | Preserves read state and controls. Reevaluate if unread. |
 | Delete | Deleted, terminal | Removes recipient content from retrieval and cancels its notification work. Minimal retry metadata remains. |
 
-Delete has no trash, undelete, or grace period. It affects only the selected recipient copies. It does not promise secure erasure of storage media, backups, independent logs, other recipients' data, or previously fetched content. The public send-status and mutation-status interfaces MUST NOT expose deleted bodies. Retained messages have no automatic expiry. Storage pressure MUST fail visibly rather than silently evict content or acknowledge an uncommitted acceptance.
+Delete has no trash, undelete, or grace period. It affects only the selected recipient copies. The sender retains independent outgoing content until explicit outbox pruning. It does not promise secure erasure of storage media, backups, independent logs, other recipients' data, or previously fetched content. The public send-status and mutation-status interfaces MUST NOT expose deleted bodies. Retained messages have no automatic expiry. Storage pressure MUST fail visibly rather than silently evict content or acknowledge an uncommitted acceptance.
 
 Crashes do not mark messages unread again. An agent can retrieve retained read messages after restart, but the system cannot restore its lost model context or infer which work it completed. Read remains a declared state, not a work tracker.
 
@@ -167,7 +166,7 @@ List operations return metadata only, oldest first by acceptance position. Expli
 
 An optional `noticeId` on message listing restricts candidates to the exact recipient items covered at that notice's admission. The cursor additionally binds that selector. The scan's upper bound is the maximum acceptance position in the captured coverage. Apply the ordinary read/placement filters to current retained metadata without reevaluating notification eligibility, due times, generation, or control revisions. Submission may already have advanced due times. Later arrivals never enter the captured membership. Read/archive/filter changes can change results, and deleted items are omitted. Inspecting a retained item from an older notice does not apply old attempt progress to a newer generation of that item.
 
-Attempt history can be filtered by one message ID within the selected inbox. Match exact captured admission membership, independently of current message existence, read state, placement, controls, or work generation. Include retained active and settled attempts across route revisions. An unknown or deleted message ID does not cause a missing-message error. No retained matches yields an ordinary empty page, which does not establish that an older attempt never occurred. The message selector is bound to the cursor, inherited when omitted on continuation, and rejected with `CURSOR_INVALID` on explicit disagreement, including adding a selector to an unfiltered scan. Preserve bounded scanning and its original upper attempt position, even when a page has no matches. Retention metadata remains inbox-wide.
+Attempt history can be filtered by one qualified message identity within the selected inbox. An omitted origin selects the local origin. Match exact captured admission membership, independently of current message existence, read state, placement, controls, or work generation. Include retained active and settled attempts across route revisions. An unknown or deleted message ID does not cause a missing-message error. No retained matches yields an ordinary empty page, which does not establish that an older attempt never occurred. The message selector is bound to the cursor, inherited when omitted on continuation, and rejected with `CURSOR_INVALID` on explicit disagreement, including adding a selector to an unfiltered scan. Preserve bounded scanning and its original upper attempt position, even when a page has no matches. Retention metadata remains inbox-wide.
 
 Notice inspection is available only while its exact membership is retained under section 8.2. Validate membership availability consistently with each page read, including a terminal empty page. Unknown, pruned, or unavailable membership for the requested instance/inbox returns `NOTICE_UNAVAILABLE`, never a silently broadened inbox scan. A known retained notice with no items matching current filters returns an ordinary empty result. Cursor/selector mismatches remain `CURSOR_INVALID`. Callers can deliberately start a separate general inbox scan when notice inspection is unavailable.
 
@@ -183,7 +182,7 @@ For every mutation and creation, parse and normalize enough to identify intent, 
 
 Mutations over an explicit selected set within one inbox are atomic as a set, bounded by the selection limit. Missing items fail the whole new mutation, except deletion of an already-deleted accepted item is a successful no-op. Selections are fixed IDs, not live queries. To change all current items, list a snapshot and issue selected-set operations. To govern future notifications too, use an inbox notification control.
 
-Independent fields preserve one another. Distinct commands to the same field take effect in committed order. Optional expected revisions allow a caller to refuse a stale edit. A semantic no-op does not rearm notification work. A failed or replayed mutation never fabricates a new effect. Mutation receipts have no automatic expiry in version one and retain minimal outcomes, not body content. Their growth is an explicit storage tradeoff alongside send deduplication history.
+Independent fields preserve one another. Distinct commands to the same field take effect in committed order. Optional expected revisions allow a caller to refuse a stale edit. A semantic no-op does not rearm notification work. A failed or replayed mutation never fabricates a new effect. Mutation receipts have no automatic expiry in this contract and retain minimal outcomes, not body content. Their growth is an explicit storage tradeoff alongside send deduplication history.
 
 ## 7. Notification controls and eligibility
 
@@ -207,7 +206,7 @@ During focus, ordinary notices wait. A message with `bypassFocus=true` is eligib
 
 Bypass never clears focus or overrides item/inbox suppression, postponement, route disablement, blockage, pacing, or failure backoff. Its intent persists across repeated notices until state or controls remove eligibility. Thus a permitted bypass can produce repeated interruptions if the recipient leaves the message eligible. Recipients can suppress or postpone without reading.
 
-Focus protects notification admission, not message acceptance or deliberate retrieval. It does not freeze an agent, cancel a task, hide messages, or guarantee that already-admitted input can be withdrawn. Consumers may compose focus commands across inboxes. Version one has no global focus lock, lease ownership, nesting, or automatic focus expiration.
+Focus protects notification admission, not message acceptance or deliberate retrieval. It does not freeze an agent, cancel a task, hide messages, or guarantee that already-admitted input can be withdrawn. Consumers may compose focus commands across inboxes. The current contract has no global focus lock, lease ownership, nesting, or automatic focus expiration.
 
 ### 7.3 Eligibility predicate
 
@@ -228,7 +227,7 @@ Track a separate notification-control revision for each item and inbox. Focus ch
 
 ### 8.1 One coordinated schedule
 
-Version one has at most one configured route per inbox. It can be absent, disabled, enabled, or visibly blocked. The engine may execute routes concurrently within a bounded instance limit, but each route admits at most one logically active attempt. Optional future multi-endpoint delivery requires a separate contract.
+The current contract has at most one configured route per inbox. It can be absent, disabled, enabled, or visibly blocked. The engine may execute routes concurrently within a bounded instance limit, but each route admits at most one logically active attempt. Optional future multi-endpoint delivery requires a separate contract.
 
 All new arrivals, state changes, controls, focus transitions, configuration changes, and timers enter the same scheduling evaluation. The engine MUST provide prompt event-driven evaluation and periodic reconciliation. It MUST NOT require an agent to poll in order for engine recovery to work. Events are hints, and durable state is authoritative.
 
@@ -312,10 +311,10 @@ At timeout, request termination/cancellation and record uncertain. Terminating a
 A conforming persistence adapter MUST provide these semantics, regardless of its internal technology:
 
 1. Acknowledged mutations survive process crash and documented machine restart conditions. The release must state the storage system's durability assumptions, including any network filesystem limitations. An in-memory adapter is test-only.
-2. Intent registration and recipient acceptance/outcome recording are atomic at the specified boundaries. A crash cannot leave a returned accepted result without its item or its duplicate-prevention history.
+2. Complete outgoing commitment and recipient acceptance/outcome recording are atomic at their specified boundaries. A crash cannot leave a returned accepted result without its item or its duplicate-prevention history.
 3. Same-ID sends and same-request controls are serialized or use conditional uniqueness so concurrent duplicates converge. Common intent conflict validation precedes new recipient effects.
 4. State and ordering changes are atomic and visible consistently. An independent-field update cannot overwrite another committed field.
-5. Item deletion leaves enough durable history to reject resurrection by retries. No status, receipt, or diagnostic endpoint becomes a hidden deleted-body archive.
+5. Item deletion leaves enough durable history to reject resurrection by retries. Status, receipts, and diagnostics remain body-free. The independently retained sender outbox is an explicit content collection.
 6. Notification work is durable or derivable from authoritative state, including relevant changes to old items. A crash between acceptance and event signaling cannot strand it.
 7. Attempt admission records ownership and policy state before external invocation. Storage failure during admission prevents that invocation.
 8. Only the current scheduler owner can admit an attempt or update its live result. Multiple engine processes serving one instance must coordinate with durable ownership/fencing or reject conflicting execution. Process IDs alone are insufficient fencing tokens.
@@ -334,17 +333,17 @@ Successful reads are consistent at an operation's observation point. Lists use t
 
 Use a stable instance manifest to identify instance ID, storage driver, and storage options. Opening it verifies the stored instance identity. A manifest is configuration, not a running engine or a credential. A copied manifest pointing to the wrong stored instance MUST fail identity validation.
 
-CLI selection precedence is explicit flag, environment variable, explicitly selected client configuration, then documented defaults. Version one MUST NOT search parent directories for an implicit messaging instance. Without an explicit or configured instance, instance-bound commands fail with `INSTANCE_REQUIRED`.
+CLI selection precedence is explicit flag, environment variable, explicitly selected client configuration, then documented defaults. The current contract MUST NOT search parent directories for an implicit messaging instance. Without an explicit or configured instance, instance-bound commands fail with `INSTANCE_REQUIRED`.
 
 The instance selector and default inbox selector are independent. Use `--instance`, `AGENT_INBOX_INSTANCE`, and client configuration `instanceManifestFilePath` for the instance. Use `--inbox`, `AGENT_INBOX_INBOX`, and `defaultInboxId` for operations that need a default inbox. An explicitly supplied invalid selector never falls back to a lower-precedence value.
 
-For convenience-flag CLI sends, the resolved default inbox is the sender unless an explicit sender or explicit no-sender is provided. Core calls and complete JSON operation input treat omitted sender as null, so environment resolution cannot silently alter prepared immutable intent. Recipient selection is always explicit. Commands and results disclose effective instance and inbox. Consumers creating agents must deliberately set each agent's default inbox. The core does not spawn processes or infer whether a child should inherit its parent's inbox.
+For both convenience flags and complete JSON input, omitted sender resolves from the selected default inbox. An explicit sender overrides it. Null and `--no-sender` are invalid. Core calls use only explicit input or explicit context.defaultInboxId, without reading the environment. Recipient selection is always explicit. Commands and results disclose effective instance and inbox. Consumers creating agents must deliberately set each agent's default inbox. The core does not spawn processes or infer whether a child should inherit its parent's inbox.
 
 ### 11.2 Durable settings
 
 Instance settings contain limits and default scheduling values. A route may override scheduling values, its action, and enablement. Effective values are the route override over current instance defaults, with built-in defaults used only when a field is omitted. Item and inbox controls are durable operational state, not process-local configuration overrides.
 
-Setting changes are atomic, revisioned, and available through the public API/CLI. There is no additional per-run or per-team precedence hierarchy in version one. Environment variables select context and client behavior, not hidden alternate notification policy. An invalid configuration is rejected before replacing the previous configuration. A new limit does not evict or rewrite retained items or invalidate replay of previously accepted sends.
+Setting changes are atomic, revisioned, and available through the public API/CLI. There is no additional per-run or per-team precedence hierarchy in this contract. Environment variables select context and client behavior, not hidden alternate notification policy. An invalid configuration is rejected before replacing the previous configuration. A new limit does not evict or rewrite retained items or invalidate replay of previously accepted sends.
 
 Changing route action configuration increments its revision. Late outcomes from prior revisions cannot block or reschedule the new route. Rebinding preserves item modes, focus, pending work, and existing pacing deadlines. An already-active old action retains the route's active slot until it settles, times out, or is recovered as uncertain. Rebinding cannot create overlapping logical admissions. A valid repair clears configuration blockage and prompts evaluation, but does not reset an unexpired failure cooldown. Operators can inspect and adjust documented timing settings explicitly when needed.
 
@@ -391,13 +390,13 @@ Detailed attempt history may be bounded. Send deduplication, minimal mutation re
 | Due routes receive fair paced attempts while the engine, storage, and capacity are available. | A bounded real-world delivery deadline, actual model activation, or successful interruption. |
 | Focus gates admissions and supports explicit permitted bypass. | Retraction of queued input or isolation from every harness draft/input mode. |
 | Per-inbox acceptance order and bounded pagination are defined. | Global order, snapshot reads across arbitrary operations, or processing order. |
-| Scoped cooperative access and explicit configuration are supported. | Hostile multi-tenant authorization or authenticated sender identity. |
+| Scoped cooperative access and explicit configuration are supported. | Hostile multi-tenant authorization, authenticated inbox ownership, or verified human authorship. |
 
 Eventual attempted notification assumes the item stays eligible, the engine continues or resumes, clocks are usable, a valid route exists, and service capacity is sufficient for fair progress. Continued attempts do not prove eventual human or model attention. Notifications may repeat, and recipient operations may occur even if no notification ever arrived.
 
 ## 14. Deferred capabilities
 
-The initial contract does not require managed threads, priority queues, topic subscriptions, named groups, presence, recipient discovery beyond scoped inventory, orchestration, task completion, organizational permissions, inbox succession, cross-instance routing, a sender outbox, automatic read receipts, deletion grace periods, tagging, full-text or semantic search, binary attachments, native event protocols, harness receipts, or multi-endpoint fanout.
+The initial contract does not require managed threads, priority queues, topic subscriptions, named groups, presence, recipient discovery beyond scoped inventory, orchestration, task completion, organizational permissions, inbox succession, additional transport protocols, automatic read receipts, deletion grace periods, tagging, full-text or semantic search, binary attachments, native event protocols, harness receipts, or multi-endpoint fanout.
 
 Those capabilities may be built above or added alongside this contract. Future integrations must describe any stronger handoff milestone and recovery responsibility honestly. They must not redefine accepted as read, require all consumers to install the integration, or silently replace explicit state operations.
 
