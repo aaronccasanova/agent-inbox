@@ -1,0 +1,132 @@
+{
+  "measuredAt": "2026-12-14T02:12:12.390Z",
+  "sourceCommit": "3b35094469ae22ed3ee94ce498f4c7a6bcce43a4",
+  "sourceDigest": "dd923db4e2c616f9399a5efcc6048ede59d926df82111fae37bb34b96e734150",
+  "workingTreeDirty": false,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "osRelease": "25.6.0",
+    "cpu": "Apple M1 Max",
+    "cpuCount": 10,
+    "memoryBytes": 68719476736,
+    "node": "v22.23.2",
+    "sqlite": "3.51.3"
+  },
+  "workerCount": 4,
+  "samplesPerWorker": 10,
+  "warmupPerWorker": 2,
+  "workloads": [
+    {
+      "retainedHistoryCount": 100,
+      "bodyBytes": 16384,
+      "seedMs": 98.026333,
+      "criterionP95Ms": 250,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 9.403208000000006,
+          "p95Ms": 10.282166000000075,
+          "maximumMs": 10.453584000000092
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 9.262542000000053,
+          "p95Ms": 10.320167000000083,
+          "maximumMs": 11.858666999999997
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 9.051167000000007,
+          "p95Ms": 9.438249999999982,
+          "maximumMs": 10.670000000000016
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 5.861207999999991,
+          "p95Ms": 6.909499999999994,
+          "maximumMs": 6.966000000000001
+        }
+      },
+      "retainedUniqueBodyBytes": 2424832,
+      "metadataRecordCount": 494,
+      "databaseBytes": 3502080,
+      "walBytes": 0,
+      "passed": true
+    },
+    {
+      "retainedHistoryCount": 1000,
+      "bodyBytes": 16384,
+      "seedMs": 937.7706250000001,
+      "criterionP95Ms": 250,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 31.982957999999826,
+          "p95Ms": 34.43504200000001,
+          "maximumMs": 36.74970799999994
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 31.335458000000017,
+          "p95Ms": 33.94445900000005,
+          "maximumMs": 34.959959
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 30.35529200000019,
+          "p95Ms": 32.51350000000001,
+          "maximumMs": 37.53958299999999
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 38.38041599999997,
+          "p95Ms": 43.282583999999986,
+          "maximumMs": 44.77395799999999
+        }
+      },
+      "retainedUniqueBodyBytes": 17170432,
+      "metadataRecordCount": 3194,
+      "databaseBytes": 24252416,
+      "walBytes": 0,
+      "passed": true
+    },
+    {
+      "retainedHistoryCount": 10000,
+      "bodyBytes": 1024,
+      "seedMs": 34310.067542,
+      "criterionP95Ms": 1000,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 250.4554590000007,
+          "p95Ms": 262.41766700000153,
+          "maximumMs": 269.698625
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 249.7230410000002,
+          "p95Ms": 264.13437499999964,
+          "maximumMs": 272.5148330000011
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 243.2947909999998,
+          "p95Ms": 258.58579199999986,
+          "maximumMs": 261.5087089999997
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 243.662417,
+          "p95Ms": 259.26700000000005,
+          "maximumMs": 263.2866660000002
+        }
+      },
+      "retainedUniqueBodyBytes": 10289152,
+      "metadataRecordCount": 30194,
+      "databaseBytes": 75087872,
+      "walBytes": 0,
+      "passed": true
+    }
+  ]
+}

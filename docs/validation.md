@@ -1,8 +1,79 @@
 # Validation report
 
+## Revision 5: durable outgoing responsibility
+
+The verified implementation and tests are commit `3b35094469ae22ed3ee94ce498f4c7a6bcce43a4`. A fresh local clone passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on December 13, 2026 (December 14 UTC): **181 tests passed, zero failed, zero skipped**, in 23.27 seconds. Tests require local socket and filesystem-event access. A restricted run that denied loopback binding was not used as conformance evidence. The successful run used macOS arm64, local APFS, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0.
+
+### Correctness and process evidence
+
+The [acceptance map](acceptance-coverage.md) covers 185 scenarios with 176 exact test-title anchors. Scenario and test counts differ as tests cover multiple related assertions and process templates expand into several executions. The public schema now contains 39 operations. API major version, result envelope version, and persistent schema are 2. Manifest, client configuration, command notification payloads, and HTTP transport have separate version markers.
+
+Real SQLite and separate processes verify caller-independent recovery with mixed and initially unaccepted recipients, deleted recipient copies, disabled notifications, stopped-worker status polling, worker restart, and SIGKILL after durable admission. Authenticated HTTP and HTTPS tests exercise trust failure, wrong credentials, dropped acceptance responses, cancellation/pruning races, exact receipt reconciliation, origin-qualified identity, bounded receiver overload, and restored receiver generations. Deterministic tests cover fair progress, capped retry pacing and both jitter endpoints, stale owner fencing, storage-error diagnostics, and local acceptance failures without losing unrelated work.
+
+Offline adoption tests cover preserved legacy facts, unavailable historical sender content, explicit senderless legacy reply failure, body-reference independence, capacity refusal, source/target artifact collisions through symlinks, bounded lock waits, and interrupted target creation. A sender snapshot taken before later cancellation is restored through the public operation. A subsequent engine step admits no outgoing work, while surviving accepted receipts remain historical evidence with their original generation. Receiver restoration from before a lost acceptance blocks uncertain replay.
+
+The [actual prior-writer check](adoption-verification.json), reproduced by [verify-schema-boundary.mjs](../scripts/verify-schema-boundary.mjs), runs the schema-1 implementation at `b22e168f129d0de718f3e14795c4353728a4be9b` against a new schema-2 target. Both inbox creation and sending return `SCHEMA_UNSUPPORTED` with `noEffect`. Database bytes and retained content remain unchanged, and neither proposed new effect appears. No live consumer data was migrated.
+
+### Retained-history measurements
+
+The clean source revision above passed all [predeclared p95 gates](spec/outbox.md#measurable-implementation-acceptance) using four independent client processes. Each operation has 40 measured samples after two warmup operations per process. History and measured sends use distinct bodies of the stated canonical JSON size. The [complete report](outbox-measurements.json) records source digest, clean-tree provenance, environment, sample counts, p50/p95/max, seed duration, retained bytes, and database/WAL sizes.
+
+| Retained history | Body size | Send p95 | Read-state p95 | Ownership write p95 | Page p95 | Gate |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | 16 KiB | 10.28 ms | 10.32 ms | 9.44 ms | 6.91 ms | 250 ms |
+| 1,000 | 16 KiB | 34.44 ms | 33.94 ms | 32.51 ms | 43.28 ms | 250 ms |
+| 10,000 | 1 KiB | 262.42 ms | 264.13 ms | 258.59 ms | 259.27 ms | 1,000 ms |
+
+The machine was an Apple M1 Max with 10 CPU cores and 64 GiB RAM. The 100-message case is a small baseline. The 1,000-message gate is 250 ms, and the 10,000-message gate is 1,000 ms for each operation. No other test workload ran concurrently with the final benchmark, though ordinary host activity was not controlled.
+
+Ownership measurements are representative committed storage transactions updating engine epoch/heartbeat and outgoing-record revision. They isolate ownership/scheduling persistence cost rather than measuring a whole engine lifecycle or external delivery latency. Page measurements return 100 metadata candidates. Capacity refusal and preservation of prior obligations are separate correctness tests. Earlier exploratory runs exposed excessive mutation cloning and led to scoped candidate copies before this verified run. The gate values were not relaxed.
+
+### Notification workload and snapshot
+
+The existing 100-inbox/eight-route [runtime workload](../scripts/measure-runtime.mjs) was rerun against the same clean source. The [complete schema-2 report](runtime-measurements-v2.json) records its accelerated timing overrides, CPU/RSS scope, retained metadata/body bytes, growth, and actual results. In 12.76 seconds it observed:
+
+- Zero attempts during 2.03 seconds idle, with 58.73 ms process CPU.
+- One message reaching admission in 41 ms and child invocation in 82 ms.
+- 100 local sends accepted in 718.81 ms, with eight notices covering all 100 messages.
+- An unavailable action receiving no immediate retry, then retrying after cooldown while the message stayed unread.
+- Two separate-process steps preserving due time and repeat stage, with one attempt followed by zero.
+- 200 retained mutations adding 121,968 logical metadata bytes and 143,360 data-file bytes.
+
+Final storage contained 103 retained messages, 103 sender records, 227 mutation receipts, and 12 detailed attempts. Sampled process peak RSS was 129,171,456 bytes. The repeated burst bodies physically deduplicate, so this workload supplements the distinct-body retained-history benchmark rather than replacing it. Throughput, latency, RSS, and accelerated growth are workload observations, not universal capacity or soak guarantees.
+
+`pnpm package:snapshot` succeeded from the clean verified revision. Its `snapshot.json` identifies `3b35094469ae22ed3ee94ce498f4c7a6bcce43a4` and `sourceDirty:false`. Absolute executable invocation reports API 2 and schema 2 and exposes the new send schema. The passing automated suite separately copies a snapshot into a temporary isolated installation, removes the original, and uses the installed executable. No permanent installation, service, consumer migration, or publication was performed.
+
+### Reproduce revision 5
+
+Use the runtime and pnpm version above, a clean checkout, and permission to bind ephemeral local listeners and observe local filesystem events:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+node scripts/benchmark-outbox.mjs /absolute/path/to/outbox-measurements.json 100,1000,10000
+node scripts/measure-runtime.mjs /absolute/path/to/runtime-measurements-v2.json
+node scripts/verify-schema-boundary.mjs /absolute/path/to/schema-1-checkout
+pnpm package:snapshot --output /absolute/path/to/temporary-snapshots
+```
+
+Use `b22e168f129d0de718f3e14795c4353728a4be9b` for the separate schema-1 checkout. Run performance workloads sequentially without another test workload. Evidence documents added after the verified commit change no runtime or tests. Source links refer to the checkout, as snapshots contain built runtime and documentation rather than source/tests.
+
+### Supported profile and boundaries
+
+The validated host profile is macOS arm64 with local APFS and cooperative filesystem access. HTTPS is exercised through a test authority with normal Node trust and hostname validation. This does not validate a public hosted deployment, credential rotation, proxies, hostile multi-tenant isolation, remote filesystems, physical power loss, Linux, Windows, or a live agent harness.
+
+Immutable bodies are stored separately from keyed metadata rows. Ordinary metadata reads/writes avoid loading all retained bodies and rewriting unchanged records. The adapter still materializes retained metadata and body-size indexes, compares records on writes, and retains non-expiring identity and mutation facts. Workload measurements are finite local evidence, not a constant-cost storage claim, a days-long soak, or a guarantee at maximum configurable limits. Monitor metadata, disk, and WAL growth.
+
+Source builds and commit-pinned snapshots remain the distribution model. Schema-1 data requires explicit offline migration to a separate target. Restoration rotates recovery generation and quarantines the copy. There is no automatic unblock or safe inference from an undeclared rollback under the same generation. Exit zero from sending still requires acceptance by every recipient. Outgoing commitment, transport submission, notification submission, reading, and application completion remain distinct facts.
+
+## Historical validation
+
+The following reports preserve evidence for earlier revisions. Their storage designs, operation counts, and boundaries describe those tested revisions, not the current implementation.
+
 The initial Agent Inbox 0.1.0 validation covered the version 1.0 draft revision 2 contract. Its verified implementation and test revision is `42237cbad2da272bcad360b931f778968c4bfd0c`. The initial follow-up commits added only documentation and evidence. Revision 3 and revision 4 validation are recorded separately below. This report records the tested local profile and its limits. Relative script/source/test links refer to the source checkout. Standalone snapshots include built runtime and documentation, so use a checkout of the verified revision to follow those links or reproduce tests.
 
-## Revision 4: lazy page traversal
+### Revision 4: lazy page traversal
 
 The initial [issue #4](https://github.com/aaronccasanova/agent-inbox/issues/4) change passed `pnpm build` and the full `pnpm test` suite on December 9, 2026 (December 10 UTC): **142 tests passed, zero failed, zero skipped**, in 17.38 seconds. The runtime remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final addition was a test for changing retention metadata; no production code changed after the successful build.
 
@@ -12,13 +83,13 @@ Seven new [CLI traversal tests](../packages/cli/test/pagination.test.mjs) cover 
 
 Independent implementation and documentation review found no remaining issues. The assertion map adds L22-L26, bringing the contract to 160 scenarios. All local Markdown targets and 137 catalog test-title links were checked. The helper is an SDK export, so the existing 30-operation schema inventory, default one-page calls, result envelopes, and persisted data remain compatible. This change adds traversal ergonomics and streamed output. It does not change full-state storage loading, introduce a total traversal deadline, or claim new latency or memory measurements. Live consumer adoption remains separate from these tests.
 
-### CLI review refinement
+#### CLI review refinement
 
 The [CLI review](https://github.com/aaronccasanova/agent-inbox/pull/5#issuecomment-7598918437) simplified traversal selection to `--pages <count|all>`. Omission still returns one page, a positive safe integer caps traversal, and `all` follows the captured cursor bound. The SDK helper and numeric `maxPages` option are unchanged. Help, examples, and the draft interface contract now use this single option.
 
 The refinement passed `pnpm build`, 24 focused CLI tests, and the full suite on December 10, 2026: **142 tests passed, zero failed, zero skipped**, in 17.13 seconds on the same runtime profile. Existing traversal tests now also verify counts one and three, the maximum safe integer, `--pages=all`, resumable capped scans, missing/malformed/duplicate values, rejection of the replaced flags, operation-JSON separation, and updated help. Independent review found no functional issues. All 137 catalog test links and local Markdown targets were rechecked.
 
-## Revision 3: message-filtered attempt history
+### Revision 3: message-filtered attempt history
 
 The initial [issue #2](https://github.com/aaronccasanova/agent-inbox/issues/2) change set passed `pnpm build` and the full `pnpm test` suite on December 7, 2026 (December 8 UTC): **121 tests passed, zero failed, zero skipped**, in 14.41 seconds. The environment remains macOS arm64, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0. The final test-only output-shape assertions then passed the six-test history suite separately. No production code changed after that run before the initial PR submission.
 
@@ -26,13 +97,13 @@ Six new [history tests](../packages/core/test/notification-history.test.mjs) use
 
 Two added [CLI tests](../packages/cli/test/cli.test.mjs) verify convenience/JSON/API parity with real retained attempts and preserve repeated-ID selection on existing commands. Existing CLI validation tests now check the optional identifier schema, help, malformed/null/array inputs, repeated selectors, and mixed input rejection. The assertion map adds scenarios L17-L21. Public output shapes and API major version remain unchanged, and existing persisted coverage supports the feature without a storage migration. This validation does not claim live harness receipt or new performance measurements.
 
-### PR review follow-up
+#### PR review follow-up
 
 The [PR review](https://github.com/aaronccasanova/agent-inbox/pull/3#issuecomment-7510593773) identified eager membership checks outside the current page and changed missing-inbox error precedence. Both regressions were reproduced against `711c7e8` before verification of the fixes. Filtering now runs only on the paginator's selected candidates, and a missing inbox without a cursor again returns `INBOX_NOT_FOUND` before page-size validation. Cursor validation retains its existing precedence.
 
 The revised change passed `pnpm build` and the full suite on December 8, 2026: **123 tests passed, zero failed, zero skipped**, in 14.87 seconds, on the same runtime profile. Two added history tests count coverage accesses for first, continuation, and terminal pages, including later admissions outside the original bound and zero accesses on unfiltered scans. They also verify missing/existing inboxes, invalid limits, and malformed or mismatched cursors. The coverage-count evidence does not measure latency or bound total storage work: full-state loading, attempt ordering, and public-row projection remain unchanged.
 
-## Initial revision 2 execution evidence
+### Initial revision 2 execution evidence
 
 A fresh local clone of that revision passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on November 30, 2026 (December 1 UTC). The test run completed in 12.56 seconds: **113 tests passed, zero failed, zero skipped**. The implementation checkout had also passed the same 113 tests in 12.64 seconds before the commit.
 
@@ -42,7 +113,7 @@ The [acceptance assertion map](acceptance-coverage.md) maps the original 150 sce
 
 The published schema inventory covers all 30 operation names. Bounded operations have API/CLI parity checks. The foreground engine lifecycle is exercised separately through its handle and CLI signals. The CLI tests include complete JSON input, real files/stdin, convenience input, selector precedence, aliases, schemas, output classification, and an isolated snapshot installation that remains usable after the original package snapshot is removed.
 
-## Persistence and recovery evidence
+### Persistence and recovery evidence
 
 Tests use real SQLite databases, independent Node processes, and actual SIGKILL at initialization, acceptance, control, admission, invocation, and result boundaries. Concurrent tests cover duplicate and conflicting sends, simultaneous inbox creation, independent fields, same-field revision ordering, and competing engine owners. A real SQLite page cap provokes `SQLITE_FULL` without filling the host disk. Previously accepted data remains available.
 
@@ -50,7 +121,7 @@ Tests also verify receipt replay after later mutations, deletion without body re
 
 The process-crash tests advance the replacement owner's wall clock to exercise lease expiry without waiting through every real-time lease. The killed process and external side-effect marker are real. Storage unavailability at selected boundaries, unresolved recipient states, and late stale-owner results use explicit injected faults. The unresolved CLI exit-code branch is tested through its result-classification helper. These are bounded fault models, not claims of remote storage support or physical power-loss testing. See [storage and recovery](storage.md) for commit, flush, lease, backup, and schema assumptions.
 
-## Scheduling and control evidence
+### Scheduling and control evidence
 
 The engine suite checks all 576 combinations of read state, placement, item mode, inbox mode, focus, bypass intent, and route enablement. Deterministic clocks and jitter verify the shipped schedules:
 
@@ -68,7 +139,7 @@ The engine suite checks all 576 combinations of read state, placement, item mode
 
 Real child-command tests cover literal arguments and stdin, missing executables, structured outcome precedence, nonzero exits, output bounds and redaction, deadline termination, and a side effect followed by timeout. Submission is never treated as model receipt or reading. Already-admitted notices can arrive after a later control change.
 
-## Runtime measurements
+### Runtime measurements
 
 The reproducible [measurement script](../scripts/measure-runtime.mjs) ran against a clean clone of the verified revision. Its complete [machine-readable report](measurements.json) records timestamps, settings, counts, storage, and provenance (`sourceDirty:false`). The run lasted 15.57 seconds and used 100 registered inboxes, eight configured/enabled routes, and a concurrency limit of eight.
 
@@ -90,7 +161,7 @@ Idle file growth includes SQLite WAL and observation writes. Data-file measureme
 
 The retained-history sample is a bounded accelerated growth measurement, not a days-long soak. Identity and receipt records deliberately do not expire. The shipped adapter reads, clones, and rewrites the full serialized instance state for each mutation, so growing history increases storage and transaction costs. These observations are not a production capacity guarantee. Benchmark the intended workload before adopting large archives.
 
-## Supported profile and limits
+### Supported profile and limits
 
 The validated profile is trusted, same-host access on macOS arm64 with local APFS. Linux/POSIX is intended but untested in this release. Windows snapshot installation, network filesystems, remote backends, hostile multi-tenant isolation, physical power loss, and live harness integrations have no validation claim.
 
@@ -100,7 +171,7 @@ The command action executes an absolute executable with a literal argument array
 
 Defaults include a 1 MiB body limit, 1,000 recipients per send, 1,000 selected items per mutation, 100 items per page, a 1,000-item page maximum, eight parallel attempts, and 1,000 members per notice. Notices are bounded at 16 KiB, and each action output stream at 8 KiB. The latest 100 settled attempts per inbox retain exact membership across route revisions, alongside active recovery records. Latest block evidence, send identities, and mutation receipts survive detailed-history pruning. The [interface](spec/interface.md#7-configuration-fields-and-validation) lists all configurable ranges. Range maxima are not measured capacity guarantees.
 
-## Reproduce and integrate
+### Reproduce and integrate
 
 From a clean checkout with the required runtime:
 
