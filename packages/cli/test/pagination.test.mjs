@@ -280,7 +280,7 @@ await test.test("Traversal output preserves successful pages before an error and
 
 async function createFixture(testContext) {
   const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-cli-pages-"));
-  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json") };
+  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultInboxId: "sender" };
   let now = Date.now();
 
   testContext.after(() => fs.rmSync(tempDirPath, { recursive: true, force: true }));
@@ -316,5 +316,5 @@ async function createFixture(testContext) {
 }
 
 function createPage(pageNumber) {
-  return { version: 1, operation: "listInboxes", instanceId: "pagination", requestId: null, ok: true, data: { items: [{ inboxId: `inbox-${pageNumber}` }], nextCursor: "continued", upperPosition: "3", evaluatedAt: "2030-01-01T00:00:00.000Z" }, error: null, replayed: false };
+  return { version: 2, operation: "listInboxes", instanceId: "pagination", requestId: null, ok: true, data: { items: [{ inboxId: `inbox-${pageNumber}` }], nextCursor: "continued", upperPosition: "3", evaluatedAt: "2030-01-01T00:00:00.000Z" }, error: null, replayed: false };
 }

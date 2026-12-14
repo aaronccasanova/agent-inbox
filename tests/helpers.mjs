@@ -15,7 +15,11 @@ export async function createFixture(testContext, settings = {}) {
   const input = { instanceId: 'test-instance', manifestFilePath: context.instanceManifestFilePath, storage: { driver: 'sqlite', options: { databaseFilePath: path.join(directoryPath, 'state.sqlite') } }, settings };
   const result = await execute('createInstance', input);
   if (!result.ok) throw new Error(JSON.stringify(result));
-  return { directoryPath, context, input, databaseFilePath: input.storage.options.databaseFilePath, call: (operation, input, options) => execute(operation, input, context, options) };
+  return { directoryPath, context, input, databaseFilePath: input.storage.options.databaseFilePath, async call(operation, input, options) {
+    const result = await execute(operation, input, context, options);
+    if (operation === 'createInbox' && result.ok && !context.defaultInboxId) context.defaultInboxId = input.inboxId;
+    return result;
+  } };
 }
 
 export async function runProcessWorker(request) {

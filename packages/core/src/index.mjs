@@ -5,6 +5,7 @@ import { resolveContext as resolveContextData } from './context.mjs';
 import { createResult, getError, InboxError, fail } from './errors.mjs';
 import { cloneJson, fingerprint, parseJson } from './json.mjs';
 import { executeOperation, isMutationOperation } from './operations.mjs';
+import { getMessageKey } from './outbox.mjs';
 import { getSchema as getSchemaData, normalizeInput } from './schema.mjs';
 import { createStore, openStore } from './storage.mjs';
 
@@ -23,9 +24,15 @@ export async function execute(operation, input = {}, context = {}, options = {})
   try {
     normalizedInput = normalizeInput(operation, input);
     if (operation === 'generateId') return createResult(operation, null, null, { id: crypto.randomUUID() });
-    if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 1, schemaVersions: [1], storageDrivers: ['sqlite'] });
+    if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 2, schemaVersions: [2], storageDrivers: ['sqlite'] });
     if (operation === 'getSchema') return createResult(operation, null, null, getSchemaData(normalizedInput));
     if (operation === 'resolveContext') return createResult(operation, null, null, resolveContextData(normalizedInput, options));
+    if (operation === 'migrateInstance' || operation === 'restoreInstance') {
+      validateContext(context, operation);
+      const maintenance = await import('./maintenance.mjs');
+      const data = maintenance[operation](normalizedInput, { ...options, ...callBudget, deadlineMs: context.deadlineMs ?? context.context?.deadlineMs });
+      return createResult(operation, data.instance.instanceId, null, data);
+    }
     validateContext(context, operation);
     if (operation === 'createInstance') {
       const instance = createStore(normalizedInput, { ...options, ...callBudget, deadlineMs: context.deadlineMs });
@@ -33,9 +40,10 @@ export async function execute(operation, input = {}, context = {}, options = {})
     }
     store = context.read && context.transact ? context : (options.openStore ?? openStore)(context, operation === 'stepEngine' ? {} : callBudget);
     ownsStore = store !== context;
-    instanceId = store.read((state) => state.instance.instanceId, operation === 'stepEngine' ? {} : callBudget);
+    instanceId = store.instanceId ?? store.read((state) => state.instance.instanceId, operation === 'stepEngine' ? {} : callBudget);
     const operationContext = { ...store.context, now: getNow(options), recipientAvailability: options.recipientAvailability };
     if (operation === 'runEngine') fail('INVALID_INPUT', 'Use runEngine(context, input) or startEngine(context, input) to obtain a stoppable engine handle.');
+    if (operation === 'serveTransport') fail('INVALID_INPUT', 'Use serveTransport(context, input) or startTransportServer(context, input) to obtain a stoppable server handle.');
     if (operation === 'stepEngine') {
       const engine = await import('./engine.mjs');
       const data = await engine.stepEngine(store, normalizedInput, { ...options, deadlineMs: context.deadlineMs ?? 60000 });
@@ -58,7 +66,7 @@ export async function execute(operation, input = {}, context = {}, options = {})
           if (savedMutation.digest !== digest) fail('INTENT_CONFLICT', 'Request ID is already bound to a different operation intent.');
           return { ...structuredClone(savedMutation.result), replayed: true };
         }
-        const candidate = structuredClone(state);
+        const candidate = cloneMutationState(state, operation, normalizedInput);
         let result;
         try {
           const data = executeOperation(candidate, operation, normalizedInput, operationContext);
@@ -102,7 +110,7 @@ export async function* iteratePages(operation, input = {}, context = {}, options
   let maxPages;
 
   try {
-    if (!['listInboxes', 'listMessages', 'listNotificationAttempts'].includes(operation)) {
+    if (!['listInboxes', 'listMessages', 'listNotificationAttempts', 'listOutgoingMessages'].includes(operation)) {
       fail('INVALID_INPUT', 'Page iteration requires a paginated read operation.');
     }
 
@@ -144,13 +152,29 @@ export async function* iteratePages(operation, input = {}, context = {}, options
   }
 }
 
+export async function startTransportServer(context, input, options = {}) {
+  const normalizedInput = normalizeInput('serveTransport', input);
+  validateContext(context, 'runEngine');
+  const store = context.read && context.transact ? context : (options.openStore ?? openStore)(context);
+  const ownsStore = store !== context;
+
+  try {
+    const transport = await import('./transport.mjs');
+    const handle = await transport.startTransportServer(store, normalizedInput, options);
+    return { ...handle, completion: handle.completion.finally(() => { if (ownsStore) store.close(); }) };
+  } catch (error) {
+    if (ownsStore) store.close();
+    throw error;
+  }
+}
+
 /** Foreground engine lifecycle is deliberately distinct from a bounded call. */
 export async function startEngine(context, input, options = {}) {
   const normalizedInput = normalizeInput('runEngine', input);
   validateContext(context, 'runEngine');
   const store = context.read && context.transact ? context : (options.openStore ?? openStore)(context);
   const ownsStore = store !== context;
-  const instanceId = store.read((state) => state.instance.instanceId);
+  const instanceId = store.instanceId ?? store.read((state) => state.instance.instanceId);
   try {
     const engine = await import('./engine.mjs');
     const handle = await engine.runEngine(store, normalizedInput, options);
@@ -165,12 +189,15 @@ export async function startEngine(context, input, options = {}) {
   }
 }
 
+export const serveTransport = startTransportServer;
 export const runEngine = startEngine;
 export const generateId = (input = {}) => execute('generateId', input);
 export const getSchema = (input = {}) => execute('getSchema', input);
 export const resolveContext = (input = {}, options = {}) => execute('resolveContext', input, {}, options);
 export const getVersion = (input = {}) => execute('getVersion', input);
 export const createInstance = (input, options = {}) => execute('createInstance', input, {}, options);
+export const migrateInstance = (input) => execute('migrateInstance', input);
+export const restoreInstance = (input) => execute('restoreInstance', input);
 export const getInstance = (context, input = {}) => execute('getInstance', input, context);
 export const setInstanceSettings = (context, input) => execute('setInstanceSettings', input, context);
 export const getMutationStatus = (context, input) => execute('getMutationStatus', input, context);
@@ -178,6 +205,12 @@ export const createInbox = (context, input) => execute('createInbox', input, con
 export const getInbox = (context, input) => execute('getInbox', input, context);
 export const listInboxes = (context, input = {}) => execute('listInboxes', input, context);
 export const sendMessage = (context, input) => execute('sendMessage', input, context);
+export const listOutgoingMessages = (context, input) => execute('listOutgoingMessages', input, context);
+export const getOutgoingMessage = (context, input) => execute('getOutgoingMessage', input, context);
+export const cancelOutgoingMessage = (context, input) => execute('cancelOutgoingMessage', input, context);
+export const pruneOutgoingMessage = (context, input) => execute('pruneOutgoingMessage', input, context);
+export const configurePeer = (context, input) => execute('configurePeer', input, context);
+export const getPeer = (context, input) => execute('getPeer', input, context);
 export const getSendStatus = (context, input) => execute('getSendStatus', input, context);
 export const listMessages = (context, input) => execute('listMessages', input, context);
 export const getMessage = (context, input) => execute('getMessage', input, context);
@@ -199,6 +232,61 @@ export const stepEngine = (context, input) => execute('stepEngine', input, conte
 function getNow(options) {
   const now = typeof options.clock === 'function' ? options.clock() : options.clock?.now?.() ?? Date.now();
   return new Date(now).toISOString();
+}
+
+function cloneMutationState(state, operation, input) {
+  const candidate = { ...state, bodies: structuredClone(state.bodies ?? {}), bodySizes: { ...state.bodySizes } };
+
+  if (state.loadBody) Object.defineProperty(candidate, 'loadBody', Object.getOwnPropertyDescriptor(state, 'loadBody'));
+
+  let collection;
+  let key;
+
+  if (['setReadState', 'setPlacement', 'deleteMessages'].includes(operation)
+    || (operation === 'setNotificationMode' && input.scope.kind === 'messages')) {
+    const selection = operation === 'setNotificationMode' ? input.scope : input;
+    const messages = state.messages[selection.inboxId] ?? {};
+    const selectedMessages = Object.create(null, Object.getOwnPropertyDescriptors(messages));
+
+    candidate.messages = Object.create(null, Object.getOwnPropertyDescriptors(state.messages));
+    candidate.messages[selection.inboxId] = selectedMessages;
+
+    for (const messageId of selection.messageIds) {
+      const messageKey = getMessageKey(state, selection.originInstanceId, messageId);
+
+      if (Object.hasOwn(messages, messageKey)) selectedMessages[messageKey] = structuredClone(messages[messageKey]);
+    }
+
+    return candidate;
+  }
+
+  if (operation === 'setInstanceSettings') {
+    candidate.instance = structuredClone(state.instance);
+    return candidate;
+  }
+
+  if (operation === 'setFocus' || operation === 'setNotificationMode') {
+    collection = 'inboxes';
+    key = input.inboxId ?? input.scope.inboxId;
+  } else if (['configureRoute', 'setRouteEnabled', 'retryNotifications'].includes(operation)) {
+    collection = 'routes';
+    key = input.inboxId;
+  } else if (['cancelOutgoingMessage', 'pruneOutgoingMessage'].includes(operation)) {
+    collection = 'sends';
+    key = input.messageId;
+  } else if (operation === 'configurePeer') {
+    collection = 'peers';
+    key = input.instanceId;
+  } else {
+    const fallback = structuredClone(state);
+
+    if (state.loadBody) Object.defineProperty(fallback, 'loadBody', Object.getOwnPropertyDescriptor(state, 'loadBody'));
+    return fallback;
+  }
+
+  candidate[collection] = Object.create(null, Object.getOwnPropertyDescriptors(state[collection] ?? {}));
+  if (Object.hasOwn(state[collection] ?? {}, key)) candidate[collection][key] = structuredClone(state[collection][key]);
+  return candidate;
 }
 
 function validateContext(context, operation) {

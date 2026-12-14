@@ -1,6 +1,7 @@
 import { InboxError } from "./errors.mjs";
 import { getEffectiveMode, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
+import { getMessageKey } from "./outbox.mjs";
 
 export function getNotificationStatus(state, input, now = Date.now()) {
   const inbox = state.inboxes[input.inboxId];
@@ -34,8 +35,9 @@ export function getNotificationStatus(state, input, now = Date.now()) {
       ? getPublicAttempt(state.attempts[route.progress.activeAttemptId])
       : null,
     messages: input.messageIds ? [...new Set(input.messageIds)].map((messageId) => {
-      const item = state.messages[inbox.inboxId]?.[messageId];
-      const messageStatus = getMessageNotificationStatus(state, inbox, item, now, messageId);
+      const originInstanceId = input.originInstanceId ?? state.instance.instanceId;
+      const item = state.messages[inbox.inboxId]?.[getMessageKey(state, originInstanceId, messageId)];
+      const messageStatus = getMessageNotificationStatus(state, inbox, item, now, messageId, originInstanceId);
 
       messageStatus.gateReasons.push(...routeEvaluation.routeGateReasons);
 
@@ -61,6 +63,7 @@ export function getEngineStatus(state, now = Date.now()) {
     lastHeartbeatAt: engine.lastHeartbeatAt,
     lastReconciliationAt: engine.lastReconciliationAt,
     activeAttemptCount: Object.values(state.attempts).filter((attempt) => attempt.outcome === null).length,
+    outgoingActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + (record.recipients ?? []).filter((recipient) => recipient.attemptId).length, 0),
     blockedRouteCount: Object.values(state.routes).filter((route) => route.blocked !== null).length,
     inspectionExecutableFilePath: engine.inspectionExecutableFilePath,
     heartbeatStaleAfterMs: 10000,
@@ -75,7 +78,7 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
   const pageOptions = {
     kind: "attempts",
     inboxId: input.inboxId,
-    filters: { messageId: input.messageId },
+    filters: { messageId: input.messageId, originInstanceId: input.originInstanceId },
     upperPosition: inbox?.attemptPosition ?? "0",
     now: new Date(now).toISOString(),
   };
@@ -99,9 +102,10 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
 
   const page = pageRows(state, input, { ...pageOptions, pageContext, rows });
 
-  if (pageContext.filters.messageId !== undefined) {
+  if (pageContext.filters.messageId !== undefined || pageContext.filters.originInstanceId !== undefined) {
     page.items = page.items.filter((publicAttempt) => state.attempts[publicAttempt.attemptId].coverage
-      .some((member) => member.messageId === pageContext.filters.messageId));
+      .some((member) => (pageContext.filters.messageId === undefined || member.messageId === pageContext.filters.messageId)
+        && (member.originInstanceId ?? state.instance.instanceId) === (pageContext.filters.originInstanceId ?? state.instance.instanceId)));
   }
 
   return {
@@ -126,6 +130,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   const evaluatedAt = new Date(now).toISOString();
   const routeGateReasons = [];
 
+  if (state.instance.recoveryBlocked) routeGateReasons.push("recoveryBlocked");
   if (!route) routeGateReasons.push("routeAbsent");
   if (route && !route.enabled) routeGateReasons.push("routeDisabled");
   if (route?.blocked) routeGateReasons.push("routeBlocked");
@@ -162,7 +167,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
       dueItems.push(item);
     }
 
-    if (!route || !route.enabled || route.blocked || route.progress.activeAttemptId) continue;
+    if (state.instance.recoveryBlocked || !route || !route.enabled || route.blocked || route.progress.activeAttemptId) continue;
     if (item.deleted || item.metadata.readState !== "unread" || item.metadata.placement !== "inbox") continue;
     if (inbox.focus.enabled && !(inbox.focus.allowBypass && item.metadata.bypassFocus)) continue;
 
@@ -185,7 +190,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
     return difference || comparePositions(first.metadata.position, second.metadata.position);
   });
 
-  if (route?.progress.activeAttemptId) {
+  if (!state.instance.recoveryBlocked && route?.progress.activeAttemptId) {
     const attempt = state.attempts[route.progress.activeAttemptId];
 
     if (attempt && attempt.outcome === null) nextEvaluationMilliseconds = Date.parse(attempt.deadlineAt);
@@ -197,15 +202,16 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
     gateReasons: [...gateReasons],
     routeGateReasons,
     admissionNotBefore,
-    admissible: Boolean(route?.enabled && !route.blocked && !route.progress.activeAttemptId && dueItems.length && admissionNotBefore <= nowMilliseconds),
+    admissible: Boolean(!state.instance.recoveryBlocked && route?.enabled && !route.blocked && !route.progress.activeAttemptId && dueItems.length && admissionNotBefore <= nowMilliseconds),
     nextEvaluationAt: Number.isFinite(nextEvaluationMilliseconds) ? new Date(nextEvaluationMilliseconds).toISOString() : null,
   };
 }
 
-export function getMessageNotificationStatus(state, inbox, item, now, messageId = item?.metadata.messageId) {
+export function getMessageNotificationStatus(state, inbox, item, now, messageId = item?.metadata.messageId, originInstanceId = item?.metadata.originInstanceId ?? state.instance.instanceId) {
   if (!item || item.deleted) {
     return {
       messageId,
+      originInstanceId,
       retained: false,
       readState: null,
       placement: null,
@@ -238,6 +244,7 @@ export function getMessageNotificationStatus(state, inbox, item, now, messageId 
 
   return {
     messageId,
+    originInstanceId,
     retained: true,
     readState: item.metadata.readState,
     placement: item.metadata.placement,

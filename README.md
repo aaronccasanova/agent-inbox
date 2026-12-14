@@ -1,8 +1,8 @@
 # Agent Inbox
 
-Agent Inbox provides durable, addressed messages between local agents and other trusted producers. The core library and CLI support explicit read state, archive placement, independent notification controls, and a notification engine with command delivery.
+Agent Inbox provides durable, addressed messages between agents and other trusted producers, locally or across configured instances. The core library and CLI provide a durable sender outbox, explicit read state, archive placement, independent notification controls, and an engine that advances delivery and command notifications.
 
-Messages work while the engine and recipients are stopped. Notifications are optional to enable. An accepted message is durable storage, and a submitted notification is evidence of a command submission. Neither proves that a model received, read, or acted on it.
+A send records its full outgoing responsibility even while a recipient is unavailable. The engine resumes unresolved delivery after restart. Recording outgoing work is separate from recipient acceptance: sends exit zero only when every recipient accepted. Notifications are optional. Neither accepted storage nor a submitted notification proves that a model received, read, or acted on a message.
 
 ## Build from source
 
@@ -50,14 +50,15 @@ export AGENT_INBOX_INSTANCE=/absolute/path/to/instance.json
 agent-inbox inbox create --inbox-id researcher
 agent-inbox inbox create --inbox-id coordinator
 agent-inbox message send --message-id update-001 --from researcher --to coordinator --text 'The comparison is ready.'
+agent-inbox outbox list --inbox researcher
 agent-inbox message list --inbox coordinator --read-state unread
 agent-inbox message get --inbox coordinator --message-id update-001
 agent-inbox message mark-read --request-id read-001 --inbox coordinator --message-id update-001
 ```
 
-Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. Configure a route and enable it explicitly before running the engine.
+Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. A sender is required, either explicit or from a deliberately configured default inbox. Configure and enable a notification route when notifications are wanted; outgoing delivery runs independently of those controls.
 
-Read [agent usage](docs/usage.md) for the complete workflow, JSON input, notification setup, focus, and error recovery. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [acceptance assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
+Read [agent usage](docs/usage.md) for the complete workflow, JSON input, outbox cancellation/pruning, authenticated peer delivery, notification setup, and offline migration/restoration. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [acceptance assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
 
 ## Programmatic use
 
@@ -78,12 +79,14 @@ const result = await execute("listMessages", {
 if (!result.ok) throw new Error(result.error.code);
 ```
 
-The `execute` dispatcher and named bounded operation wrappers return the same versioned result envelope as the CLI. The lower-level client helpers `getSchemaDocument` and `resolveClientContext` return data directly. The public operations `getSchema` and `resolveContext`, including calls through `execute`, return envelopes. The core accepts explicit instance context. It does not infer a sender from the environment. `resolveClientContext` is the explicit synchronous client convenience for selecting and validating environment/configuration defaults. `startEngine(context, input)` returns a foreground handle with a start observation, `stop()`, and a completion promise.
+The `execute` dispatcher and named bounded operation wrappers return the same version-2 result envelope as the CLI. The lower-level client helpers `getSchemaDocument` and `resolveClientContext` return data directly. The public operations `getSchema` and `resolveContext`, including calls through `execute`, return envelopes. The core accepts explicit instance context. It does not infer a sender from the environment. `resolveClientContext` is the explicit synchronous client convenience for selecting and validating environment/configuration defaults. `startEngine(context, input)` and `startTransportServer(context, input)` return foreground handles with a start observation, `stop()`, and a completion promise.
 
 Use `iteratePages(operation, input, context, {maxPages})` for lazy traversal of list results, including filtered-empty pages. The CLI exposes the same helper through `--pages <count|all>`. See the [API guide](docs/api.md) for traversal, operation wrappers, schemas, contexts, and engine lifecycle.
 
 ## Trust and delivery boundaries
 
-An instance is cooperative local access for trusted callers, not hostile multi-tenant authorization. Sender IDs are declarations. Route commands run with engine process privileges and inherit its environment, with configured overrides. Configure routes deliberately and use a command that performs one bounded submission. The engine supplies notices on stdin and executes literal argument arrays without an implicit shell.
+An instance is cooperative local access for trusted callers, not hostile multi-tenant authorization. Sender inboxes must exist locally; their IDs are declarations within that trusted instance. Cross-instance HTTP transport authenticates the origin and pins the intended destination identity and recovery generation. TLS is required except for literal loopback testing. Credentials are supplied through private files. Route commands run with engine process privileges and inherit its environment, with configured overrides. Configure routes deliberately and use a command that performs one bounded submission. The engine supplies notices on stdin and executes literal argument arrays without an implicit shell.
 
 Notices can repeat after success, timeout, crash, or uncertain results. Focus gates future notification admission for an inbox. It cannot retract an admitted notice or protect a shared endpoint from unrelated input. The package does not install a service, launch agents, inject terminal input, require a model provider, or enable external telemetry.
+
+The API and storage schema use version 2. Manifests and client configuration remain version 1. Existing version-1 storage needs the explicit offline migration workflow. Declared restoration creates a separate quarantined copy with a new recovery generation; it never silently resumes uncertain outgoing work.

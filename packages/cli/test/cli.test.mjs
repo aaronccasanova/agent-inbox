@@ -25,12 +25,12 @@ await test.test("C01: every public operation has a canonical CLI mapping and sch
 
   try {
     for (const [commandName, command] of Object.entries(commands)) {
-      if (command.operation === "runEngine") continue;
+      if (["runEngine", "serveTransport"].includes(command.operation)) continue;
 
       const execution = runCli([...commandName.split(" "), "--instance", fixture.manifestFilePath, "--input", "-"], {});
 
       assert.equal(execution.result.operation, command.operation, commandName);
-      assert.equal(execution.result.version, 1, commandName);
+      assert.equal(execution.result.version, 2, commandName);
       assert.ok([0, 2, 3, 4, 5].includes(execution.status), commandName);
     }
   } finally {
@@ -38,10 +38,12 @@ await test.test("C01: every public operation has a canonical CLI mapping and sch
   }
 });
 
-await test.test("C02: every bounded operation has CLI/API result parity for successful inputs", async () => {
+await test.test("C02: bounded messaging and configuration operations have CLI/API result parity", async () => {
   const fixture = await createFixture();
 
   try {
+    fs.writeFileSync(path.join(fixture.tempDirPath, "credential"), "test-credential-0123456789abcdef0123456789");
+
     const cases = [
       ["id generate", {}],
       ["version", {}],
@@ -56,6 +58,12 @@ await test.test("C02: every bounded operation has CLI/API result parity for succ
       ["inbox list", {}],
       ["message send", { messageId: "parity-message", recipientInboxIds: ["recipient"], senderInboxId: "sender", body: { text: "parity" } }],
       ["message status", { messageId: "parity-message" }],
+      ["outbox list", { inboxId: "sender" }],
+      ["outbox get", { inboxId: "sender", messageId: "parity-message" }],
+      ["outbox cancel", { requestId: "parity-cancel", inboxId: "sender", messageId: "parity-message" }],
+      ["outbox prune", { requestId: "parity-prune", inboxId: "sender", messageId: "parity-message" }],
+      ["peer configure", { requestId: "parity-peer", instanceId: "remote", recoveryGeneration: "generation-1", endpointUrl: "http://127.0.0.1:43210", credentialFilePath: path.join(fixture.tempDirPath, "credential") }],
+      ["peer get", { instanceId: "remote" }],
       ["message list", { inboxId: "recipient" }],
       ["message get", { inboxId: "recipient", messageId: "parity-message" }],
       ["message reply-route", { inboxId: "recipient", messageId: "parity-message" }],
@@ -110,7 +118,7 @@ await test.test("C02: every bounded operation has CLI/API result parity for succ
       assert.deepEqual(normalizeObservation(execution.result.data), normalizeObservation(result.data), commandName);
     }
 
-    const boundedOperations = Object.keys((await core.execute("getSchema")).data.operations).filter((operation) => operation !== "runEngine");
+    const boundedOperations = Object.keys((await core.execute("getSchema")).data.operations).filter((operation) => !["runEngine", "serveTransport", "migrateInstance", "restoreInstance"].includes(operation));
 
     assert.deepEqual([...coveredOperations].sort(), boundedOperations.sort());
   } finally {
@@ -118,7 +126,7 @@ await test.test("C02: every bounded operation has CLI/API result parity for succ
   }
 });
 
-await test.test("C02/C03/C06/C07: lossless JSON, text, default sender, and explicit senderless sends", async () => {
+await test.test("C02/C03/C06/C07: lossless JSON, text, default sender, and rejected senderless sends", async () => {
   const fixture = await createFixture();
 
   try {
@@ -146,17 +154,24 @@ await test.test("C02/C03/C06/C07: lossless JSON, text, default sender, and expli
     const jsonMessage = await core.execute("getMessage", { inboxId: "recipient", messageId: "json-1" }, fixture.context);
 
     assert.deepEqual(JSON.parse(JSON.stringify(jsonMessage.data.body)), jsonBody);
-    assert.equal(jsonMessage.data.metadata.senderInboxId, null);
+    assert.equal(jsonMessage.data.metadata.senderInboxId, "sender");
 
     const noSender = runCli(["message", "send", "--message-id", "text-2", "--to", "recipient", "--no-sender", "--text", "literal"], undefined, environment);
 
-    assert.equal(noSender.status, 0, noSender.stdout);
-    assert.equal((await core.execute("getMessage", { inboxId: "recipient", messageId: "text-2" }, fixture.context)).data.metadata.senderInboxId, null);
+    assert.equal(noSender.status, 2, noSender.stdout);
+
+    const nullSender = runCli(["message", "send", "--input", "-"], { messageId: "null-sender", recipientInboxIds: ["recipient"], senderInboxId: null, body }, environment);
+    const absentSender = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--input", "-"], { messageId: "absent-sender", recipientInboxIds: ["recipient"], body });
+
+    assert.equal(nullSender.status, 2, nullSender.stdout);
+    assert.equal(absentSender.status, 2, absentSender.stdout);
+    assert.equal((await core.execute("getSendStatus", { messageId: "null-sender" }, fixture.context)).data.found, false);
+    assert.equal((await core.execute("getSendStatus", { messageId: "absent-sender" }, fixture.context)).data.found, false);
 
     const list = runCli(["message", "list", "--inbox", "recipient"], undefined, environment);
 
     assert.equal(list.status, 0);
-    assert.equal(list.result.data.items.length, 3);
+    assert.equal(list.result.data.items.length, 2);
     assert.equal(list.stdout.trim().split("\n").length, 1);
     assert.ok(list.result.data.items.every((item) => item.readState === "unread" && !Object.hasOwn(item, "body")));
   } finally {
@@ -172,11 +187,11 @@ await test.test("C03: absolute operation and JSON body files preserve structured
     const bodyFilePath = path.join(fixture.tempDirPath, "body with spaces.json");
     const body = { text: "quotes \" and Unicode 雪", list: ["$(literal)", "a\nb"] };
 
-    fs.writeFileSync(inputFilePath, JSON.stringify({ messageId: "file-input", recipientInboxIds: ["recipient"], senderInboxId: null, body }));
+    fs.writeFileSync(inputFilePath, JSON.stringify({ messageId: "file-input", recipientInboxIds: ["recipient"], senderInboxId: "sender", body }));
     fs.writeFileSync(bodyFilePath, JSON.stringify(body));
 
     const inputFile = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--input", `@${inputFilePath}`], undefined, { AGENT_INBOX_INBOX: "sender" });
-    const bodyFile = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "body-file", "--to", "recipient", "--body-file", bodyFilePath]);
+    const bodyFile = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "body-file", "--from", "sender", "--to", "recipient", "--body-file", bodyFilePath]);
 
     assert.equal(inputFile.status, 0, inputFile.stdout);
     assert.equal(bodyFile.status, 0, bodyFile.stdout);
@@ -185,7 +200,7 @@ await test.test("C03: absolute operation and JSON body files preserve structured
       const message = await core.execute("getMessage", { inboxId: "recipient", messageId }, fixture.context);
 
       assert.deepEqual(JSON.parse(JSON.stringify(message.data.body)), body);
-      assert.equal(message.data.metadata.senderInboxId, null);
+      assert.equal(message.data.metadata.senderInboxId, "sender");
     }
   } finally {
     fixture.close();
@@ -283,8 +298,8 @@ await test.test("C08: rejected and partial sends preserve recipient outcomes and
   const fixture = await createFixture();
 
   try {
-    const rejected = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "rejected", "--to", "missing", "--text", "x"]);
-    const partial = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "partial", "--to", "missing", "--to", "recipient", "--text", "x"]);
+    const rejected = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "rejected", "--from", "sender", "--to", "missing", "--text", "x"]);
+    const partial = runCli(["message", "send", "--instance", fixture.manifestFilePath, "--message-id", "partial", "--from", "sender", "--to", "missing", "--to", "recipient", "--text", "x"]);
 
     assert.equal(rejected.status, 2);
     assert.equal(rejected.result.data.overall, "rejected");
@@ -315,7 +330,7 @@ await test.test("C17: canonical control workflow, alias semantics, and stable re
   const fixture = await createFixture();
 
   try {
-    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath };
+    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath, AGENT_INBOX_INBOX: "sender" };
 
     assert.equal(runCli(["message", "send", "--message-id", "workflow", "--to", "recipient", "--text", "x"], undefined, environment).status, 0);
     assert.equal(runCli(["message", "mark-read", "--request-id", "read-first", "--inbox", "recipient", "--message-id", "workflow"], undefined, environment).status, 0);
@@ -380,7 +395,7 @@ await test.test("C12/C17/N18: CLI route setup, bounded step, and executable noti
   const fixture = await createFixture();
 
   try {
-    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath };
+    const environment = { AGENT_INBOX_INSTANCE: fixture.manifestFilePath, AGENT_INBOX_INBOX: "sender" };
     const actionFilePath = path.join(fixture.tempDirPath, "capture-notice.mjs");
     const noticeFilePath = path.join(fixture.tempDirPath, "notice.json");
 
@@ -545,7 +560,7 @@ await test.test("Parser rejects repeated scalar flags and preserves literal valu
   assert.throws(() => parseArguments(["version", "--__proto__", "ignored"]), /Unknown or inapplicable flag/);
   assert.throws(() => parseArguments(["constructor"]), /Unknown command/);
 
-  const help = childProcess.spawnSync(process.execPath, [executableFilePath, "notification", "attempts", "--help"], { env: baseEnvironment, encoding: "utf8", timeout: 10000 });
+  const help = childProcess.spawnSync(process.execPath, [executableFilePath, "notification", "attempts", "--help"], { env: baseEnvironment, encoding: "utf8", timeout: 10000, maxBuffer: 16 * 1024 * 1024 });
 
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /notification attempts accepts one optional --message-id <ID>/);
@@ -556,7 +571,7 @@ await test.test("C08: exit classification preserves unresolved, unknown, partial
     assert.equal(getExitCode({ ok: true, operation: "sendMessage", data: { overall } }), status);
   }
 
-  for (const [code, outcome, status] of [["STORAGE_UNAVAILABLE", "unknown", 4], ["DEADLINE_EXCEEDED", "partial", 4], ["ENGINE_BUSY", "noEffect", 5], ["STORAGE_FULL", "noEffect", 5], ["NOTICE_UNAVAILABLE", "noEffect", 2]]) {
+  for (const [code, outcome, status] of [["STORAGE_UNAVAILABLE", "unknown", 4], ["DEADLINE_EXCEEDED", "partial", 4], ["ENGINE_BUSY", "noEffect", 5], ["STORAGE_FULL", "noEffect", 5], ["TRANSPORT_UNAVAILABLE", "noEffect", 5], ["NOTICE_UNAVAILABLE", "noEffect", 2]]) {
     assert.equal(getExitCode({ ok: false, error: { code, outcome } }), status);
   }
 });
@@ -605,8 +620,8 @@ await test.test("C17/C06: first use through CLI only, explicit sender choices, a
     assert.equal(runCli(["id", "generate"]).result.data.id.length, 36);
     assert.equal(runCli(["message", "send", "--message-id", "explicit", "--to", "consumer", "--from", "producer", "--text", "hello"], undefined, environment).status, 0);
     assert.equal(runCli(["message", "get", "--inbox", "consumer", "--message-id", "explicit"], undefined, environment).result.data.metadata.senderInboxId, "producer");
-    assert.equal(runCli(["message", "send", "--input", "-"], { messageId: "null-sender", recipientInboxIds: ["consumer"], senderInboxId: null, body: "hello" }, environment).status, 0);
-    assert.equal(runCli(["message", "get", "--inbox", "consumer", "--message-id", "null-sender"], undefined, environment).result.data.metadata.senderInboxId, null);
+    assert.equal(runCli(["message", "send", "--input", "-"], { messageId: "null-sender", recipientInboxIds: ["consumer"], senderInboxId: null, body: "hello" }, environment).status, 2);
+    assert.equal(runCli(["message", "get", "--inbox", "consumer", "--message-id", "null-sender"], undefined, environment).status, 2);
 
     const until = new Date(Date.now() + 60000).toISOString();
 
@@ -632,7 +647,7 @@ await test.test("C17/C06: first use through CLI only, explicit sender choices, a
 async function createFixture() {
   const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-cli-"));
   const manifestFilePath = path.join(tempDirPath, "instance.json");
-  const context = { instanceManifestFilePath: manifestFilePath };
+  const context = { instanceManifestFilePath: manifestFilePath, defaultInboxId: "sender" };
   const created = await core.execute("createInstance", { instanceId: "cli-test", manifestFilePath, storage: { driver: "sqlite", options: { databaseFilePath: path.join(tempDirPath, "data.sqlite") } } });
 
   assert.equal(created.ok, true, JSON.stringify(created));
@@ -643,7 +658,7 @@ async function createFixture() {
 }
 
 function runCli(arguments_, input, environment = {}) {
-  const execution = childProcess.spawnSync(process.execPath, [executableFilePath, ...arguments_], { env: { ...baseEnvironment, ...environment }, input: typeof input === "string" || Buffer.isBuffer(input) ? input : input === undefined ? undefined : JSON.stringify(input), encoding: "utf8", timeout: 10000 });
+  const execution = childProcess.spawnSync(process.execPath, [executableFilePath, ...arguments_], { env: { ...baseEnvironment, ...environment }, input: typeof input === "string" || Buffer.isBuffer(input) ? input : input === undefined ? undefined : JSON.stringify(input), encoding: "utf8", timeout: 10000, maxBuffer: 16 * 1024 * 1024 });
 
   assert.equal(execution.error, undefined, `${execution.error}\n${execution.stdout}\n${execution.stderr}`);
 

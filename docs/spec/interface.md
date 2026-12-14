@@ -1,14 +1,14 @@
-# Agent Inbox first-version CLI and API contract
+# Agent Inbox CLI and API contract
 
-This is the normative interface appendix to the [first-version specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for version 1.0. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
+This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 5. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to draft revision 4, which adds SDK and CLI page traversal over revision 3 list operations while preserving API major version 1. Existing persisted data and unfiltered cursors remain compatible.
+This appendix corresponds to revision 5 and the [durable outgoing contract](outbox.md). API major 2 and stored schema 2 deliberately change ordinary send, sender selection, and qualified identity. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
 
 ## 1. Common contract
 
-Every operation has a stable action-first API name and a CLI mapping. The core accepts explicit instance context and normalized operation input. Instance context is `{instanceManifestFilePath, deadlineMs?}` or an already-verified open-instance handle carrying the same identity/location. Client conveniences such as environment resolution occur before entering the core. No core operation implicitly identifies a process, terminal, or organizational role.
+Every operation has a stable action-first API name and a CLI mapping. The core accepts explicit instance context and normalized operation input. Instance context is `{instanceManifestFilePath, defaultInboxId?, deadlineMs?}` or an already-verified open-instance handle carrying the same identity/location. Client conveniences such as environment resolution occur before entering the core. No core operation implicitly identifies a process, terminal, or organizational role.
 
-Requests and results use UTF-8 JSON with camelCase fields. API major version 1 is selected by the library/CLI contract, not by a `version` member inside every operation input. Results, client configuration, manifests, notice payloads, and structured action results carry the integer `version:1`. Unknown operation-input fields and unsupported enum values are validation errors. Required fields cannot be null. Optional fields may be omitted where a default is specified. Null is accepted only for explicitly nullable fields. Returned objects may gain optional fields in compatible releases. Consumers MUST ignore unknown output fields, while checking version and required fields.
+Requests and results use UTF-8 JSON with camelCase fields. API major version 2 is selected by the library/CLI contract, not by a `version` member inside every operation input. Result envelopes carry `version:2`. Client configuration, manifests, compact notice payloads, and structured action results retain `version:1`. The separate HTTP protocol carries `protocolVersion:1`. Unknown operation-input fields and unsupported enum values are validation errors. Required fields cannot be null. Optional fields may be omitted where a default is specified. Null is accepted only for explicitly nullable fields. Returned objects may gain optional fields in compatible releases. Consumers MUST ignore unknown output fields, while checking version and required fields.
 
 All object shapes below are closed request shapes and minimum required result shapes. `?` marks optional fields in descriptive tables, not literal JSON syntax. Empty objects are accepted only where an operation has no inputs. A field described as an ID uses the ID syntax in the main specification. A `revision` or acceptance `position` is a nonnegative decimal string, avoiding language-specific integer overflow. A timestamp is an RFC 3339 UTC instant with millisecond precision, rendered with `Z`. Inputs with offsets may be normalized to UTC. Durations are integer milliseconds. Bytes mean UTF-8 or explicitly canonicalized bytes as specified.
 
@@ -18,7 +18,7 @@ Each bounded operation returns:
 
 | Field | Meaning |
 | --- | --- |
-| `version` | `1`. |
+| `version` | `2`. |
 | `operation` | Stable API operation name. |
 | `instanceId` | Resolved ID for instance operations, null for context-free operations. |
 | `requestId` | Control request ID when supplied, otherwise null. Sends return their message ID inside data. |
@@ -33,7 +33,7 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 
 ### 1.2 Common fields and idempotency
 
-- `requestId` is required for every persistent mutation except `createInbox` and `sendMessage`, whose caller-known inbox/message IDs supply their own creation/retry identity. `createInstance` also uses its caller-known instance ID plus exact manifest/storage intent.
+- `requestId` is required for every persistent mutation except `createInbox` and `sendMessage`, whose caller-known inbox/message IDs supply their own creation/retry identity. `createInstance` also uses its caller-known instance ID plus exact manifest/storage intent. Offline migration and restoration use explicit source/target paths and require an unused target, rather than a mutation receipt ID.
 - `expectedRevision` is optional for single-resource setting changes. A mismatch returns `REVISION_CONFLICT`, makes no change, and records that terminal result for the request ID. Replay does not re-test a changed revision.
 - For selected-item changes, `expectedRevisions` may map every selected message ID to its expected item revision. Partial maps are invalid. Validation and revision checks are atomic with the mutation.
 - Request identity binds operation, target instance, selected resources, normalized values, and expected revisions. Same ID/different intent is `INTENT_CONFLICT`.
@@ -45,7 +45,7 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 
 ### 2.1 Instance and inbox
 
-`Instance`: `{instanceId, schemaVersion, createdAt, revision, storageDriver, settings}`. Public inspection omits secret storage credentials. `settings` has the fields in section 7.
+`Instance`: `{instanceId, schemaVersion, createdAt, revision, storageDriver, settings, recoveryGeneration, recoveryBlocked}`. Public inspection omits secret storage credentials. `settings` has the fields in section 7.
 
 `InstanceManifest`: `{version:1, instanceId, storage:{driver, options}}`. Storage options obey the shipped driver's published schema. Create binds the supplied manifest path, instance ID, storage descriptor, and normalized initial settings as creation intent. Exact repeated creation returns the current Instance without restoring initial settings. A different creation intent for existing storage or manifest fails with `INTENT_CONFLICT` or `INSTANCE_MISMATCH`. Neither creation replay nor inbox creation is a historical state snapshot. Partial initialization is completed only when its saved creation intent matches.
 
@@ -65,8 +65,8 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 
 | Field | Meaning |
 | --- | --- |
-| `messageId`, `inboxId` | Recipient item identity. |
-| `senderInboxId`, `replyInboxId`, `inReplyToMessageId` | Nullable immutable envelope fields. |
+| `originInstanceId`, `messageId`, `inboxId` | Qualified recipient item identity. |
+| `senderInstanceId`, `senderInboxId`, `replyInstanceId`, `replyInboxId`, `inReplyToOriginInstanceId`, `inReplyToMessageId` | Qualified immutable sender, reply, and correlation fields. Legacy or absent optional declarations may be null. |
 | `recipientCount` | Number of unique destinations in the fixed send set. The full list is available in getMessage, not repeated in every metadata row. |
 | `bypassFocus`, `quiet` | Immutable sender intent. Quiet is initial intent, not current suppression state. |
 | `acceptedAt`, `position` | Committed acceptance timestamp and order. |
@@ -76,13 +76,15 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 | `notificationMode` | Current item control. |
 | `revision`, `updatedAt` | Recipient item revision and most recent state change. |
 
-`Message` is `{metadata:<MessageMetadata>, recipientInboxIds:[ID], body:<JSON value>}`. The destination list is normalized and fixed. Metadata does not include a preview or generated summary. A deleted item is absent from get/list. Its minimal deletion/deduplication record is not a `Message` and cannot be fetched as content.
+`Message` is `{metadata:<MessageMetadata>, recipientAddresses:[{instanceId,inboxId}], body:<JSON value>}`. The destination list is normalized and fixed. Metadata does not include a preview or generated summary. A deleted item is absent from get/list. Its minimal deletion/deduplication record is not a `Message` and cannot be fetched as content.
 
 `Page<T>` is `{items:[T], nextCursor:<string|null>, upperPosition:<decimal string>, evaluatedAt:<timestamp>}`. The initial default page size is 100 and maximum is 1,000, configurable through `limits.pageSize` and `limits.pageSizeMax`. Per-call `limit` selects a size within the effective maximum. An empty items array may still have a cursor when bounded scanning skipped filtered candidates. Consumers continue until `nextCursor=null`.
 
+Cursors survive ordinary process restart but not offline migration or restoration into another recovery generation. Every list operation returns `CURSOR_INVALID` for a cross-history cursor. SDK and CLI traversal preserve that failure and do not restart or report successful exhaustion.
+
 #### Lazy traversal helper
 
-`iteratePages(operation, input={}, context={}, options={})` returns an async iterator of the existing result envelopes. Supported operations are `listInboxes`, `listMessages`, and `listNotificationAttempts`. The helper is separate from `execute` and the operation schema inventory. Unsupported operations MUST fail before execution. The closed options shape is `{maxPages?:positive safe integer}`. Invalid helper options or an unsupported operation yield one `INVALID_INPUT` envelope and terminate.
+`iteratePages(operation, input={}, context={}, options={})` returns an async iterator of the existing result envelopes. Supported operations are `listInboxes`, `listMessages`, `listOutgoingMessages`, and `listNotificationAttempts`. The helper is separate from `execute` and the operation schema inventory. Unsupported operations MUST fail before execution. The closed options shape is `{maxPages?:positive safe integer}`. Invalid helper options or an unsupported operation yield one `INVALID_INPUT` envelope and terminate.
 
 Initialization and the first read occur only when iteration advances. Capture operation input and options at that point. Each advance performs at most one bounded list call and yields its unchanged envelope, including an empty page. Capture the continuation state before yielding so consumer edits cannot steer later reads. Continue using the bound cursor, preserving required context and selectors. End after `nextCursor=null`, a failed envelope, the optional page cap, or consumer termination. No prefetch, retries, scan restarts, or selection broadening occur. Caller-owned open-instance handles remain caller-owned.
 
@@ -90,19 +92,20 @@ A page cap counts reads rather than matching items. If the cap ends traversal wi
 
 ### 2.3 Send outcomes
 
-`SendResult` is `{messageId, intentRegistered, overall, recipients, recordedAt}`.
+`SendResult` is `{originInstanceId, messageId, outgoingRecorded, overall, dispatchState, recipients, recordedAt}`.
 
-- `intentRegistered` indicates whether the immutable intent record is known durable.
+- `outgoingRecorded` reports complete durable outgoing recording, separately from acceptance. Migrated legacy status has false plus `historicalContentUnavailable:true`.
+- `dispatchState` is `scheduled`, `inFlight`, `blocked`, `cancelled`, or `complete`. Each recipient also reports its qualified instance/inbox, dispatch state, and next attempt time.
 - `overall` is `accepted` if every recipient is accepted, `rejected` if every recipient is rejected, `partial` for a mix of terminal accepted/rejected outcomes, and `unresolved` if any destination is unresolved.
-- `recipients` contains one entry per normalized requested ID, sorted by ID.
-- An entry is `{inboxId, status, code, evidence, acceptedAt, position}`. Accepted entries have their original timestamp and position. Rejected entries have a reason and null acceptance fields. Unresolved entries have `evidence=notAccepted|unknown`. Terminal entries have `evidence=terminal`.
+- `recipients` contains one entry per normalized qualified destination, sorted by canonical address.
+- An entry includes `{instanceId, inboxId, status, code, evidence, acceptedAt, position, dispatchState, nextAttemptAt}`. Current records also expose `attemptCount`, `lastAttemptAt`, `lastError`, and `expectedRecoveryGeneration`. Accepted entries have their original timestamp and position. Rejected entries have a reason and null acceptance fields. Unresolved entries have `evidence=notAccepted|unknown`. Terminal entries have `evidence=terminal`.
 - A status query for a known send returns the same outcome vocabulary, and never exposes the body.
 
-Terminal rejection codes include `INBOX_NOT_FOUND` and `RECIPIENT_REJECTED`. Version one need not invent a policy that produces the latter, but external storage boundaries may reject a destination. Resource or transport unavailability is ordinarily unresolved rather than terminal rejection. Replayed acceptances are returned even if current limits were subsequently tightened.
+Terminal rejection codes include `INBOX_NOT_FOUND` and `RECIPIENT_REJECTED`. This contract does not require a policy that produces the latter, but external storage boundaries may reject a destination. Resource or transport unavailability is ordinarily unresolved rather than terminal rejection. Replayed acceptances are returned even if current limits were subsequently tightened.
 
 ### 2.4 Mutation receipt
 
-`MutationReceipt` is `{requestId, operation, recordedAt, changed, resources}`. Each resource is `{kind, id, inboxId, revision, changedFields, deleted}`. Kind is `instance`, `inbox`, `message`, or `route`. ID is that resource's ID (inbox ID for a route), and inboxId is null only for instance resources. `changedFields` maps changed public field names to resulting values, redacting secret action environment values. It is empty for deletion and no-op. `deleted` is a boolean. The receipt contains no body. `changed=false` is a successful no-op. A terminal mutation failure is recorded as the result envelope's error with its request ID.
+`MutationReceipt` is `{requestId, operation, recordedAt, changed, resources}`. Each resource is `{kind, id, inboxId, revision, changedFields, deleted}`. Kind is `instance`, `inbox`, `message`, `route`, `outgoing`, or `peer`. ID is that resource's ID (inbox ID for a route), and inboxId is null for instance and peer resources. Qualified message resources include `originInstanceId`. `changedFields` maps changed public field names to resulting values, redacting secret action environment values. It is empty for deletion and no-op. `deleted` is a boolean. The receipt contains no body. `changed=false` is a successful no-op. A terminal mutation failure is recorded as the result envelope's error with its request ID.
 
 `getMutationStatus` returns `{found, receipt, error}`. For found=false, both other fields are null. For found=true, exactly one of receipt or recorded error is non-null. A missing receipt does not prove an in-flight request cannot commit. The operation does not replay or progress the mutation.
 
@@ -123,9 +126,9 @@ All operations in this table are required. Inputs shown exclude common instance 
 | `setInstanceSettings` | `instance configure` | `{requestId, expectedRevision?, settings:<partial settings>}` | `MutationReceipt`. Patch named settings atomically. Omitted values remain. |
 | `getMutationStatus` | `mutation status` | `{requestId}` | Recorded outcome or found=false, read-only. |
 
-`getVersion` returns productVersion as a release string, apiVersion as integer 1, schemaVersions as supported persistent-schema integers, and storageDrivers as supported driver name strings. `getSchema` returns `{apiVersion:1, operations, storageDrivers}`. Operations maps each requested API name to `{input:<JSON Schema>, result:<JSON Schema>}`. StorageDrivers maps each shipped driver to its options schema. Each schema declares its dialect. No operation's input/result semantics may be delegated to undocumented generated fields.
+`getVersion` returns productVersion as a release string, apiVersion as integer 2, schemaVersions as supported persistent-schema integers, and storageDrivers as supported driver name strings. `getSchema` returns `{apiVersion:2, operations, storageDrivers}`. Operations maps each requested API name to `{input:<JSON Schema>, result:<JSON Schema>}`. StorageDrivers maps each shipped driver to its options schema. Each schema declares its dialect. No operation's input/result semantics may be delegated to undocumented generated fields.
 
-`resolveContext` accepts `{instanceManifestFilePath?, defaultInboxId?, clientConfigFilePath?, format?:json|text, deadlineMs?}` as explicit client selectors, above ambient environment and selected file defaults. It returns `{instanceManifestFilePath, instanceId, defaultInboxId, format, deadlineMs, origins, valid, diagnostics}`. Unresolved IDs/paths are null. Origins maps each setting to `explicit`, `environment`, `clientConfig`, or `default`. Diagnostics is an array of `{code, message}`. It reports validation failure with valid=false without performing a mutating open/create. Other instance-bound operations fail on that invalid context rather than proceeding. For engine-step resolution, the caller selects its documented special deadline default; explicit values remain authoritative.
+`resolveContext` accepts `{instanceManifestFilePath?, defaultInboxId?, clientConfigFilePath?, format?:json|text, deadlineMs?}` as explicit client selectors, above ambient environment and selected file defaults. It returns `{instanceManifestFilePath, instanceId, defaultInboxId, format, deadlineMs, origins, valid, diagnostics}`. Unresolved IDs/paths are null. Origins maps each setting to `explicit`, `environment`, `clientConfig`, or `default`. Diagnostics is an array of `{code, message, retryable?, outcome?, details?}`. Runtime storage-probe failures retain the common error envelope's normalized retryability, outcome, and bounded details. Ordinary selector-validation diagnostics need only code and message. Instance-bound CLI commands preserve these runtime fields in their failure envelope. It reports validation failure with valid=false without performing a mutating open/create. Other instance-bound operations fail on that invalid context rather than proceeding. For engine-step resolution, the caller selects its documented special deadline default; explicit values remain authoritative.
 
 Storage `driver` names and `options` are provider-specific configuration, not opaque unchecked escape hatches. Every shipped driver MUST publish a closed input schema via `getSchema` and document location, credentials, durability, concurrency, and recovery assumptions. At least one durable local driver must ship. Backend-specific provisioning is outside ordinary agent messaging. A failed creation leaves a recognizable recoverable initialization record or no instance, never an apparently usable partial instance.
 
@@ -136,14 +139,14 @@ Storage `driver` names and `options` are provider-specific configuration, not op
 | `createInbox` | `inbox create` | `{inboxId}` | `{inbox:<Inbox>, created:<boolean>}`. Exact repeat opens that inbox without resetting it. |
 | `getInbox` | `inbox get` | `{inboxId}` | `Inbox` plus effective modes/evaluation timestamp. Unknown ID errors. |
 | `listInboxes` | `inbox list` | `{limit?, cursor?}` | `Page<Inbox>`, registration order. |
-| `sendMessage` | `message send` | `{messageId, recipientInboxIds, body, senderInboxId?:ID|null, replyInboxId?:ID|null, inReplyToMessageId?:ID|null, quiet?:boolean, bypassFocus?:boolean}` | `SendResult`, with independent recipient acceptance. |
+| `sendMessage` | `message send` | `{messageId, body, recipientInboxIds?:[ID], recipientAddresses?:[Address], senderInboxId?:ID, replyInboxId?:ID|null, replyAddress?:Address|null, inReplyToMessageId?:ID|null, inReplyToOriginInstanceId?:ID, quiet?:boolean, bypassFocus?:boolean}` | `SendResult`, with independent recipient acceptance. |
 | `getSendStatus` | `message status` | `{messageId}` | `{found, sendResult}`. Result is null when found=false. Body-free, no progress of unresolved destinations. |
-| `listMessages` | `message list` | `{inboxId, noticeId?:ID, readState?:any|unread|read, placement?:inbox|archived|any, limit?, cursor?}` | `Page<MessageMetadata>`. Defaults any read state and inbox placement. Optional noticeId restricts membership as specified below. |
-| `getMessage` | `message get` | `{inboxId, messageId}` | `Message`, no state change. |
-| `resolveReply` | `message reply-route` | `{inboxId, messageId}` | `{recipientInboxIds:[return ID], inReplyToMessageId}`. Errors `NO_REPLY_DESTINATION` when absent. Does not send. |
-| `setReadState` | `message mark` | `{requestId, inboxId, messageIds, readState:read|unread, expectedRevisions?}` | `MutationReceipt`. Atomic selected set. |
-| `setPlacement` | `message place` | `{requestId, inboxId, messageIds, placement:inbox|archived, expectedRevisions?}` | `MutationReceipt`. Atomic selected set. |
-| `deleteMessages` | `message delete` | `{requestId, inboxId, messageIds, expectedRevisions?}` | `MutationReceipt`. Atomic selected set, irreversible through public retrieval. |
+| `listMessages` | `message list` | `{inboxId, originInstanceId?:ID, noticeId?:ID, readState?:any|unread|read, placement?:inbox|archived|any, limit?, cursor?}` | `Page<MessageMetadata>`. Defaults any read state and inbox placement. Optional noticeId restricts membership as specified below. |
+| `getMessage` | `message get` | `{inboxId, messageId, originInstanceId?:ID}` | `Message`, no state change. |
+| `resolveReply` | `message reply-route` | `{inboxId, messageId, originInstanceId?:ID}` | `{recipientAddresses:[Address], inReplyToMessageId, inReplyToOriginInstanceId}`. Errors `NO_REPLY_DESTINATION` when absent. Does not send. |
+| `setReadState` | `message mark` | `{requestId, inboxId, messageIds, originInstanceId?:ID, readState:read|unread, expectedRevisions?}` | `MutationReceipt`. Atomic selected set. |
+| `setPlacement` | `message place` | `{requestId, inboxId, messageIds, originInstanceId?:ID, placement:inbox|archived, expectedRevisions?}` | `MutationReceipt`. Atomic selected set. |
+| `deleteMessages` | `message delete` | `{requestId, inboxId, messageIds, originInstanceId?:ID, expectedRevisions?}` | `MutationReceipt`. Atomic selected set, irreversible through public retrieval. |
 
 Friendly CLI aliases `message mark-read`, `mark-unread`, `archive`, and `restore` MUST map to the same operations with their corresponding enum values. No alias may add side effects. Other optional shortcuts must be documented and cannot substitute for the canonical command coverage.
 
@@ -155,7 +158,7 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 
 ### 3.3 Notification controls and routes
 
-`NotificationScope` is `{kind:"inbox", inboxId}` or `{kind:"messages", inboxId, messageIds}`. It never silently expands to other inboxes or future items for a message selection.
+`NotificationScope` is `{kind:"inbox", inboxId}` or `{kind:"messages", inboxId, messageIds, originInstanceId?:ID}`. It never silently expands to other inboxes or future items for a message selection.
 
 | API operation | CLI | Input | Result and effect |
 | --- | --- | --- | --- |
@@ -165,8 +168,8 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 | `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action and override set, validates before commit. |
 | `setRouteEnabled` | `notification route enable` or `disable` | `{requestId, inboxId, enabled, expectedRevision?}` | `MutationReceipt`. Requires a configured route. Enabling reconciles. Disabling does not reset controls or progress. |
 | `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls or cooldown. |
-| `getNotificationStatus` | `notification status` | `{inboxId, messageIds?:[ID]}` | Status described in section 4. No mutation or attempt. |
-| `listNotificationAttempts` | `notification attempts` | `{inboxId, messageId?:ID, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
+| `getNotificationStatus` | `notification status` | `{inboxId, messageIds?:[ID], originInstanceId?:ID}` | Status described in section 4. No mutation or attempt. |
+| `listNotificationAttempts` | `notification attempts` | `{inboxId, messageId?:ID, originInstanceId?:ID, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
 
 Friendly CLI aliases `notification suppress`, `postpone`, and `resume` MUST select suppressed, postponed-until, and active respectively. They require `--scope inbox` or `--scope messages` and an explicit inbox. Message scope requires selected message IDs. Postpone requires `--until` as an absolute instant. There is no ambiguous relative duration that can extend itself on retry.
 
@@ -178,15 +181,40 @@ The API and CLI both allow message-only suppression without fetching the body. R
 | --- | --- | --- | --- |
 | `getEngineStatus` | `engine status` | `{}` | Ownership, last heartbeat/reconciliation, active count, blocked route count, current execution status and observation timestamp. |
 | `runEngine` | `engine run` | `{inspectionExecutableFilePath}` | Foreground long-running engine handle. Starts no recipient agent directly and changes no opt-in settings. Handle supports graceful stop. |
-| `stepEngine` | `engine step` | `{inspectionExecutableFilePath, maxAttempts?:integer}` | `EngineStepResult` defined below. Default one attempt, maximum instance concurrency setting. Bounded by call budget and action deadlines. |
+| `stepEngine` | `engine step` | `{inspectionExecutableFilePath, maxAttempts?:integer}` | `EngineStepResult` defined below. Default one total attempt, maximum the larger of the configured notification and outgoing concurrency limits (at most 256). Bounded by call budget and action deadlines. |
 
 Run and step coordinate through the same scheduler ownership protocol. Invoking step against another active exclusive owner returns `ENGINE_BUSY` rather than bypassing it. A long-running API handle exposes `stop()` and completion status. The CLI exposes graceful stop using ordinary interrupt/termination signals. A stop ends this engine execution only. It is not a persisted disable-notifications command. Engine lifecycle controls do not require mutation request IDs because they do not express replayable user changes to message/control state. Internal attempts still have durable identities.
 
 `inspectionExecutableFilePath` is an absolute executable path. The CLI fills it with its own installed executable, or an explicit `--inspection-cli` override. The programmatic engine requires it explicitly. The verified instance context supplies the manifest path. Startup rejects missing/unusable configuration. The path is observable in engine status and is used literally in notice command argument vectors.
 
-`EngineObservation` is `{status, observedAt, ownerId, ownerEpoch, lastHeartbeatAt, lastReconciliationAt, activeAttemptCount, blockedRouteCount, inspectionExecutableFilePath}`. Status is `running`, `stopped`, or `unknown`. Owner and time/path fields are nullable when unavailable. Counts are nonnegative integers or null if unavailable. A stale heartbeat yields unknown, never proof that a process has stopped. The release's ownership mechanism defines and exposes its heartbeat staleness threshold. An explicit clean shutdown can record stopped. `getEngineStatus` returns this shape.
+`EngineObservation` is `{status, observedAt, ownerId, ownerEpoch, lastHeartbeatAt, lastReconciliationAt, activeAttemptCount, outgoingActiveAttemptCount, blockedRouteCount, inspectionExecutableFilePath}`. Status is `running`, `stopped`, or `unknown`. Owner and time/path fields are nullable when unavailable. Counts are nonnegative integers or null if unavailable. A stale heartbeat yields unknown, never proof that a process has stopped. The release's ownership mechanism defines and exposes its heartbeat staleness threshold. An explicit clean shutdown can record stopped. `getEngineStatus` returns this shape.
 
-`EngineStepResult` is `{reconciled, attemptsStarted, attemptsSettled, uncertainAttemptIds, remainingDue, nextEvaluationAt, stoppedReason, engineObservation}`. Reconciled is a boolean indicating whether the bounded pass finished. Attempt counts are nonnegative integers, uncertainAttemptIds is an array of admitted but unresolved IDs, and remainingDue is boolean or null if not fully evaluated. NextEvaluationAt is a nullable timestamp. StoppedReason is `idle`, `waiting`, `attemptLimit`, or `budget`. Waiting means work is retained but nothing is admissible now. Step does not wait for future due/cooldown times, and a clean step release does not create a new recovery floor. Its default budget is 60000 ms unless explicitly overridden. A step admits no action unless its full action deadline plus 1000 ms fits the remaining budget. If the budget nevertheless expires, cancel outstanding invocation work and preserve admitted uncertain records. If even result persistence cannot be established, return a top-level unknown error with available attempt IDs. Neither a timeout nor cancellation implies rollback.
+`EngineStepResult` is `{reconciled, attemptsStarted, attemptsSettled, outgoingAttemptsStarted, outgoingAttemptsSettled, uncertainAttemptIds, remainingDue, nextEvaluationAt, stoppedReason, engineObservation}`. Reconciled is a boolean indicating whether the bounded pass finished. Attempt counts are nonnegative integers covering both lanes. Outgoing counts identify their outgoing subset. `uncertainAttemptIds` identifies admitted but unresolved attempts from either lane, and remainingDue is boolean or null if not fully evaluated. NextEvaluationAt is a nullable timestamp. StoppedReason is `idle`, `waiting`, `attemptLimit`, or `budget`. Waiting means work is retained but nothing is admissible now. Step does not wait for future due/cooldown times, and a clean step release does not create a new recovery floor. Its default budget is 60000 ms unless explicitly overridden. A step admits no action unless its full action deadline plus 1000 ms fits the remaining budget. If the budget nevertheless expires, cancel outstanding invocation work and preserve admitted uncertain records. If even result persistence cannot be established, return a top-level unknown error with available attempt IDs. Neither a timeout nor cancellation implies rollback.
+
+
+### 3.5 Outbox, transport, and offline adoption
+
+| Operation | CLI | Input and result |
+| --- | --- | --- |
+| `listOutgoingMessages` | `outbox list` | `{inboxId, destination?:{instanceId,inboxId}, outcome?, dispatchState?, limit?, cursor?}`. Returns a metadata page, including completed history. |
+| `getOutgoingMessage` | `outbox get` | `{inboxId,messageId}`. Returns `{metadata,contentAvailable,body}`. Pruned content has false and null. |
+| `cancelOutgoingMessage` | `outbox cancel` | `{requestId,inboxId,messageId,expectedRevision?}`. Returns an ordinary mutation receipt. Cancellation is irreversible and does not retract in-flight effects. |
+| `pruneOutgoingMessage` | `outbox prune` | Same input fields as cancellation. Removes eligible retained sender content, preserving correctness facts. |
+| `configurePeer` | `peer configure` | `{requestId,instanceId,recoveryGeneration,endpointUrl,credentialFilePath,expectedRevision?}`. Returns a receipt. URLs use HTTPS except literal loopback HTTP. |
+| `getPeer` | `peer get` | `{instanceId}`. Returns `{configured,peer}` without credential contents. |
+| `serveTransport` | `transport serve` | `{port,host?,authorizedOrigins:[{instanceId,credentialFilePath}],tls?:{keyFilePath,certificateFilePath}}`. Default host is `127.0.0.1`. CLI lifecycle emits started/stopped envelopes. Core `startTransportServer(context,input,options)` and its `serveTransport` alias return started/stop/completion handles. The bounded `execute` dispatcher refuses lifecycle operations. |
+| `migrateInstance` | `instance migrate` | `{sourceManifestFilePath,targetManifestFilePath,targetDatabaseFilePath}`. Offline schema 1 to 2 adoption into new files. |
+| `restoreInstance` | `instance restore` | Same path input. Schema 2 backup becomes a quarantined copy with a new recovery generation. |
+
+Offline adoption operations bypass ambient instance selection. They never overwrite the source or existing target artifacts. Both return `{instance,sourceSchemaVersion,targetManifestFilePath,targetDatabaseFilePath,legacySendCount,quarantined}`. Stop source writers first. There is no automatic live migration or quarantine-clearing control.
+
+`sendMessage` accepts exactly one of local `recipientInboxIds` or qualified `recipientAddresses`. Likewise, an explicit reply uses local `replyInboxId` or qualified `replyAddress`. Correlation may add `inReplyToOriginInstanceId`. An omitted origin resolves locally. Recipient get/control/status operations and attempt message filtering accept `originInstanceId` to disambiguate the selected message IDs. A selected set is scoped to one origin. List metadata can include multiple origins. `resolveReply` returns qualified recipients and correlation.
+
+CLI `--to` and `--reply-to` accept `instance/inbox` or local shorthand. `--origin-instance` scopes recipient selections. `--in-reply-to-origin` qualifies correlation. Outbox `--destination`, `--outcome`, and `--dispatch-state` express filters. Complete JSON input exposes the same capabilities without lossy string assembly.
+
+`getSendStatus` remains a body-free local query by message ID. It does not dispatch. New outgoing metadata includes sender/recipient/reply addresses, correlation, body size, per-recipient outcomes, scheduling, revision, cancellation, and content availability. Legacy records with unknowable owner/content are discoverable by known-ID status, not fabricated as sender history.
+
+Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttemptsSettled`. Its overall attempt budget is shared fairly between notification and outgoing lanes, while each lane keeps its own concurrency limits. Engine busy diagnostics preserve structured ownership reasons and original storage errors as specified in the outgoing contract.
 
 ## 4. Route, status, and delivery shapes
 
@@ -207,11 +235,11 @@ Run and step coordinate through the same scheduler ownership protocol. Invoking 
 - Route configured/enabled/blocked state, redacted effective configuration, and engine observation.
 - Counts of retained unread inbox items, eligible items, and currently due items. Counts can be `null` with `countsComplete=false` when a bounded scan has not completed. Never substitute zero for unavailable data.
 - `gateReasons`, `nextEvaluationAt`, `retryNotBefore`, and active attempt details when any.
-- If message IDs were selected, one `MessageNotificationStatus` per ID: `{messageId, retained, readState, placement, configuredMode, effectiveMode, eligible, dueAt, gateReasons, generation, repeatStage}`. Missing/unknown items have explicit status instead of being silently omitted.
+- If message IDs were selected, one `MessageNotificationStatus` per ID: `{originInstanceId, messageId, retained, readState, placement, configuredMode, effectiveMode, eligible, dueAt, gateReasons, generation, repeatStage}`. Missing/unknown items have explicit status instead of being silently omitted.
 
 The exact top-level shape is `{inboxId, evaluatedAt, configuredMode, effectiveMode, focus, route, engineObservation, counts, countsComplete, gateReasons, nextEvaluationAt, retryNotBefore, activeAttempt, messages}`. Route is the redacted Route or null. Counts is `{unreadInbox, eligible, due}`, each nonnegative integer or null. Messages is null if no selection was requested, otherwise the selected status array. ActiveAttempt and time fields are nullable. A non-retained selected status has readState, placement, mode, dueAt, generation, and repeatStage null, eligible=false, and a deleted or notFound reason. Generation is a decimal string when present. RepeatStage is a nonnegative integer. EffectiveMode is active or suppressed/postponed with the current deadline. Inbox and selected-item modes are shown independently.
 
-Gate reasons are `deleted`, `notFound`, `read`, `archived`, `messageSuppressed`, `messagePostponed`, `inboxSuppressed`, `inboxPostponed`, `focused`, `routeAbsent`, `routeDisabled`, `routeBlocked`, `notDue`, `cooldown`, `attemptActive`, and `engineUnavailable`. Eligibility is the item/control/focus predicate, so route/scheduling reasons may be present while `eligible=true`.
+Gate reasons are `deleted`, `notFound`, `read`, `archived`, `messageSuppressed`, `messagePostponed`, `inboxSuppressed`, `inboxPostponed`, `focused`, `routeAbsent`, `routeDisabled`, `routeBlocked`, `notDue`, `cooldown`, `attemptActive`, `recoveryBlocked`, and `engineUnavailable`. A restored instance reports `recoveryBlocked` and no next evaluation time. Quarantine prevents notification admission and invocation without changing item eligibility, repeat progress, or retained attempt history. Eligibility is the item/control/focus predicate, so route/scheduling reasons may be present while `eligible=true`.
 
 ### 4.2 Notice payload
 
@@ -267,7 +295,7 @@ Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`
 | `REVISION_CONFLICT` | Conditional mutation made no effect. Inspect current state and use a new request identity for a deliberate new command. |
 | `CURSOR_INVALID` | Restart a scan with explicit filters. Do not silently reset position. |
 | `ROUTE_NOT_CONFIGURED`, `CONFIG_INVALID`, `ACTION_BLOCKED` | Fix route/configuration through public commands. Messages remain retained. |
-| `ENGINE_BUSY` | Another owner prevents execution. Inspect status or stop/recover that owner through documented lifecycle. |
+| `ENGINE_BUSY` | Ownership observation prevents execution. Structured reason distinguishes an active competitor, expired own lease, changed owner/epoch, or missing valid lease. Inspect the observation and use ordinary acquisition, never force ownership. |
 | `STORAGE_UNAVAILABLE`, `STORAGE_FULL`, `DEADLINE_EXCEEDED` | Retry with the same identity after inspecting outcome evidence. Timeout/full storage alone is not proof that earlier effects did not commit. |
 | `INTERNAL_ERROR` | Preserve identity, inspect status, and report diagnostics. Do not automatically manufacture a new send. |
 
@@ -285,7 +313,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | --- | --- |
 | Context | `--instance`, `--inbox`, `--config`, `--format json|text`, `--deadline-ms`. |
 | Identities | `--message-id`, `--request-id`, `--inbox-id` for explicit creation. |
-| Sending | Repeatable `--to`, `--from` or `--no-sender`, `--reply-to`, `--in-reply-to`, `--quiet`, `--bypass-focus`. |
+| Sending | Repeatable `--to`, `--from`, `--reply-to`, `--in-reply-to`, `--quiet`, `--bypass-focus`. |
 | Body | Exactly one of `--text`, `--text-file`, `--body-json`, `--body-file`. A file value `-` reads stdin. |
 | Listing | `--read-state any\|unread\|read`, `--placement inbox\|archived\|any`, optional `--notice-id` for message listing, optional singular `--message-id` for attempt history, `--limit`, `--cursor`, and `--pages <count\|all>`. |
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
@@ -295,9 +323,9 @@ The CLI MUST also provide ordinary flags for common agent operations:
 
 Do not mix operation fields supplied by JSON input with operation-specific convenience flags. That ambiguity is `INVALID_INPUT`. Global context/format flags may accompany JSON input. An inbox in JSON must agree with an explicit `--inbox` if both are supplied. Otherwise explicit operation input outranks default inbox resolution. Fixed-value aliases reject contradictory JSON values: for example, route enable with enabled=false or mark-read with readState=unread is invalid. The engine inspection-executable default is a documented CLI execution-context default and can accompany JSON input when omitted there, but an explicit contradictory override fails. Help MUST explain these rules and show lossless file/stdin input.
 
-Caller-known IDs are required before mutating dispatch. The CLI MUST NOT silently generate an ID only after beginning a send. `id generate` supports preparation, and wrappers may offer a documented prepare operation later. Automatic IDs are not required for version one. A text-file body is encoded as a JSON string exactly, including its trailing newline. JSON body files use value semantics and the canonicalization rules.
+Caller-known IDs are required before mutating dispatch. The CLI MUST NOT silently generate an ID only after beginning a send. `id generate` supports preparation, and wrappers may offer a documented prepare operation later. Automatic IDs are not part of this contract. A text-file body is encoded as a JSON string exactly, including its trailing newline. JSON body files use value semantics and the canonicalization rules.
 
-`inbox list`, `message list`, and `notification attempts` accept `--pages <count|all>` to invoke the core traversal helper. The value MUST be a positive safe integer or the literal `all`. A numeric count maps to the SDK's `maxPages`; `all` omits that cap. Omission preserves the ordinary one-page call. This is an adapter control and MAY accompany `--input`; it MUST NOT enter operation JSON. Other commands reject this flag.
+`inbox list`, `message list`, `outbox list`, and `notification attempts` accept `--pages <count|all>` to invoke the core traversal helper. The value MUST be a positive safe integer or the literal `all`. A numeric count maps to the SDK's `maxPages`; `all` omits that cap. Omission preserves the ordinary one-page call. This is an adapter control and MAY accompany `--input`; it MUST NOT enter operation JSON. Other commands reject this flag.
 
 Traversal streams one existing envelope per page as newline-delimited JSON, or renders each page separately in text mode. Empty pages and terminal empty pages remain visible. The CLI MUST wait for output acceptance before requesting another page and stop further reads on output failure. A failed page uses the existing error exit mapping. An intentional page cap exits zero but retains a non-null continuation cursor when incomplete. Consumers MUST check both success and the cursor to determine completion. Default single-page commands, per-page limits, and per-call deadlines are unchanged.
 
@@ -305,9 +333,9 @@ Traversal streams one existing envelope per page as newline-delimited JSON, or r
 
 `--config` or `AGENT_INBOX_CONFIG` selects a client JSON file. There is no automatic search. Its closed shape is `{version:1, instanceManifestFilePath?, defaultInboxId?, format?, deadlineMs?}`. Paths are absolute. Missing explicit files fail. No client configuration means built-in formatting/deadline defaults and no implicit instance.
 
-For each selector/setting: explicit CLI value, then its named environment variable, then selected client configuration, then built-in default. Supported environment variables are `AGENT_INBOX_INSTANCE`, `AGENT_INBOX_INBOX`, `AGENT_INBOX_CONFIG`, `AGENT_INBOX_FORMAT`, and `AGENT_INBOX_DEADLINE_MS`. A malformed higher-precedence value errors rather than falling back. Client deadlines are not durable instance policy: ordinary calls default to 30000 ms and allow 100-300000 ms. Engine step defaults to 60000 ms and allows 100-600000 ms so the maximum action deadline plus settlement time fits. Validation uses the selected operation's range. Engine run has no bounded call deadline and rejects an explicit `--deadline-ms`; inherited deadline defaults do not terminate it.
+For each selector/setting: explicit CLI value, then its named environment variable, then selected client configuration, then built-in default. Supported environment variables are `AGENT_INBOX_INSTANCE`, `AGENT_INBOX_INBOX`, `AGENT_INBOX_CONFIG`, `AGENT_INBOX_FORMAT`, and `AGENT_INBOX_DEADLINE_MS`. A malformed higher-precedence value errors rather than falling back. Client deadlines are not durable instance policy: ordinary calls default to 30000 ms and allow 100-300000 ms. Engine step defaults to 60000 ms and allows 100-600000 ms so the maximum action deadline plus settlement time fits. Validation uses the selected operation's range. Engine run and transport serve have no bounded call deadline and reject an explicit `--deadline-ms`. Inherited deadline defaults do not terminate either lifecycle.
 
-`context resolve` exposes chosen sources and normalized selectors without exposing credentials. For send, `--from` overrides the default sender, and `--no-sender` deliberately produces a null sender. Both together are invalid. Explicit null sender in JSON also suppresses fallback. In the core, absent sender is null. The client resolves the default only for the convenience CLI path, or when a programmatic caller explicitly requests client-context resolution.
+`context resolve` exposes chosen sources and normalized selectors without exposing credentials. For send, `--from` overrides the selected default sender. Omitted sender uses that same default in both convenience and complete JSON input. Explicit null and `--no-sender` are rejected. The resolved sender must exist. The core uses only explicit input/context and does not resolve environment variables itself.
 
 ### 6.3 Output and exit status
 
@@ -321,7 +349,7 @@ Default CLI output is JSON for both terminals and pipes. `--format text` is an o
 | `4` | Unresolved or uncertain operation outcome. Inspect structured evidence and retain identity. |
 | `5` | Operational failure known to prevent new effect, such as an engine ownership conflict or unavailable storage before dispatch. |
 
-The structured result is authoritative, including per-recipient statuses. `overall=unresolved` always exits 4 even if some destinations accepted. A completed unsuccessful mutation's error remains available through its request ID. Failure to write stdout after a commit must not roll back or imply the operation failed. Caller recovery uses identity.
+The structured result is authoritative, including outgoing commitment, dispatch, and per-recipient acceptance. Nonzero send exit does not cancel committed delivery or justify a fresh-ID resend. `overall=unresolved` always exits 4 even if some destinations accepted. A completed unsuccessful mutation's error remains available through its request ID. Failure to write stdout after a commit must not roll back or imply the operation failed. Caller recovery uses identity.
 
 `engine run` is long-running. In JSON mode it writes an initial engine-start observation and final stop result as newline-delimited envelopes with `operation=runEngine`, `requestId=null`, and `replayed=false`. Successful data is `{event:"started", engineObservation}` or `{event:"stopped", engineObservation, reason, uncertainAttemptIds}`. Stop reason is `requested`, `signal`, or `failure`. A failure follows the common envelope: ok=false, data=null, and the stopped observation is carried in error.details. Ordinary diagnostics go to stderr. A signal may prevent a final envelope, so durability cannot depend on it. Graceful requested stop exits zero, startup refusal follows ordinary error codes, and forced termination follows platform signal conventions.
 
@@ -342,6 +370,14 @@ Instance `settings` has these defaults. Route overrides accept only the `schedul
 | `limits.selectionCount` | 1000 | Integer 1-10000. |
 | `limits.pageSize` | 100 | Integer 1 through `pageSizeMax`. |
 | `limits.pageSizeMax` | 1000 | Integer 1-10000. |
+| `limits.retainedBodyBytes` | 268435456 | Integer 1-1099511627776, unique retained body bytes. |
+| `limits.messageIdentityCount` | 100000 | Integer 1-10000000, qualified identity facts. |
+| `delivery.parallelAttempts` | 8 | Integer 1-256. |
+| `delivery.attemptDeadlineMs` | 30000 | Integer 100-300000. |
+| `delivery.retryBaseMs` | 1000 | Integer 100-3600000. |
+| `delivery.retryMaximumMs` | 300000 | Integer 100-86400000, at least base delay. |
+| `delivery.jitterMinimumRatio` | 0.8 | Number 0.1-1. |
+| `delivery.blockedCheckMs` | 60000 | Integer 1000-3600000. |
 | `schedule.eventTargetMs` | 1000 | Integer 1-60000, evaluation target only. |
 | `schedule.reconcileIntervalMs` | 5000 | Integer 100-300000. |
 | `schedule.minimumIntervalMs` | 5000 | Integer 100-3600000. |

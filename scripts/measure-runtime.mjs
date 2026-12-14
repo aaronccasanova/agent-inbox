@@ -20,7 +20,7 @@ async function measureRuntime() {
   if (!path.isAbsolute(outputFilePath)) throw new Error("Measurement output path must be absolute.");
 
   const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-measure-"));
-  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json") };
+  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultInboxId: "participant-0" };
   const noticeFilePath = path.join(tempDirPath, "notices.jsonl");
   const actionFilePath = path.join(tempDirPath, "record-notice.mjs");
   const startedAt = new Date().toISOString();
@@ -142,7 +142,7 @@ async function measureRuntime() {
       elapsedMs: round(performanceHooks.performance.now() - receiptGrowthStarted),
       before: receiptGrowthBefore,
       after: receiptGrowthAfter,
-      logicalStateGrowthBytes: receiptGrowthAfter.logicalStateBytes - receiptGrowthBefore.logicalStateBytes,
+      logicalMetadataGrowthBytes: receiptGrowthAfter.logicalMetadataBytes - receiptGrowthBefore.logicalMetadataBytes,
       dataFileGrowthBytes: receiptGrowthAfter.dataFileBytes - receiptGrowthBefore.dataFileBytes,
       note: "This bounded accelerated sample measures intentionally retained request receipts. It is not a days-long soak or a retention-capacity guarantee.",
     };
@@ -211,7 +211,7 @@ async function measureRuntime() {
       restart,
       finalStorage: measureStorage(context, tempDirPath),
       sampledPeakRssBytes: sampledMemory.peakRssBytes,
-      limitations: ["One local machine and bounded synthetic workload; background development activity was not controlled.", "Timing overrides differ from product defaults and are reported explicitly.", "Sampled RSS is this process only and does not include child command memory.", "No power-loss simulation, remote filesystem, live model, terminal injection, or production throughput claim.", "The state-snapshot adapter rewrites serialized instance state per transaction; retained history increases transaction cost and storage use."],
+      limitations: ["One local machine and bounded synthetic workload; background development activity was not controlled.", "Timing overrides differ from product defaults and are reported explicitly.", "Sampled RSS is this process only and does not include child command memory.", "No power-loss simulation, remote filesystem, live model, terminal injection, or production throughput claim.", "The adapter materializes retained metadata and writes changed records. Bodies are stored separately. Retained metadata still increases transaction cost and storage use."],
     };
 
     fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });
@@ -244,7 +244,7 @@ function measureStorage(context, tempDirPath) {
   const store = core.openStore(context, { readOnly: true });
 
   try {
-    const metadata = store.read((state) => ({ logicalStateBytes: Buffer.byteLength(JSON.stringify(state)), inboxes: Object.keys(state.inboxes).length, retainedMessages: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => !message.deleted).length, deletionFacts: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => message.deleted).length, sendIntents: Object.keys(state.sends).length, mutationReceipts: Object.keys(state.mutations).length, detailedAttempts: Object.keys(state.attempts).length }));
+    const metadata = store.read((state) => ({ logicalMetadataBytes: Buffer.byteLength(JSON.stringify(state)), retainedUniqueBodyBytes: state.bodyBytesTotal, inboxes: Object.keys(state.inboxes).length, retainedMessages: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => !message.deleted).length, deletionFacts: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => message.deleted).length, sendIntents: Object.keys(state.sends).length, mutationReceipts: Object.keys(state.mutations).length, detailedAttempts: Object.keys(state.attempts).length }));
     const dataFileNames = fs.readdirSync(tempDirPath).filter((fileName) => fileName.startsWith("inbox.sqlite") || fileName === "instance.json");
 
     return { ...metadata, dataFileBytes: dataFileNames.reduce((total, fileName) => total + fs.statSync(path.join(tempDirPath, fileName)).size, 0), dataFiles: dataFileNames.length };

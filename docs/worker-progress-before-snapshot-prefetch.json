@@ -1,0 +1,319 @@
+{
+  "measuredAt": "2026-12-14T04:42:04.797Z",
+  "sourceCommit": "47d2dc90bd5db3a3d2da300b110d3ee9f7210a4e",
+  "sourceDigest": "59cd6d70c51d36c560457ab38e7c752a603fceb02cbb391f1391b62375e312a1",
+  "harnessDigest": "fb7236ab4252c345c9d4672828205de62a2819fab8b64414a92287f68f2cb7d6",
+  "workingTreeDirty": false,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "osRelease": "25.6.0",
+    "cpu": "Apple M1 Max",
+    "node": "v22.23.2",
+    "sqlite": "3.51.3"
+  },
+  "workload": {
+    "historyCount": 10000,
+    "bodyBytes": 1024,
+    "pendingCommitments": 16,
+    "clientOperationCount": 60,
+    "workloadDeadlineMs": 60000,
+    "settings": "defaults",
+    "clock": "real",
+    "engineStarts": 1
+  },
+  "heartbeatObservations": [
+    {
+      "elapsedMs": 1004.8204170000026,
+      "observedAt": "2026-12-14T04:42:44.173Z",
+      "ownerId": "71651736-db1a-4e63-a088-b143c0f0011b",
+      "ownerEpoch": "1",
+      "lastHeartbeatAt": "2026-12-14T04:42:44.065Z",
+      "leaseUntil": "2026-12-14T04:42:54.065Z",
+      "settledCount": 0
+    }
+  ],
+  "workCompletedAtMs": null,
+  "failures": [
+    "The sole default foreground engine must stop cleanly on request.",
+    "All clients and all 16 settlements must complete before the workload observation deadline.",
+    "All 16 original commitments must settle before stopping the worker.",
+    "Every sender receipt must match the retained recipient copy with no active claim.",
+    "One owner epoch must finish without replacement or restart.",
+    "At least two heartbeat observations must belong to the same foreground owner and epoch.",
+    "The observed owner must renew its unexpired lease after acquisition."
+  ],
+  "seed": {
+    "retainedHistoryCount": 10000,
+    "acceptedHistoryCount": 10000,
+    "retainedBodyCount": 10000,
+    "retainedBodyBytes": 10240000,
+    "everyBodySizeMatches": true,
+    "elapsedMs": 36050.584833
+  },
+  "sender": {
+    "kind": "sender",
+    "code": 0,
+    "signal": null,
+    "diagnostic": "",
+    "result": {
+      "committed": 16
+    }
+  },
+  "before": {
+    "engine": {
+      "ownerId": null,
+      "ownerEpoch": "0",
+      "leaseUntil": null,
+      "lastHeartbeatAt": null,
+      "status": "stopped"
+    },
+    "settledCount": 0,
+    "unresolvedCount": 16,
+    "attemptCount": 0
+  },
+  "beforeStop": {
+    "engine": {
+      "ownerId": "71651736-db1a-4e63-a088-b143c0f0011b",
+      "ownerEpoch": "1",
+      "leaseUntil": "2026-12-14T04:42:54.065Z",
+      "lastHeartbeatAt": "2026-12-14T04:42:44.065Z",
+      "status": "running"
+    },
+    "settledCount": 0,
+    "unresolvedCount": 16,
+    "attemptCount": 0
+  },
+  "engine": {
+    "kind": "engine",
+    "code": 0,
+    "signal": null,
+    "diagnostic": "",
+    "result": {
+      "started": {
+        "status": "running",
+        "observedAt": "2026-12-14T04:42:44.286Z",
+        "ownerId": "71651736-db1a-4e63-a088-b143c0f0011b",
+        "ownerEpoch": "1",
+        "lastHeartbeatAt": "2026-12-14T04:42:44.065Z",
+        "lastReconciliationAt": null,
+        "activeAttemptCount": 0,
+        "outgoingActiveAttemptCount": 0,
+        "blockedRouteCount": 0,
+        "heartbeatStaleAfterMs": 10000,
+        "clockAnomalyCount": 0,
+        "lastClockAnomalyAt": null
+      },
+      "completion": {
+        "version": 2,
+        "operation": "runEngine",
+        "instanceId": "worker-progress",
+        "requestId": null,
+        "ok": false,
+        "data": null,
+        "error": {
+          "code": "STORAGE_UNAVAILABLE",
+          "message": "Durable storage is unavailable. Preserve the original request identity.",
+          "retryable": true,
+          "outcome": "noEffect",
+          "details": {
+            "storageCode": "ERR_SQLITE_ERROR",
+            "sqliteCode": 5,
+            "attemptIds": [],
+            "causeCode": "STORAGE_UNAVAILABLE"
+          }
+        },
+        "replayed": false
+      }
+    }
+  },
+  "clients": [
+    {
+      "kind": "send",
+      "code": 0,
+      "signal": null,
+      "diagnostic": "",
+      "result": {
+        "completed": 60
+      }
+    },
+    {
+      "kind": "readState",
+      "code": 0,
+      "signal": null,
+      "diagnostic": "",
+      "result": {
+        "completed": 60
+      }
+    },
+    {
+      "kind": "page",
+      "code": 0,
+      "signal": null,
+      "diagnostic": "",
+      "result": {
+        "completed": 60
+      }
+    }
+  ],
+  "elapsedMs": 17109.161959000005,
+  "after": {
+    "engine": {
+      "ownerId": "71651736-db1a-4e63-a088-b143c0f0011b",
+      "ownerEpoch": "1",
+      "leaseUntil": "2026-12-14T04:42:54.065Z",
+      "lastHeartbeatAt": "2026-12-14T04:42:44.065Z",
+      "status": "running"
+    },
+    "settledCount": 0,
+    "unresolvedCount": 16,
+    "attemptCount": 0
+  },
+  "receipts": [
+    {
+      "messageId": "pending-0",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-1",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-2",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-3",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-4",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-5",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-6",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-7",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-8",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-9",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-10",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-11",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-12",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-13",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-14",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    },
+    {
+      "messageId": "pending-15",
+      "status": "unresolved",
+      "evidence": "notAccepted",
+      "attemptId": null,
+      "attemptCount": 0,
+      "receiptMatchesCopy": false,
+      "bodyMatches": false
+    }
+  ],
+  "sourceDigestAfter": "59cd6d70c51d36c560457ab38e7c752a603fceb02cbb391f1391b62375e312a1"
+}

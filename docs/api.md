@@ -16,15 +16,16 @@ if (!result.ok) {
 }
 ```
 
-`execute(operation, input, context)` returns the versioned result envelope for every bounded operation. All 30 operation names and their closed request schemas are available through `execute('getSchema', {})`, along with minimum result schemas and the storage options schema. Retrieve a single operation with `{operation:'sendMessage'}`. Unknown request fields fail. Compatible outputs may contain additional fields.
+`execute(operation, input, context)` returns the version-2 result envelope for every bounded operation. All operation names and their closed request schemas are available through `execute('getSchema', {})`, along with minimum result schemas and the storage options schema. Retrieve a single operation with `{operation:'sendMessage'}`. Unknown request fields fail. Compatible outputs may contain additional fields.
 
-Named instance methods have the same `(context, input)` signature and return the same envelope, for example `sendMessage(context, input)` or `getInbox(context, input)`. `createInstance(input)`, `generateId()`, `getVersion()`, `getSchema(input)`, and `resolveContext(selectors)` are context-free. Use the documented schemas for the complete inventory. The raw synchronous client helpers `getSchemaDocument(input)` and `resolveClientContext(selectors, options)` return only their data shapes and are intended for client construction.
+Named instance methods have the same `(context, input)` signature and return the same envelope, for example `sendMessage(context, input)` or `getInbox(context, input)`. `createInstance(input)`, `migrateInstance(input)`, `restoreInstance(input)`, `generateId()`, `getVersion()`, `getSchema(input)`, and `resolveContext(selectors)` are context-free. Use the documented schemas for the complete inventory. The raw synchronous client helpers `getSchemaDocument(input)` and `resolveClientContext(selectors, options)` return only their data shapes and are intended for client construction.
 
-The core never reads environment variables to infer sender identity. The client resolver is explicit. In complete JSON input, omitted sender is null. Generate an ID first and retain the entire send/control input through uncertain outcomes. Read `error.outcome`, not only `ok`. A send with `ok:true` can have rejected or unresolved recipients.
+The core never reads environment variables to infer sender identity. The client resolver is explicit. A send requires `senderInboxId` or `context.defaultInboxId`, and that inbox must exist in the originating instance. An explicit null sender is invalid. Both complete JSON and convenience CLI input apply the selected default when the sender is omitted. Generate an ID first and retain the entire send/control input through uncertain outcomes. Read `error.outcome`, not only `ok`. A send with `ok:true` can have rejected or unresolved recipients.
 
 ```js
 const result = await execute('sendMessage', {
   messageId: 'review-1',
+  senderInboxId: 'researcher',
   recipientInboxIds: ['reviewer'],
   body: { subject: 'Review requested', change: 'Example change' },
 }, context);
@@ -34,7 +35,7 @@ Plain text is a JSON string. Bodies are opaque data. `parseJson` detects duplica
 
 ## Traverse pages lazily
 
-`iteratePages(operation, input, context, options)` is an async iterator over the existing result envelopes for `listInboxes`, `listMessages`, and `listNotificationAttempts`. It calls the same bounded operations used by `execute`. It is a client helper, not another operation in the schema inventory.
+`iteratePages(operation, input, context, options)` is an async iterator over the existing result envelopes for `listInboxes`, `listMessages`, `listNotificationAttempts`, and `listOutgoingMessages`. It calls the same bounded operations used by `execute`. It is a client helper, not another operation in the schema inventory.
 
 ```js
 import { iteratePages } from './packages/core/dist/index.mjs';
@@ -106,4 +107,70 @@ const stoppedResult = await handle.completion;
 
 Use `stepEngine(context, input)` or `execute('stepEngine', input, context)` for bounded work. Its default budget is 60 seconds. Ordinary calls default to 30 seconds. Set `context.deadlineMs` explicitly when needed. A step never waits for a future due time and never admits an action unless its full deadline plus one second for settlement fits. Startup requires a usable absolute inspection executable. The engine never creates inboxes or enables routes.
 
-The generic command action is the shipped integration boundary. Internal clock, jitter, delivery, persistence-fault, and recipient-availability hooks support deterministic conformance tests. They are not alternate public notification policy or an advertised remote storage implementation.
+The engine processes outgoing responsibility independently of notification controls. A disabled notification route does not stop outgoing delivery. Internal clock, jitter, delivery, persistence-fault, and recipient-availability hooks support deterministic conformance tests; applications use the shipped transport and public operations.
+
+
+## Outgoing responsibility and qualified identities
+
+Every successful send record retains its complete immutable intent before dispatch can be attempted. `data.outgoingRecorded` records that commitment. It is separate from `data.overall` and each recipient's `status`. Inspect all recipients: `accepted` and `rejected` are terminal, while `unresolved` means acceptance has not been established. Dispatch state (`scheduled`, `inFlight`, `blocked`, `cancelled`, or `complete`) describes the originating instance's remaining work, not proof of delivery.
+
+Use `recipientAddresses: [{instanceId, inboxId}]` for cross-instance delivery. `recipientInboxIds` remains a local shorthand; supply one recipient form, not both. The sender always belongs to the originating instance. Use `replyAddress` for a qualified reply destination or `replyInboxId` for a local one. A reply reference consists of `inReplyToMessageId` and, for a different origin, `inReplyToOriginInstanceId`.
+
+Recipient message identity is `(originInstanceId, messageId)`. Point retrieval, selected controls, notification status, and attempt filters accept an optional `originInstanceId`; omission selects the local origin. Message listing without an origin filter includes all origins. Message-scoped notification mode puts `originInstanceId` inside `scope`.
+
+```js
+const pending = await execute('sendMessage', {
+  messageId: 'remote-review-1',
+  senderInboxId: 'researcher',
+  recipientAddresses: [{ instanceId: 'review-host', inboxId: 'reviewer' }],
+  body: { subject: 'Review requested' },
+}, context);
+
+const history = await execute('listOutgoingMessages', {
+  inboxId: 'researcher',
+  dispatchState: 'blocked',
+  limit: 100,
+}, context);
+
+const retained = await execute('getOutgoingMessage', {
+  inboxId: 'researcher',
+  messageId: 'remote-review-1',
+}, context);
+```
+
+Outgoing lists are metadata-only and support `destination`, `outcome`, and `dispatchState` filters. Full retrieval returns `{metadata, contentAvailable, body}`. `getSendStatus`, all outgoing queries, and recipient queries are read-only: polling does not dispatch or retry. After a lost response, inspect the original identity or repeat the exact send. Never substitute a new ID to recover the old operation. An interrupted process can leave committed work for the next engine process.
+
+`cancelOutgoingMessage` and `pruneOutgoingMessage` take `{requestId, inboxId, messageId, expectedRevision?}` and return normal mutation receipts. Cancellation irreversibly stops future dispatch. It cannot recall an accepted recipient copy or prove that an in-flight attempt was not accepted. Reconciliation can still establish its terminal outcome. Pruning removes full outgoing content only when dispatch/reconciliation no longer needs it. Cancelled work can be pruned while acceptance is unresolved because subsequent reconciliation uses receipt identity rather than the body. Minimal identity, intent fingerprint, outcomes, and cancellation evidence remain, so retrying cannot resurrect pruned content or resume cancelled work. Recipient copies are independent.
+
+## Configure peers and serve transport
+
+Configure an explicitly pinned destination using `configurePeer` with `{requestId, instanceId, recoveryGeneration, endpointUrl, credentialFilePath, expectedRevision?}`. `getPeer` takes `{instanceId}`. Routing and credentials can change independently of the immutable message addresses. Credential contents must be 32-4096 printable ASCII characters without spaces after surrounding whitespace is trimmed. They are read from files and excluded from public results. The server loads inbound credentials at startup; restart it after rotating those files. Outbound requests read the configured credential file for each request. Obtain the intended instance identity and generation through your trusted setup process; the client never silently adopts a discovered generation.
+
+```js
+import { startTransportServer } from './packages/core/dist/index.mjs';
+
+const server = await startTransportServer(context, {
+  host: '127.0.0.1',
+  port: 8080,
+  authorizedOrigins: [{
+    instanceId: 'research-host',
+    credentialFilePath: '/absolute/private/research-host.credential',
+  }],
+});
+
+console.log(server.started);
+await server.stop();
+await server.completion;
+```
+
+`startTransportServer` provides an explicit foreground lifecycle, and `serveTransport` is its named alias and operation/schema name. Startup refusal rejects with `InboxError`. The handle exposes `started: {endpointUrl, instanceId, recoveryGeneration}`, `stop(reason?)`, and a completion promise resolving to `{event: "stopped", reason}`. The CLI wraps these observations in version-2 result envelopes. `execute("serveTransport", ...)` returns guidance to use the lifecycle handle. Literal loopback addresses may use HTTP; other addresses require TLS using `{keyFilePath, certificateFilePath}`. HTTPS clients use normal Node.js certificate and hostname verification; configure a trusted private CA through `NODE_EXTRA_CA_CERTS` in the sender process when needed. Transport protocol version 1 authenticates the origin and binds each request to its intended destination identity and recovery generation. Receiver acceptance is committed before acknowledgement. A lost response is reconciled against retained acceptance evidence, including after a recipient copy is deleted.
+
+The transport server receives messages; the sender's engine advances outgoing work. Applications may supervise either foreground process. Starting either process does not install a service, create an inbox, enable a notification route, or activate an agent UI.
+
+## Offline migration and declared restoration
+
+`migrateInstance` and `restoreInstance` take `{sourceManifestFilePath, targetManifestFilePath, targetDatabaseFilePath}` with absolute paths. `migrateInstance` requires a schema-1 source; `restoreInstance` requires a schema-2 source. They create a new copy and require unused target paths outside the source instance artifacts; they do not rewrite the source. Stop processes using the source before copying. These operations inspect their source directly and do not require a selected current instance.
+
+Migration preserves legacy receipt/deduplication evidence without inventing missing sender ownership or reconstructing an outgoing body. Legacy content that was never retained is unavailable and is not eligible for automatic resend. Its historical status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`, and it has no invented outbox owner. Its identity remains reserved; retry returns `HISTORY_UNAVAILABLE`. Restoration rotates the recovery generation and quarantines unresolved outgoing work. It also refuses new outgoing commitments and new incoming acceptances. This release has no operation to clear that quarantine; the restored copy supports inspection and external reconciliation. Reconfiguring a peer is not an instruction to replay a restored outbox. This is a declared history discontinuity, not automatic detection of an undisclosed rollback. Reconcile uncertain responsibility before deliberately creating any new work.
+
+The API and storage schema use version 2. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.

@@ -23,7 +23,7 @@ agent-inbox inbox get --instance /absolute/path/to/instance.json --inbox researc
 
 For each field the order is explicit selector, its environment variable, selected configuration, then default. Environment names are `AGENT_INBOX_INSTANCE`, `AGENT_INBOX_INBOX`, `AGENT_INBOX_CONFIG`, `AGENT_INBOX_FORMAT`, and `AGENT_INBOX_DEADLINE_MS`. Invalid selected values fail rather than falling back. There is no implicit instance or inbox default. Set each agent's inbox deliberately when creating its environment. Child processes otherwise follow the environment inheritance chosen by their caller.
 
-`context resolve` is read-only. It reports selected values, their origins, diagnostics, and `valid`. Ordinary deadlines default to 30000 ms and allow 100-300000. `engine step` defaults to 60000 ms and allows 100-600000. `engine run` has no bounded client deadline and rejects an explicit deadline flag.
+`context resolve` is read-only. It reports selected values, their origins, diagnostics, and `valid`. Ordinary deadlines default to 30000 ms and allow 100-300000. `engine step` defaults to 60000 ms and allows 100-600000. `engine run` and `transport serve` have no bounded client deadline and rejects an explicit deadline flag.
 
 ## Prepare identity and input
 
@@ -54,7 +54,7 @@ agent-inbox schema get --operation sendMessage
 
 Do not mix JSON input with operation-specific flags. Context, output, and traversal flags may accompany JSON. If JSON supplies an inbox, an explicit `--inbox` must agree. An explicit JSON inbox takes precedence over an ambient default. Fixed aliases reject contradictions, such as `message mark-read` with JSON `readState:"unread"`.
 
-Convenience sends resolve their default sender from the selected inbox, unless `--from` or `--no-sender` is supplied. Complete JSON input never inserts that sender default. Omitted or null JSON sender means no sender. Recipients are always explicit.
+Both convenience sends and complete JSON input use the selected default inbox when the sender is omitted. Override it with `--from` or JSON `senderInboxId`. A sender is required and must exist in the originating instance. Explicit null and `--no-sender` are rejected. Recipients are always explicit. Use `--to inbox` for a local destination or `--to instance/inbox` for a qualified destination; repeat the flag for multiple recipients. JSON accepts either local `recipientInboxIds` or qualified `recipientAddresses`, not both.
 
 Text is opaque. Use exactly one body flag: `--text`, `--text-file`, `--body-json`, or `--body-file`. File flags accept `-` for stdin. Text files retain trailing newlines. JSON body files preserve value semantics and reject duplicate keys, invalid Unicode, and unsupported numbers. Encode precision-sensitive numbers as strings. The CLI never evaluates message text or shell syntax.
 
@@ -72,7 +72,7 @@ agent-inbox message mark-unread --request-id unread-001 --inbox coordinator --me
 agent-inbox message delete --request-id delete-001 --inbox coordinator --message-id update-001
 ```
 
-`message mark` and `message place` are canonical commands accepting `--read-state` and `--placement`. Their aliases set the same fields. Repeat `--message-id` to select multiple items for atomic mutations. Conditional revisions and other advanced fields use `--input`.
+`message mark` and `message place` are canonical commands accepting `--read-state` and `--placement`. Their aliases set the same fields. Add `--origin-instance` for a message originating in another instance; selected commands otherwise address the local origin. `message list` without that filter includes all origins. Repeat `--message-id` to select multiple items for atomic mutations. Conditional revisions and other advanced fields use `--input`.
 
 Listing returns metadata without bodies or previews, in acceptance order. Getting a body does not change read state, placement, or notification progress. Mark read explicitly when that declaration is appropriate. Read does not mean comprehension or completed work. Archive preserves read state and controls. Restore preserves them too. Delete permanently removes that recipient copy from public retrieval. Send retry records prevent an old retry from restoring a deleted copy.
 
@@ -80,7 +80,7 @@ Follow `nextCursor` until null, including when a filtered page is empty. A curso
 
 ### Traverse multiple pages
 
-Use `--pages <count|all>` on `inbox list`, `message list`, or `notification attempts` to follow cursors through the core SDK helper:
+Use `--pages <count|all>` on `inbox list`, `message list`, `notification attempts`, or `outbox list` to follow cursors through the core SDK helper:
 
 ```sh
 agent-inbox message list --inbox coordinator --read-state unread --limit 100 --pages all
@@ -94,7 +94,7 @@ JSON mode emits one existing result envelope per line, including empty pages. Te
 
 Without `--pages`, each invocation still returns one page. `--limit` remains the per-page candidate limit and `--deadline-ms` applies separately to each read. Traversal has no separate overall time limit. Use `--pages all` to traverse the captured bound, or stop the process when enough results have been received. Later arrivals require a new scan, and changing filters remain live at each page's observation point.
 
-Reply-route resolution does not send, mark read, or reply to all recipients. Prepare a new send with a new ID to the returned inbox and preserve the returned `inReplyToMessageId`.
+Reply-route resolution does not send, mark read, or reply to all recipients. Prepare a new send with a new ID to the returned qualified address and preserve its original message reference. Use `--reply-to instance/inbox` to set a qualified reply destination and `--in-reply-to-origin` with `--in-reply-to` when referring to another origin.
 
 ## Control notifications independently
 
@@ -169,17 +169,17 @@ Repair blocked configuration before retrying. Retry requests preserve controls a
 
 ## Recover outcomes
 
-Default CLI stdout is one result envelope for each bounded operation. `--pages` streams page envelopes, and `engine run` writes started and stopped envelopes. Check `version`, `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
+Default CLI stdout is one result envelope for each bounded operation. `--pages` streams page envelopes, and `engine run` and `transport serve` write started and stopped envelopes. Check `version` (currently 2), `ok`, and structured data/error fields. Unknown optional output fields can be ignored. Diagnostics stay on stderr.
 
 | Exit | Interpretation |
 | --- | --- |
-| 0 | Success, or a read-only observation of blocked/waiting state |
+| 0 | All send recipients accepted; otherwise successful operation or read-only observation |
 | 2 | Invalid input/configuration, missing resource, or a definite refusal |
-| 3 | Send with mixed terminal accepted/rejected destinations |
+| 3 | Send with terminal accepted/rejected destinations |
 | 4 | Unresolved or uncertain outcome |
 | 5 | Operational failure known to prevent new effects |
 
-For sends, inspect every recipient outcome. Accepted and rejected outcomes are terminal. Retry the exact send only to recover observations or progress unresolved recipients. A missing send status does not prove another in-flight call cannot commit. A lost stdout response does not undo a commit.
+For sends, inspect every recipient outcome. Accepted and rejected outcomes are terminal. A send commits its full outgoing responsibility before dispatch. `outgoingRecorded` is not acceptance and does not by itself produce exit zero. Retry the exact send only to recover that same intent; unresolved work belongs to the outbox and is progressed by the engine. A missing send status does not prove another in-flight call cannot commit. A lost stdout response does not undo a commit.
 
 ```sh
 agent-inbox message status --message-id update-001
@@ -189,3 +189,94 @@ agent-inbox mutation status --request-id read-001
 A replayed mutation receipt is a historical result, not current state. Use get/list/status to inspect current state. Replaying an older control cannot undo a newer control. If a revision conflict was recorded, retrying that ID returns the same conflict. A deliberate edit after inspecting current state needs a new request ID.
 
 Storage accepts messages without a running engine. Notification side effects cannot be made exactly once: a command can submit and lose its result, and a recovered retry can submit again. Route integration must document endpoint binding, busy input, draft safety, activation, and interruption capabilities before claiming them. Local notice paths need explicit translation when forwarding to another host.
+
+
+## Inspect and control the outbox
+
+The outbox belongs to the existing sender inbox. A successful local send appears there even when every recipient was accepted in the original transaction. A remote send can be durably recorded while returning exit 4 because its recipient is unavailable or its peer is not configured.
+
+```sh
+agent-inbox message send --from researcher --message-id remote-001 --to review-host/reviewer --text 'Review ready'
+agent-inbox message status --message-id remote-001
+agent-inbox outbox list --inbox researcher --dispatch-state blocked --pages all
+agent-inbox outbox list --inbox researcher --destination review-host/reviewer --outcome unresolved
+agent-inbox outbox get --inbox researcher --message-id remote-001
+agent-inbox outbox cancel --inbox researcher --message-id remote-001 --request-id cancel-001
+agent-inbox outbox prune --inbox researcher --message-id remote-001 --request-id prune-001
+```
+
+Lists omit bodies. `outbox get` reports full retained content with `contentAvailable`; pruned content is null. Use `--expected-revision` for a conditional cancel/prune after inspecting metadata. Queries and status checks do not trigger dispatch. Cancel stops new dispatch but cannot recall a recipient copy or prove an already in-flight attempt failed. Its unresolved acceptance can remain uncertain until reconciliation. Prune refuses while content is still required for delivery or reconciliation. Cancelled work may be pruned while acceptance remains unresolved: subsequent reconciliation queries receipts without the body. Pruning keeps the minimal identity and outcome evidence needed to prevent resurrection, and does not delete independent recipient copies.
+
+For example, if the sender loses the acceptance response, keep `remote-001` and its exact input. The engine can reconcile the original delivery after restart. If one recipient accepted and another remains unresolved, inspect both; neither a nonzero command exit nor cancellation erases the accepted copy. If the send process exits after the outgoing commit but before dispatch, the next engine process resumes responsibility without needing the original producer.
+
+## Run cross-instance delivery
+
+Each destination is identified by instance and inbox IDs, not its URL. Configure the sender's trusted peer record through `peer configure --input`:
+
+```json
+{
+  "requestId": "peer-001",
+  "instanceId": "review-host",
+  "recoveryGeneration": "generation-from-trusted-destination-setup",
+  "endpointUrl": "https://review-host.example:8443",
+  "credentialFilePath": "/absolute/private/review-host.credential"
+}
+```
+
+```sh
+agent-inbox peer configure --input @/absolute/path/to/peer.json
+agent-inbox peer get --peer-instance review-host
+```
+
+On the recipient host, run `transport serve --input` with a server configuration:
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 8080,
+  "authorizedOrigins": [
+    {"instanceId": "research-host", "credentialFilePath": "/absolute/private/research-host.credential"}
+  ]
+}
+```
+
+```sh
+agent-inbox transport serve --input @/absolute/path/to/server.json
+```
+
+Literal loopback HTTP supports local testing. Other bind addresses require a `tls` object containing absolute `keyFilePath` and `certificateFilePath`. Supply a secret of 32-4096 printable ASCII characters without spaces through each private credential file, never inline token arguments. Surrounding whitespace is trimmed. The server loads inbound credentials at startup, so restart it after rotating those files. Outbound requests read their configured credential file for each request. HTTPS verifies certificates and hostnames; when using a private CA, configure `NODE_EXTRA_CA_CERTS` in the sender process before starting it. The configured origin and destination identities are authenticated; endpoint changes do not change message identity. A changed destination recovery generation blocks automatic replay instead of silently accepting the new history.
+
+Run the sender's `engine run` or bounded `engine step` to advance outgoing work. The recipient's transport server accepts incoming delivery; its own engine manages notifications. These responsibilities are independent. Notification suppression or a disabled notification route does not pause outgoing delivery. A supervisor can restart the foreground processes, which stop on SIGINT/SIGTERM. The package installs no service and performs no agent activation.
+
+To inspect or control a remotely originated recipient copy, preserve its origin:
+
+```sh
+agent-inbox message get --inbox reviewer --origin-instance research-host --message-id remote-001
+agent-inbox message mark-read --inbox reviewer --origin-instance research-host --message-id remote-001 --request-id read-remote-001
+agent-inbox notification attempts --inbox reviewer --origin-instance research-host --message-id remote-001 --pages all
+```
+
+Receiver deletion does not erase acceptance evidence. Reconciliation of an old retry must not create a replacement recipient copy. Notifications can still repeat after uncertain command submission or according to the configured reminder schedule; acceptance of a message and submission of a notification are separate facts.
+
+## Migrate or restore an offline copy
+
+Stop processes using the source, retain it as the recovery source, and select unused absolute target paths:
+
+```json
+{
+  "sourceManifestFilePath": "/absolute/source/instance.json",
+  "targetManifestFilePath": "/absolute/migrated/instance.json",
+  "targetDatabaseFilePath": "/absolute/migrated/data.sqlite"
+}
+```
+
+```sh
+agent-inbox instance migrate --input @/absolute/path/to/copy.json
+agent-inbox instance restore --input @/absolute/path/to/restore-copy.json
+```
+
+Migration requires a schema-1 source, while restoration requires a schema-2 source. Each command creates a new copy without rewriting the source and does not require `--instance`. Use distinct unused targets outside the source instance artifacts for each command. Migration preserves legacy receipts and deduplication evidence, but cannot invent missing outgoing bodies or sender ownership. Such legacy content remains unavailable and cannot be automatically resent. Legacy status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`; it does not appear under an invented outbox owner. The original identity remains reserved, and retrying that send returns `HISTORY_UNAVAILABLE`.
+
+Restore declares a history discontinuity: it rotates the recovery generation and quarantines unresolved outgoing work. The restored copy also refuses new outgoing commitments and new incoming acceptances. This release has no command to clear that quarantine; use the copy for inspection and external reconciliation. Do not treat peer reconfiguration or a new message ID as a recovery shortcut. Reconcile uncertain responsibilities before deliberately creating new work. The system does not claim to detect an undeclared rollback or reconstruct evidence lost from every retained copy.
+
+Result envelopes and storage schema are version 2; manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.

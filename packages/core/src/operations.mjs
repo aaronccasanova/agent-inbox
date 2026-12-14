@@ -2,13 +2,15 @@ import * as crypto from "node:crypto";
 
 import { validateCommandAction } from "./delivery.mjs";
 import { InboxError } from "./errors.mjs";
-import { canonicalize, fingerprint } from "./json.mjs";
+import { canonicalize } from "./json.mjs";
+import { getBody, getMessageKey, getOutgoingMetadata, getSendResult, recordOutgoingMessage } from "./outbox.mjs";
+import { validatePeerEndpoint } from "./transport.mjs";
 import { getEffectiveSchedule, mergeSettings, validateSettings } from "./settings.mjs";
 
 const mutationOperations = new Set([
   "setInstanceSettings", "setReadState", "setPlacement", "deleteMessages",
   "setNotificationMode", "setFocus", "configureRoute", "setRouteEnabled",
-  "retryNotifications",
+  "retryNotifications", "cancelOutgoingMessage", "pruneOutgoingMessage", "configurePeer",
 ]);
 
 export function executeOperation(state, operation, input, context) {
@@ -19,7 +21,13 @@ export function executeOperation(state, operation, input, context) {
     case "createInbox": return createInbox(state, input, context);
     case "getInbox": return getInboxObservation(state, input, context);
     case "listInboxes": return listInboxes(state, input, context);
-    case "sendMessage": return sendMessage(state, input, context);
+    case "sendMessage": return recordOutgoingMessage(state, input, context);
+    case "listOutgoingMessages": return listOutgoingMessages(state, input, context);
+    case "getOutgoingMessage": return getOutgoingMessage(state, input);
+    case "cancelOutgoingMessage":
+    case "pruneOutgoingMessage": return mutateOutgoingMessage(state, operation, input, context);
+    case "configurePeer": return configurePeer(state, input, context);
+    case "getPeer": return { configured: Boolean(getOwn(state.peers, input.instanceId)), peer: structuredClone(getOwn(state.peers, input.instanceId) ?? null) };
     case "getSendStatus": return getSendStatus(state, input);
     case "listMessages": return listMessages(state, input, context);
     case "getMessage": return getMessage(state, input);
@@ -89,10 +97,10 @@ export function getInbox(state, inboxId) {
   return inbox;
 }
 
-export function getItem(state, inboxId, messageId, allowDeleted = false) {
+export function getItem(state, inboxId, messageId, allowDeleted = false, originInstanceId = state.instance.instanceId) {
   getInbox(state, inboxId);
 
-  const item = getOwn(getOwn(state.messages, inboxId), messageId);
+  const item = getOwn(getOwn(state.messages, inboxId), getMessageKey(state, originInstanceId, messageId));
 
   if (!item || (item.deleted && !allowDeleted)) {
     throw new InboxError("MESSAGE_NOT_FOUND", "Message is not retained in this inbox.", {
@@ -176,6 +184,7 @@ function createInbox(state, input, context) {
     controlRevision: "0",
     messagePosition: "0",
     attemptPosition: "0",
+    outgoingPosition: "0",
   };
 
   state.inboxes[input.inboxId] = inbox;
@@ -208,123 +217,104 @@ function listInboxes(state, input, context) {
   });
 }
 
-function sendMessage(state, input, context) {
-  const intent = normalizeSendIntent(input);
+function listOutgoingMessages(state, input, context) {
+  const inbox = getOwn(state.inboxes, input.inboxId);
+  const options = {
+    kind: "outgoing", inboxId: input.inboxId, upperPosition: inbox?.outgoingPosition ?? "0", now: context.now,
+    filters: { destination: input.destination, outcome: input.outcome, dispatchState: input.dispatchState },
+  };
 
-  const digest = fingerprint(intent);
+  if (!inbox) {
+    if (input.cursor) resolvePageContext(state, input, options);
 
-  const sendExisting = getOwn(state.sends, input.messageId);
-
-  if (sendExisting && sendExisting.digest !== digest) {
-    throw new InboxError("INTENT_CONFLICT", "Message ID is already bound to another intent.", {
-      messageId: input.messageId,
-    });
+    throw new InboxError("INBOX_NOT_FOUND", "Inbox does not exist.", { inboxId: input.inboxId });
   }
 
-  if (sendExisting && !sendExisting.result.recipients.some((recipient) => recipient.status === "unresolved")) {
-    return structuredClone(sendExisting.result);
-  }
-
-  const bodyBytes = Buffer.byteLength(canonicalize(intent.body), "utf8");
-
-  const limitsExceeded = bodyBytes > state.instance.settings.limits.bodyBytes
-    || intent.recipientInboxIds.length > state.instance.settings.limits.recipientCount;
-
-  if (!sendExisting && limitsExceeded) {
-    throw new InboxError("LIMIT_EXCEEDED", "Send exceeds current body or recipient limits.", {
-      bodyBytes,
-      bodyBytesMax: state.instance.settings.limits.bodyBytes,
-      recipientCount: intent.recipientInboxIds.length,
-      recipientCountMax: state.instance.settings.limits.recipientCount,
-    });
-  }
-
-  const recipients = intent.recipientInboxIds.map((inboxId) => {
-    const recipientExisting = sendExisting?.result.recipients.find((recipient) => recipient.inboxId === inboxId);
-
-    if (recipientExisting && recipientExisting.status !== "unresolved") return structuredClone(recipientExisting);
-
-    if (limitsExceeded) return buildUnresolvedRecipient(inboxId, "LIMIT_EXCEEDED", "notAccepted");
-
-    const inbox = getOwn(state.inboxes, inboxId);
-
-    if (!inbox) {
-      return {
-        inboxId,
-        status: "rejected",
-        code: "INBOX_NOT_FOUND",
-        evidence: "terminal",
-        acceptedAt: null,
-        position: null,
-      };
-    }
-
-    const recipientAvailability = context.recipientAvailability?.(inboxId);
-
-    if (recipientAvailability) {
-      return buildUnresolvedRecipient(inboxId, recipientAvailability.code ?? "STORAGE_UNAVAILABLE",
-        recipientAvailability.evidence ?? "notAccepted");
-    }
-
-    inbox.messagePosition = incrementPosition(inbox.messagePosition);
-
-    const metadata = {
-      messageId: intent.messageId,
-      inboxId,
-      senderInboxId: intent.senderInboxId,
-      replyInboxId: intent.replyInboxId,
-      inReplyToMessageId: intent.inReplyToMessageId,
-      recipientCount: intent.recipientInboxIds.length,
-      bypassFocus: intent.bypassFocus,
-      quiet: intent.quiet,
-      acceptedAt: context.now,
-      position: inbox.messagePosition,
-      bodyBytes,
-      readState: "unread",
-      placement: "inbox",
-      notificationMode: { mode: intent.quiet ? "suppressed" : "active" },
-      revision: "0",
-      updatedAt: context.now,
-    };
-
-    state.messages[inboxId][intent.messageId] = {
-      metadata,
-      recipientInboxIds: structuredClone(intent.recipientInboxIds),
-      body: structuredClone(intent.body),
-      generation: "1",
-      controlRevision: "0",
-      dueAt: context.now,
-      repeatStage: 0,
-      deleted: false,
-    };
+  const pageContext = resolvePageContext(state, input, options);
+  const rows = Object.values(state.sends).filter((record) => record.senderInboxId === input.inboxId && record.intent).map((record) => {
+    const metadata = getOutgoingMetadata(record);
+    const filters = pageContext.filters;
 
     return {
-      inboxId,
-      status: "accepted",
-      code: null,
-      evidence: "terminal",
-      acceptedAt: context.now,
-      position: inbox.messagePosition,
+      position: record.position, value: metadata,
+      matches: (!filters.outcome || metadata.overall === filters.outcome)
+        && (!filters.dispatchState || metadata.dispatchState === filters.dispatchState)
+        && (!filters.destination || metadata.recipientAddresses.some((address) => address.instanceId === filters.destination.instanceId && address.inboxId === filters.destination.inboxId)),
     };
   });
 
-  const sendResult = {
-    messageId: intent.messageId,
-    intentRegistered: true,
-    overall: getSendOverall(recipients),
-    recipients,
-    recordedAt: context.now,
-  };
+  return pageRows(state, input, { ...options, pageContext, rows });
+}
 
-  state.sends[intent.messageId] = { digest, result: structuredClone(sendResult) };
+function getOutgoingRecord(state, input) {
+  getInbox(state, input.inboxId);
 
-  return sendResult;
+  const record = getOwn(state.sends, input.messageId);
+
+  if (!record || record.senderInboxId !== input.inboxId || !record.intent) throw new InboxError("OUTGOING_NOT_FOUND", "Outgoing message is unavailable for this sender.");
+  return record;
+}
+
+function getOutgoingMessage(state, input) {
+  const record = getOutgoingRecord(state, input);
+  const contentAvailable = Boolean(record.intent.bodyRef);
+
+  return { metadata: getOutgoingMetadata(record), contentAvailable, body: contentAvailable ? getBody(state, record.intent.bodyRef) : null };
+}
+
+function mutateOutgoingMessage(state, operation, input, context) {
+  const record = getOutgoingRecord(state, input);
+
+  checkRevision(record.revision, input.expectedRevision, "outgoing", input.messageId);
+
+  const changedFields = {};
+
+  if (operation === "cancelOutgoingMessage" && !record.cancelledAt) {
+    record.cancelledAt = context.now;
+    changedFields.cancelledAt = context.now;
+
+    for (const recipient of record.recipients) {
+      if (recipient.status !== "unresolved") continue;
+      recipient.dispatchState = "cancelled";
+      if (recipient.evidence !== "unknown" && !recipient.attemptId) recipient.nextAttemptAt = null;
+    }
+  }
+
+  if (operation === "pruneOutgoingMessage" && !record.prunedAt) {
+    if (!record.cancelledAt && record.recipients.some((recipient) => recipient.status === "unresolved")) throw new InboxError("OUTGOING_ACTIVE", "Unresolved outgoing work retains its recovery content until cancellation.");
+    record.prunedAt = context.now;
+    record.intent.bodyRef = null;
+    changedFields.prunedAt = context.now;
+    changedFields.contentAvailable = false;
+  }
+
+  if (Object.keys(changedFields).length) record.revision = incrementPosition(record.revision);
+  return buildReceipt(input, operation, context, [buildResource("outgoing", input.messageId, input.inboxId, record.revision, changedFields)]);
+}
+
+function configurePeer(state, input, context) {
+  if (input.instanceId === state.instance.instanceId) throw new InboxError("CONFIG_INVALID", "The local instance does not need a remote peer route.");
+
+  const endpoint = validatePeerEndpoint(input.endpointUrl);
+
+  state.peers ??= Object.create(null);
+
+  const existing = getOwn(state.peers, input.instanceId);
+
+  checkRevision(existing?.revision ?? "0", input.expectedRevision, "peer", input.instanceId);
+
+  const configuration = { instanceId: input.instanceId, recoveryGeneration: input.recoveryGeneration, endpointUrl: endpoint.href.replace(/\/$/, ""), credentialFilePath: input.credentialFilePath };
+  const changed = !existing || Object.entries(configuration).some(([name, value]) => existing[name] !== value);
+  const revision = changed ? incrementPosition(existing?.revision ?? "0") : existing.revision;
+
+  if (changed) state.peers[input.instanceId] = { ...configuration, revision };
+  return buildReceipt(input, "configurePeer", context, [buildResource("peer", input.instanceId, null, revision, changed ? configuration : {})]);
 }
 
 function getSendStatus(state, input) {
   const send = getOwn(state.sends, input.messageId);
 
-  return { found: Boolean(send), sendResult: send ? structuredClone(send.result) : null };
+  return { found: Boolean(send), sendResult: send ? getSendResult(send) : null };
 }
 
 function listMessages(state, input, context) {
@@ -333,7 +323,7 @@ function listMessages(state, input, context) {
   const pageOptions = {
     kind: "messages",
     inboxId: input.inboxId,
-    filters: { readState: input.readState, placement: input.placement, noticeId: input.noticeId },
+    filters: { originInstanceId: input.originInstanceId, readState: input.readState, placement: input.placement, noticeId: input.noticeId },
     upperPosition: inbox?.messagePosition ?? "0",
     now: context.now,
   };
@@ -369,13 +359,14 @@ function listMessages(state, input, context) {
   }
 
   const items = members
-    ? members.map((member) => ({ position: member.position, item: getOwn(state.messages[input.inboxId], member.messageId) }))
+    ? members.map((member) => ({ position: member.position, item: getOwn(state.messages[input.inboxId], getMessageKey(state, member.originInstanceId, member.messageId)) }))
     : Object.values(state.messages[input.inboxId]).map((item) => ({ position: item.metadata.position, item }));
 
   const rows = items.map(({ position, item }) => ({
     position,
     value: item?.metadata ?? null,
     matches: Boolean(item && !item.deleted
+      && (pageContext.filters.originInstanceId === undefined || item.metadata.originInstanceId === pageContext.filters.originInstanceId)
       && (pageContext.filters.readState === "any" || item.metadata.readState === pageContext.filters.readState)
       && (pageContext.filters.placement === "any" || item.metadata.placement === pageContext.filters.placement)),
   }));
@@ -384,17 +375,17 @@ function listMessages(state, input, context) {
 }
 
 function getMessage(state, input) {
-  const item = getItem(state, input.inboxId, input.messageId);
+  const item = getItem(state, input.inboxId, input.messageId, false, input.originInstanceId);
 
   return {
     metadata: structuredClone(item.metadata),
-    recipientInboxIds: structuredClone(item.recipientInboxIds),
-    body: structuredClone(item.body),
+    recipientAddresses: structuredClone(item.recipientAddresses),
+    body: getBody(state, item.bodyRef),
   };
 }
 
 function resolveReply(state, input) {
-  const item = getItem(state, input.inboxId, input.messageId);
+  const item = getItem(state, input.inboxId, input.messageId, false, input.originInstanceId);
 
   const replyInboxId = item.metadata.replyInboxId ?? item.metadata.senderInboxId;
 
@@ -405,7 +396,7 @@ function resolveReply(state, input) {
     });
   }
 
-  return { recipientInboxIds: [replyInboxId], inReplyToMessageId: input.messageId };
+  return { recipientAddresses: [{ instanceId: item.metadata.replyInstanceId ?? item.metadata.senderInstanceId, inboxId: replyInboxId }], inReplyToMessageId: input.messageId, inReplyToOriginInstanceId: item.metadata.originInstanceId };
 }
 
 function mutateMessages(state, operation, input, context) {
@@ -438,7 +429,7 @@ function mutateMessages(state, operation, input, context) {
     });
   });
 
-  return buildReceipt(input, operation, context, resources);
+  return buildReceipt(input, operation, context, resources.map((resource) => ({ ...resource, originInstanceId: input.originInstanceId ?? state.instance.instanceId })));
 }
 
 function setNotificationMode(state, input, context) {
@@ -468,6 +459,7 @@ function setNotificationMode(state, input, context) {
   const selection = getSelection(state, {
     inboxId: input.scope.inboxId,
     messageIds: input.scope.messageIds,
+    originInstanceId: input.scope.originInstanceId,
     expectedRevisions: input.expectedRevisions,
   });
 
@@ -485,7 +477,7 @@ function setNotificationMode(state, input, context) {
       changed ? { notificationMode: structuredClone(item.metadata.notificationMode), updatedAt: context.now } : {});
   });
 
-  return buildReceipt(input, "setNotificationMode", context, resources);
+  return buildReceipt(input, "setNotificationMode", context, resources.map((resource) => ({ ...resource, originInstanceId: input.scope.originInstanceId ?? state.instance.instanceId })));
 }
 
 function setFocus(state, input, context) {
@@ -727,7 +719,7 @@ function getSelection(state, input, allowDeleted = false) {
     });
   }
 
-  const selection = messageIds.map((messageId) => getItem(state, input.inboxId, messageId, allowDeleted));
+  const selection = messageIds.map((messageId) => getItem(state, input.inboxId, messageId, allowDeleted, input.originInstanceId));
 
   for (const item of selection) {
     const expectedRevision = input.expectedRevisions
@@ -747,13 +739,14 @@ function deleteItem(state, item) {
   }
 
   const metadata = {
+    originInstanceId: item.metadata.originInstanceId,
     messageId: item.metadata.messageId,
     inboxId: item.metadata.inboxId,
     revision: incrementPosition(item.metadata.revision),
     position: item.metadata.position,
   };
 
-  state.messages[metadata.inboxId][metadata.messageId] = { metadata, deleted: true };
+  state.messages[metadata.inboxId][getMessageKey(state, metadata.originInstanceId, metadata.messageId)] = { metadata, deleted: true };
 
   return buildResource("message", metadata.messageId, metadata.inboxId, metadata.revision, {}, true, true);
 }
@@ -795,31 +788,6 @@ function getPublicInbox(inbox) {
     notificationMode: structuredClone(inbox.notificationMode),
     focus: structuredClone(inbox.focus),
   };
-}
-
-function normalizeSendIntent(input) {
-  return {
-    messageId: input.messageId,
-    recipientInboxIds: [...new Set(input.recipientInboxIds)].sort(),
-    body: input.body,
-    senderInboxId: input.senderInboxId ?? null,
-    replyInboxId: input.replyInboxId ?? null,
-    inReplyToMessageId: input.inReplyToMessageId ?? null,
-    quiet: input.quiet ?? false,
-    bypassFocus: input.bypassFocus ?? false,
-  };
-}
-
-function buildUnresolvedRecipient(inboxId, code, evidence) {
-  return { inboxId, status: "unresolved", code, evidence, acceptedAt: null, position: null };
-}
-
-function getSendOverall(recipients) {
-  if (recipients.some((recipient) => recipient.status === "unresolved")) return "unresolved";
-  if (recipients.every((recipient) => recipient.status === "accepted")) return "accepted";
-  if (recipients.every((recipient) => recipient.status === "rejected")) return "rejected";
-
-  return "partial";
 }
 
 function redactAction(action) {

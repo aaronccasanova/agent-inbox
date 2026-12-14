@@ -1,0 +1,12 @@
+{
+  "verifiedAt": "2026-12-14T02:10:53.293Z",
+  "sourceRevision": "3b35094469ae22ed3ee94ce498f4c7a6bcce43a4",
+  "oldSourceRevision": "b22e168f129d0de718f3e14795c4353728a4be9b",
+  "oldApiVersion": 1,
+  "targetSchemaVersion": 2,
+  "oldCreateInboxError": "SCHEMA_UNSUPPORTED",
+  "oldSendError": "SCHEMA_UNSUPPORTED",
+  "databaseBytesUnchanged": true,
+  "retainedContentPreserved": true,
+  "newEffectsAbsent": true
+}

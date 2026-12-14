@@ -9,46 +9,55 @@ export const commands = {
   "schema get": { operation: "getSchema", flags: ["operation"] },
   "context resolve": { operation: "resolveContext" },
   "instance create": { operation: "createInstance" },
+  "instance migrate": { operation: "migrateInstance" },
+  "instance restore": { operation: "restoreInstance" },
   "instance get": { operation: "getInstance" },
   "instance configure": { operation: "setInstanceSettings" },
   "mutation status": { operation: "getMutationStatus", flags: ["request-id"] },
   "inbox create": { operation: "createInbox", flags: ["inbox-id"] },
   "inbox get": { operation: "getInbox", inbox: true },
   "inbox list": { operation: "listInboxes", flags: ["limit", "cursor", "pages"] },
-  "message send": { operation: "sendMessage", flags: ["message-id", "to", "from", "no-sender", "reply-to", "in-reply-to", "quiet", "bypass-focus", "text", "text-file", "body-json", "body-file"] },
+  "message send": { operation: "sendMessage", flags: ["message-id", "to", "from", "reply-to", "in-reply-to", "in-reply-to-origin", "quiet", "bypass-focus", "text", "text-file", "body-json", "body-file"] },
   "message status": { operation: "getSendStatus", flags: ["message-id"] },
-  "message list": { operation: "listMessages", inbox: true, flags: ["notice-id", "read-state", "placement", "limit", "cursor", "pages"] },
-  "message get": { operation: "getMessage", inbox: true, flags: ["message-id"] },
-  "message reply-route": { operation: "resolveReply", inbox: true, flags: ["message-id"] },
-  "message mark": { operation: "setReadState", inbox: true, selected: true, flags: ["request-id", "message-id", "read-state"] },
-  "message mark-read": { operation: "setReadState", inbox: true, selected: true, flags: ["request-id", "message-id"], fixed: { readState: "read" } },
-  "message mark-unread": { operation: "setReadState", inbox: true, selected: true, flags: ["request-id", "message-id"], fixed: { readState: "unread" } },
-  "message place": { operation: "setPlacement", inbox: true, selected: true, flags: ["request-id", "message-id", "placement"] },
-  "message archive": { operation: "setPlacement", inbox: true, selected: true, flags: ["request-id", "message-id"], fixed: { placement: "archived" } },
-  "message restore": { operation: "setPlacement", inbox: true, selected: true, flags: ["request-id", "message-id"], fixed: { placement: "inbox" } },
-  "message delete": { operation: "deleteMessages", inbox: true, selected: true, flags: ["request-id", "message-id"] },
-  "notification mode": { operation: "setNotificationMode", flags: ["request-id", "scope", "message-id", "mode", "until"] },
-  "notification suppress": { operation: "setNotificationMode", flags: ["request-id", "scope", "message-id"], mode: "suppressed" },
-  "notification postpone": { operation: "setNotificationMode", flags: ["request-id", "scope", "message-id", "until"], mode: "postponed" },
-  "notification resume": { operation: "setNotificationMode", flags: ["request-id", "scope", "message-id"], mode: "active" },
+  "outbox list": { operation: "listOutgoingMessages", inbox: true, flags: ["destination", "outcome", "dispatch-state", "limit", "cursor", "pages"] },
+  "outbox get": { operation: "getOutgoingMessage", inbox: true, flags: ["message-id"] },
+  "outbox cancel": { operation: "cancelOutgoingMessage", inbox: true, flags: ["request-id", "message-id", "expected-revision"] },
+  "outbox prune": { operation: "pruneOutgoingMessage", inbox: true, flags: ["request-id", "message-id", "expected-revision"] },
+  "message list": { operation: "listMessages", inbox: true, flags: ["origin-instance", "notice-id", "read-state", "placement", "limit", "cursor", "pages"] },
+  "message get": { operation: "getMessage", inbox: true, flags: ["origin-instance", "message-id"] },
+  "message reply-route": { operation: "resolveReply", inbox: true, flags: ["origin-instance", "message-id"] },
+  "message mark": { operation: "setReadState", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id", "read-state"] },
+  "message mark-read": { operation: "setReadState", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id"], fixed: { readState: "read" } },
+  "message mark-unread": { operation: "setReadState", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id"], fixed: { readState: "unread" } },
+  "message place": { operation: "setPlacement", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id", "placement"] },
+  "message archive": { operation: "setPlacement", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id"], fixed: { placement: "archived" } },
+  "message restore": { operation: "setPlacement", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id"], fixed: { placement: "inbox" } },
+  "message delete": { operation: "deleteMessages", inbox: true, selected: true, flags: ["origin-instance", "request-id", "message-id"] },
+  "notification mode": { operation: "setNotificationMode", flags: ["origin-instance", "request-id", "scope", "message-id", "mode", "until"] },
+  "notification suppress": { operation: "setNotificationMode", flags: ["origin-instance", "request-id", "scope", "message-id"], mode: "suppressed" },
+  "notification postpone": { operation: "setNotificationMode", flags: ["origin-instance", "request-id", "scope", "message-id", "until"], mode: "postponed" },
+  "notification resume": { operation: "setNotificationMode", flags: ["origin-instance", "request-id", "scope", "message-id"], mode: "active" },
   "focus set": { operation: "setFocus", inbox: true, flags: ["request-id", "enabled", "allow-bypass"] },
   "notification route get": { operation: "getRoute", inbox: true },
   "notification route configure": { operation: "configureRoute" },
   "notification route enable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: true } },
   "notification route disable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: false } },
   "notification retry": { operation: "retryNotifications", inbox: true, flags: ["request-id"] },
-  "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["message-id"] },
-  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["message-id", "limit", "cursor", "pages"] },
+  "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["origin-instance", "message-id"] },
+  "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["origin-instance", "message-id", "limit", "cursor", "pages"] },
+  "peer configure": { operation: "configurePeer" },
+  "peer get": { operation: "getPeer", flags: ["peer-instance"] },
+  "transport serve": { operation: "serveTransport" },
   "engine status": { operation: "getEngineStatus" },
   "engine run": { operation: "runEngine", flags: ["inspection-cli"] },
   "engine step": { operation: "stepEngine", flags: ["max-attempts", "inspection-cli"] },
 };
 
 const globalFlags = { instance: "instanceManifestFilePath", inbox: "defaultInboxId", config: "clientConfigFilePath", format: "format", "deadline-ms": "deadlineMs" };
-const booleanFlags = new Set(["no-sender", "quiet", "bypass-focus", "help"]);
+const booleanFlags = new Set(["quiet", "bypass-focus", "help"]);
 const adapterFlags = new Set(["inspection-cli", "pages"]);
 const repeatableFlags = new Set(["to", "message-id"]);
-const fieldFlags = { "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
+const fieldFlags = { "peer-instance": "instanceId", "origin-instance": "originInstanceId", "expected-revision": "expectedRevision", outcome: "outcome", "dispatch-state": "dispatchState", "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
 
 export function parseArguments(arguments_) {
   const flags = Object.create(null);
@@ -153,6 +162,10 @@ export async function buildInput(parsedArguments, context, options = {}) {
     }
   }
 
+  if (parsedArguments.operation === "sendMessage") {
+    if (!Object.hasOwn(input, "senderInboxId") && context.defaultInboxId !== null) input.senderInboxId = context.defaultInboxId;
+  }
+
   return input;
 }
 
@@ -188,6 +201,8 @@ async function buildConvenienceInput(parsedArguments, context, options) {
     }
   }
 
+  if (parsedArguments.flags.destination !== undefined) input.destination = parseAddress(parsedArguments.flags.destination, context);
+
   if (parsedArguments.operation === "sendMessage") await fillSendInput(input, parsedArguments, context, options);
 
   if (parsedArguments.operation === "setNotificationMode") {
@@ -198,7 +213,9 @@ async function buildConvenienceInput(parsedArguments, context, options) {
     input.scope = { kind: parsedArguments.flags.scope, inboxId: parsedArguments.selectors.defaultInboxId };
 
     if (input.messageIds) input.scope.messageIds = input.messageIds;
+    if (input.originInstanceId !== undefined) input.scope.originInstanceId = input.originInstanceId;
     delete input.messageIds;
+    delete input.originInstanceId;
     input.notificationMode = { mode: parsedArguments.command.mode ?? parsedArguments.flags.mode };
 
     if (parsedArguments.flags.until !== undefined) input.notificationMode.until = parsedArguments.flags.until;
@@ -208,12 +225,11 @@ async function buildConvenienceInput(parsedArguments, context, options) {
 }
 
 async function fillSendInput(input, parsedArguments, context, options) {
-  if (parsedArguments.flags.from !== undefined && parsedArguments.flags["no-sender"]) throw createInputError("--from and --no-sender cannot be combined.");
+  if (parsedArguments.flags.to) input.recipientAddresses = parsedArguments.flags.to.map((recipient) => parseAddress(recipient, context));
+  if (parsedArguments.flags.from !== undefined) input.senderInboxId = parsedArguments.flags.from;
 
-  input.recipientInboxIds = parsedArguments.flags.to;
-  input.senderInboxId = parsedArguments.flags["no-sender"] ? null : parsedArguments.flags.from ?? context.defaultInboxId;
-
-  if (parsedArguments.flags["reply-to"] !== undefined) input.replyInboxId = parsedArguments.flags["reply-to"];
+  if (parsedArguments.flags["reply-to"] !== undefined) input.replyAddress = parseAddress(parsedArguments.flags["reply-to"], context);
+  if (parsedArguments.flags["in-reply-to-origin"] !== undefined) input.inReplyToOriginInstanceId = parsedArguments.flags["in-reply-to-origin"];
   if (parsedArguments.flags["in-reply-to"] !== undefined) input.inReplyToMessageId = parsedArguments.flags["in-reply-to"];
   if (parsedArguments.flags.quiet) input.quiet = true;
   if (parsedArguments.flags["bypass-focus"]) input.bypassFocus = true;
@@ -227,6 +243,17 @@ async function fillSendInput(input, parsedArguments, context, options) {
   const bodyContent = bodyFlag.endsWith("-file") ? (bodySource === "-" ? await readStdin(options) : decodeText(await fs.readFile(bodySource))) : bodySource;
 
   input.body = bodyFlag.startsWith("body-") ? core.parseJson(bodyContent) : bodyContent;
+}
+
+function parseAddress(value, context) {
+  const parts = value.split("/");
+  const address = parts.length === 1 ? { instanceId: context.instanceId, inboxId: parts[0] } : { instanceId: parts[0], inboxId: parts[1] };
+
+  if (parts.length > 2 || Object.values(address).some((part) => typeof part !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(part))) {
+    throw createInputError("Addresses require an inbox ID or instance/inbox pair.");
+  }
+
+  return address;
 }
 
 async function readStdin(options) {

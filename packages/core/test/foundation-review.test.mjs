@@ -88,7 +88,7 @@ test.test("A02: new initialization preserves unrelated existing adapter artifact
 
 test.test("C05: expired mutation budget cannot commit acceptance or bind send identity", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
   assert.equal((await execute("createInbox", { inboxId: "recipient" }, context)).ok, true);
@@ -120,7 +120,7 @@ test.test("C05: expired mutation budget cannot commit acceptance or bind send id
 
 test.test("R06: a budget exhausted inside the transaction rolls back its candidate state", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
 
@@ -165,7 +165,7 @@ test.test("I15: timestamp validation rejects impossible civil dates before norma
 
 test.test("C05: explicit expired adapter call budgets reject both reads and transactions", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
 
@@ -188,7 +188,7 @@ test.test("C05: explicit expired adapter call budgets reject both reads and tran
 
 test.test("C05: public dispatch enforces the deadline carried by a reused open handle", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
   assert.equal((await execute("createInbox", { inboxId: "recipient" }, context)).ok, true);

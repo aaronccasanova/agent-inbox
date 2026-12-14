@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { getError } from "./errors.mjs";
 import { parseJson } from "./json.mjs";
 import { openStore } from "./storage.mjs";
 
+const lifecycleOperations = new Set(["runEngine", "serveTransport"]);
+const offlineOperations = new Set(["migrateInstance", "restoreInstance"]);
 const selectorNames = ["instanceManifestFilePath", "defaultInboxId", "clientConfigFilePath", "format", "deadlineMs"];
 const environmentNames = {
   instanceManifestFilePath: "AGENT_INBOX_INSTANCE",
@@ -53,9 +56,11 @@ export function resolveContext(selectors = {}, options = {}) {
 
   let instanceId = null;
 
-  if (selected.instanceManifestFilePath === null) {
+  const resolvesInstance = !offlineOperations.has(options.operation);
+
+  if (resolvesInstance && selected.instanceManifestFilePath === null) {
     diagnostics.push({ code: "INSTANCE_REQUIRED", message: "Select an instance with --instance, AGENT_INBOX_INSTANCE, or an explicitly selected client configuration." });
-  } else if (typeof selected.instanceManifestFilePath === "string" && path.isAbsolute(selected.instanceManifestFilePath)) {
+  } else if (resolvesInstance && typeof selected.instanceManifestFilePath === "string" && path.isAbsolute(selected.instanceManifestFilePath)) {
     try {
       const store = openStore({ instanceManifestFilePath: selected.instanceManifestFilePath, deadlineMs: selected.deadlineMs ?? 30000 }, { readOnly: true });
 
@@ -65,7 +70,7 @@ export function resolveContext(selectors = {}, options = {}) {
         store.close();
       }
     } catch (error) {
-      diagnostics.push({ code: error.code ?? "INSTANCE_NOT_FOUND", message: error.message });
+      diagnostics.push(getError(error));
     }
   }
 
@@ -74,7 +79,7 @@ export function resolveContext(selectors = {}, options = {}) {
     instanceId,
     defaultInboxId: selected.defaultInboxId,
     format: selected.format,
-    deadlineMs: options.operation === "runEngine" ? null : selected.deadlineMs,
+    deadlineMs: lifecycleOperations.has(options.operation) ? null : selected.deadlineMs,
     origins,
     valid: diagnostics.length === 0,
     diagnostics,
@@ -134,9 +139,9 @@ function validateSelection(selected, selectors, options, diagnostics, partial = 
 
   if (partial && !Object.hasOwn(selected, "deadlineMs")) return;
 
-  if (options.operation === "runEngine") {
+  if (lifecycleOperations.has(options.operation)) {
     if (Object.hasOwn(selectors, "deadlineMs")) {
-      diagnostics.push({ code: "INVALID_INPUT", message: "engine run does not accept an explicit client deadline." });
+      diagnostics.push({ code: "INVALID_INPUT", message: "Foreground lifecycle commands do not accept an explicit client deadline." });
     }
     return;
   }
