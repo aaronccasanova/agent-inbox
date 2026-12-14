@@ -16,7 +16,7 @@ These corrections do not change storage layout or the wire/API version. The reta
 
 ### Worker progress and restored-history corrections
 
-The storage and worker corrections passed `pnpm build` and the complete ordinary `pnpm test` suite on December 13, 2026 (December 14 UTC): **310 tests passed, zero failed, zero skipped**, in 32.50 seconds on the same runtime profile. The acceptance map retains 185 scenarios with 237 verified test-title anchors. All 743 local documentation links passed checks at this implementation checkpoint. The concurrency test now holds its first callback until the second arrives, replacing a 15 ms overlap assumption with an explicit assertion of concurrent invocation.
+The storage and worker corrections passed `pnpm build` and the complete ordinary `pnpm test` suite on December 13, 2026 (December 14 UTC): **310 tests passed, zero failed, zero skipped**, in 32.50 seconds on the same runtime profile. The acceptance map retains 185 scenarios with 237 verified test-title anchors. All 745 local documentation links passed checks, including the final evidence reports. The concurrency test now holds its first callback until the second arrives, replacing a 15 ms overlap assumption with an explicit assertion of concurrent invocation.
 
 The first scheduling correction at `757a1ab6e69fd8113e81645ccf64dd755ac2ab45` passed the 255-test suite but failed its [clean-source progress workload](worker-progress-before-storage-fix.json): all concurrent clients finished, while the worker acquired one lease and then failed with SQLite busy before committing a renewal or attempt. All 16 obligations remained unresolved. This exposed write-lock starvation that an earlier exploratory pass had missed. The test does not imply message loss.
 
@@ -39,6 +39,28 @@ All four list cursors survive ordinary reopen but fail with `CURSOR_INVALID` acr
 A deterministic scheduling test makes individually bounded storage work span more than one lease and requires all eight outgoing commitments to settle under the same renewed owner. The dedicated [default-worker workload](../packages/core/test/workloads/worker-progress.test.mjs) separately uses real clocks, 10,000 distinct 1 KiB retained histories, 16 durable commitments from an exited sender, and three concurrent client processes making 60 sends, 60 read-state updates, and 60 page reads. It requires matching recipient receipts and bodies, no active claims, lease renewal under one owner epoch, and clean shutdown without caller resubmission or worker restart. This workload fails on the prior PR head with `ownLeaseExpired` and incomplete settlement. It is run separately from the ordinary suite to avoid competing test load.
 
 These corrections preserve the logical schema and wire/API versions. New SQLite instances include an optional body-size index and a bounded transactional record-change journal. Existing schema 2 stores use full capture without hidden DDL. Earlier operation-cost, notification workload, snapshot, and prior-writer measurements remain evidence for their named revisions. The full-worker workload adds progress evidence for this finite local load, not a maximum-capacity, other-platform, or live-integration claim.
+
+### Verified worker progress and retained-history measurements
+
+The clean implementation at `57f99f7039fc88bfcb48f5943ec4e42778bdaaec` passed three consecutive [default-worker workloads](worker-progress-review-corrections.json), then the complete [retained-history benchmark](outbox-measurements-review-corrections.json). Source digests remained unchanged throughout, with clean working trees. Workloads ran sequentially without another test workload. Ordinary host activity was not controlled.
+
+Each worker run used 10,000 distinct 1 KiB histories, 16 pending commitments from an exited sender, and three clients completing 60 operations each. All original sends settled in exactly 16 attempts with matching recipient receipts and bodies. The default worker renewed one owner epoch, retained no active claims, and stopped cleanly without restart or caller resubmission. Completion times below exclude seeding and include all clients and original settlements within the 60-second work budget.
+
+| Run | Work completed | Heartbeat observations | Settled / attempts |
+| --- | --- | --- | --- |
+| 1 | 21.10 s | 11 | 16 / 16 |
+| 2 | 21.10 s | 6 | 16 / 16 |
+| 3 | 21.10 s | 10 | 16 / 16 |
+
+The four-client benchmark retained its original forty measured samples per operation, two warmups per client, and predeclared p95 gates. The reporter now also preserves all forty-eight durations, per-client tails, warmup-inclusive statistics, and final source/harness provenance. Both the original measured gates and the supplementary warmup-inclusive checks passed at every size.
+
+| Retained history | Body size | Send p95 | Read-state p95 | Ownership write p95 | Page p95 | Gate |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | 16 KiB | 23.35 ms | 8.36 ms | 7.18 ms | 4.73 ms | 250 ms |
+| 1,000 | 16 KiB | 155.15 ms | 82.36 ms | 45.04 ms | 30.70 ms | 250 ms |
+| 10,000 | 1 KiB | 659.11 ms | 548.19 ms | 491.07 ms | 226.64 ms | 1,000 ms |
+
+These measurements use newly initialized SQLite instances with the optional covering index and record-change journal. Existing schema 2 instances without those structures retain full snapshot capture and are covered by compatibility tests, not by these latency results. The benchmark measures finite local operation costs. It does not establish a latency bound for every call, maximum configured capacity, or a general scheduling-fairness guarantee. Ownership samples still update engine metadata and an outgoing record. They are not metadata-only heartbeats.
 
 ### Initial correctness and process evidence
 

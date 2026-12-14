@@ -1,0 +1,4439 @@
+{
+  "measuredAt": "2026-12-14T05:53:39.566Z",
+  "sourceCommit": "57f99f7039fc88bfcb48f5943ec4e42778bdaaec",
+  "sourceDigest": "ac35462e2892d961bc48686d9c9c232783619d9547af677c80a7603e710a6846",
+  "workingTreeDirty": false,
+  "harnessDigest": "7a52095c9623829d3843777738a184818e529ab824c0c373e9fbfecabdbaa8df",
+  "completed": true,
+  "environment": {
+    "platform": "darwin",
+    "architecture": "arm64",
+    "osRelease": "25.6.0",
+    "cpu": "Apple M1 Max",
+    "cpuCount": 10,
+    "memoryBytes": 68719476736,
+    "node": "v22.23.2",
+    "sqlite": "3.51.3"
+  },
+  "workerCount": 4,
+  "samplesPerWorker": 10,
+  "warmupPerWorker": 2,
+  "workloads": [
+    {
+      "retainedHistoryCount": 100,
+      "bodyBytes": 16384,
+      "seedMs": 95.26766600000002,
+      "criterionP95Ms": 250,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 7.580375000000004,
+          "p95Ms": 23.347624999999994,
+          "maximumMs": 226.94129200000003,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 7.751000000000005,
+            "p95Ms": 131.00625000000002,
+            "maximumMs": 239.99529200000003
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 8.143374999999992,
+                "p95Ms": 226.94129200000003,
+                "maximumMs": 226.94129200000003
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 8.143374999999992,
+                "p95Ms": 226.94129200000003,
+                "maximumMs": 226.94129200000003
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.303791999999987,
+                "p95Ms": 8.150083999999993,
+                "maximumMs": 8.150083999999993
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.303791999999987,
+                "p95Ms": 17.878125000000004,
+                "maximumMs": 17.878125000000004
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.401832999999954,
+                "p95Ms": 32.894000000000005,
+                "maximumMs": 32.894000000000005
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.751000000000005,
+                "p95Ms": 113.63033300000001,
+                "maximumMs": 113.63033300000001
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.663792000000001,
+                "p95Ms": 8.629750000000001,
+                "maximumMs": 8.629750000000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.670915999999977,
+                "p95Ms": 239.99529200000003,
+                "maximumMs": 239.99529200000003
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 131.00625000000002
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.788375000000002
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 8.208249999999992
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 226.94129200000003
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.811290999999983
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.456542000000013
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.314625000000035
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 8.143374999999992
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 8.49249999999995
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 7.181208999999967
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 9.116750000000025
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 23.347624999999994
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 17.878125000000004
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.163459000000003
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 7.580375000000004
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 6.928375000000003
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.176417000000001
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.230041999999997
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.442040999999989
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 8.150083999999993
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 7.384041999999994
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 7.983959000000013
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.303791999999987
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 7.298791999999992
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 113.63033300000001
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 8.206083000000007
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 32.894000000000005
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.181582999999989
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 8.429458000000011
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 8.11012500000001
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.113124999999997
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.301958999999982
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 8.486582999999996
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 7.751000000000005
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 6.375540999999998
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 7.401832999999954
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 239.99529200000003
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 8.642708999999968
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 6.692791
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 8.073915999999997
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.043457999999987
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 8.48554200000001
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 6.997832999999957
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.663792000000001
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 8.272249999999985
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 7.670915999999977
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.4389170000000036
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 8.629750000000001
+            }
+          ]
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 7.191916000000006,
+          "p95Ms": 8.358249999999998,
+          "maximumMs": 313.3645,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 7.2034589999999525,
+            "p95Ms": 191.438209,
+            "maximumMs": 313.3645
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.191916000000006,
+                "p95Ms": 313.3645,
+                "maximumMs": 313.3645
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.196042000000006,
+                "p95Ms": 313.3645,
+                "maximumMs": 313.3645
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.2034589999999525,
+                "p95Ms": 7.5553749999999695,
+                "maximumMs": 7.5553749999999695
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.241333999999995,
+                "p95Ms": 193.745583,
+                "maximumMs": 193.745583
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.174042000000014,
+                "p95Ms": 7.41341700000001,
+                "maximumMs": 7.41341700000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.174042000000014,
+                "p95Ms": 108.23245799999998,
+                "maximumMs": 108.23245799999998
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 7.157459000000017,
+                "p95Ms": 191.438209,
+                "maximumMs": 191.438209
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 7.191209000000015,
+                "p95Ms": 191.438209,
+                "maximumMs": 191.438209
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 17.564875
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.9808340000000015
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 8.358249999999998
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.095417000000012
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.309749999999994
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.191916000000006
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.035207999999997
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.196042000000006
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 7.558250000000001
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 313.3645
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 6.838957999999991
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 7.135499999999979
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 193.745583
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.872000000000014
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 7.042958999999996
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.415624999999977
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.506249999999966
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.241333999999995
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 6.793707999999981
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.1108749999999645
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 7.5553749999999695
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 7.2034589999999525
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.033500000000004
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 7.307042000000024
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 108.23245799999998
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 6.99837500000001
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 7.261624999999981
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 6.917833999999999
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 6.493415999999996
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.322625000000016
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.19387500000002
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.174042000000014
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 7.41341700000001
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 6.190041999999977
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.212666000000013
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.964082999999988
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 84.739125
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.699165999999991
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 7.157459000000017
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 191.438209
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 7.629291000000023
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.764750000000049
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.08058299999999
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 6.442541999999946
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 7.775458999999955
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 6.57608300000004
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.191209000000015
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.571332999999981
+            }
+          ]
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 6.359624999999994,
+          "p95Ms": 7.179291000000006,
+          "maximumMs": 79.931084,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 6.4363329999999905,
+            "p95Ms": 102.451,
+            "maximumMs": 207.80149999999998
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 6.4363329999999905,
+                "p95Ms": 7.14224999999999,
+                "maximumMs": 7.14224999999999
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 6.4456670000000145,
+                "p95Ms": 207.80149999999998,
+                "maximumMs": 207.80149999999998
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 6.173915999999991,
+                "p95Ms": 7.132041999999984,
+                "maximumMs": 7.132041999999984
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 6.355583999999993,
+                "p95Ms": 102.451,
+                "maximumMs": 102.451
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 6.348583000000019,
+                "p95Ms": 79.931084,
+                "maximumMs": 79.931084
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 6.359624999999994,
+                "p95Ms": 179.295167,
+                "maximumMs": 179.295167
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 6.33958299999999,
+                "p95Ms": 7.179291000000006,
+                "maximumMs": 7.179291000000006
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 6.347875000000002,
+                "p95Ms": 20.814958000000004,
+                "maximumMs": 20.814958000000004
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 14.530791999999998
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 207.80149999999998
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 7.14224999999999
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 6.428333000000009
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 6.3586669999999685
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 7.054874999999981
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.020959000000005
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 6.4456670000000145
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 6.361417000000017
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 6.129291999999964
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 7.0594580000000065
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.4363329999999905
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 102.451
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.265208000000001
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 6.044000000000011
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.132041999999984
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 6.454791999999998
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 6.355583999999993
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 6.006750000000011
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 7.090624999999989
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 5.379125000000016
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 6.434249999999992
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 6.010917000000006
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.173915999999991
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 179.295167
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 7.257916999999992
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 6.11541600000001
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.074083000000002
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 6.442125000000004
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 6.348583000000019
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 79.931084
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 8.031542000000002
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 6.132709000000034
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 5.4220000000000255
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 6.359624999999994
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.0779999999999745
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 20.814958000000004
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 8.508999999999986
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 6.991459000000006
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 7.179291000000006
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 6.347875000000002
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 6.257832999999991
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 7.003292000000002
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 6.084040999999999
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 6.4624999999999915
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 6.33958299999999
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 6.110791999999989
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 6.078541000000001
+            }
+          ]
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 3.845832999999999,
+          "p95Ms": 4.728999999999999,
+          "maximumMs": 4.842917,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 4.015332999999998,
+            "p95Ms": 7.139499999999998,
+            "maximumMs": 7.622917000000001
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 3.70791599999999,
+                "p95Ms": 4.61354200000001,
+                "maximumMs": 4.61354200000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 3.9241250000000036,
+                "p95Ms": 7.5418750000000045,
+                "maximumMs": 7.5418750000000045
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 3.8059590000000085,
+                "p95Ms": 4.820125000000004,
+                "maximumMs": 4.820125000000004
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 4.084208000000004,
+                "p95Ms": 7.139499999999998,
+                "maximumMs": 7.139499999999998
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 3.845832999999999,
+                "p95Ms": 4.842917,
+                "maximumMs": 4.842917
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 4.0014579999999995,
+                "p95Ms": 7.622917000000001,
+                "maximumMs": 7.622917000000001
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 3.7047090000000082,
+                "p95Ms": 4.649415999999988,
+                "maximumMs": 4.649415999999988
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 3.881416999999999,
+                "p95Ms": 6.909500000000001,
+                "maximumMs": 6.909500000000001
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 7.5418750000000045
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 4.118832999999995
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 4.526916999999997
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 3.70791599999999
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 3.9241250000000036
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 4.448750000000004
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 3.226124999999996
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 3.2746669999999938
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 4.61354200000001
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 3.4129999999999967
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 4.142792
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 3.452708000000001
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 7.139499999999998
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 4.084208000000004
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 4.392457999999998
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 3.8059590000000085
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 4.3336670000000055
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 4.486084000000005
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 3.437375000000003
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 3.567707999999996
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 4.820125000000004
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 3.5115410000000082
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 4.728999999999999
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 3.4290830000000057
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 7.622917000000001
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 4.402916999999995
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 4.5105840000000015
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 3.845832999999999
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 4.0014579999999995
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 4.477540999999988
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 3.4747500000000002
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 3.5906669999999963
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 4.842917
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 3.7576250000000044
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 4.7130420000000015
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 3.28425
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 6.909500000000001
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 4.015332999999998
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 4.295290999999999
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 3.6275419999999983
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 3.881416999999999
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 4.427374999999998
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 3.397583999999995
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 3.533332999999999
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 4.649415999999988
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 3.7047090000000082
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 4.594874999999988
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 3.267417000000009
+            }
+          ]
+        }
+      },
+      "retainedUniqueBodyBytes": 2424832,
+      "metadataRecordCount": 494,
+      "databaseBytes": 3563520,
+      "walBytes": 0,
+      "passed": true,
+      "passedIncludingWarmups": true
+    },
+    {
+      "retainedHistoryCount": 1000,
+      "bodyBytes": 16384,
+      "seedMs": 999.3127910000001,
+      "criterionP95Ms": 250,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 33.34883400000001,
+          "p95Ms": 155.15112499999998,
+          "maximumMs": 256.122833,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 36.344125000000005,
+            "p95Ms": 171.253333,
+            "maximumMs": 256.122833
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 25.588041000000032,
+                "p95Ms": 155.15112499999998,
+                "maximumMs": 155.15112499999998
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 29.124209000000008,
+                "p95Ms": 155.15112499999998,
+                "maximumMs": 155.15112499999998
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 19.151707999999985,
+                "p95Ms": 256.122833,
+                "maximumMs": 256.122833
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 19.151707999999985,
+                "p95Ms": 256.122833,
+                "maximumMs": 256.122833
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 44.510042,
+                "p95Ms": 129.37620799999996,
+                "maximumMs": 129.37620799999996
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 50.52525,
+                "p95Ms": 129.37620799999996,
+                "maximumMs": 129.37620799999996
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 33.34883400000001,
+                "p95Ms": 76.63483299999996,
+                "maximumMs": 76.63483299999996
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 44.867166,
+                "p95Ms": 171.253333,
+                "maximumMs": 171.253333
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 74.005458
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 34.973917000000014
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 16.58966699999999
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 29.124209000000008
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 29.74674999999999
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 79.38816700000004
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 155.15112499999998
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 25.588041000000032
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 25.409542000000044
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 16.487833000000023
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 16.492166999999995
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 75.66204199999993
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 36.344125000000005
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 18.881916000000004
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 256.122833
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 46.786
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 192.30033300000002
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 78.363833
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 18.041541999999936
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 65.90750000000003
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 15.570542000000046
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 17.251291000000037
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 19.151707999999985
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 16.081792000000064
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 89.55645799999999
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 50.52525
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 56.17320800000002
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 18.59099999999998
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 32.97754199999997
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 32.48320899999999
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 44.510042
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 62.99479200000002
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 129.37620799999996
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 76.970958
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 64.79458399999999
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 33.99166700000001
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 171.253333
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 61.66570799999997
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 63.008500000000026
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 44.867166
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 31.785459000000003
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 33.34883400000001
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 25.387833
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 25.305165999999986
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 76.63483299999996
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 31.330917
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 47.83304200000009
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 71.61812499999996
+            }
+          ]
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 25.054875000000038,
+          "p95Ms": 82.3576250000001,
+          "maximumMs": 174.90883299999996,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 25.260291000000052,
+            "p95Ms": 161.61075,
+            "maximumMs": 560.631208
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 15.740125000000035,
+                "p95Ms": 26.199749999999995,
+                "maximumMs": 26.199749999999995
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 15.913042000000019,
+                "p95Ms": 560.631208,
+                "maximumMs": 560.631208
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 63.77783299999999,
+                "p95Ms": 82.3576250000001,
+                "maximumMs": 82.3576250000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 40.91891700000002,
+                "p95Ms": 82.3576250000001,
+                "maximumMs": 82.3576250000001
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 17.19274999999999,
+                "p95Ms": 99.88020800000004,
+                "maximumMs": 99.88020800000004
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 23.74204199999997,
+                "p95Ms": 161.61075,
+                "maximumMs": 161.61075
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 31.325625000000002,
+                "p95Ms": 174.90883299999996,
+                "maximumMs": 174.90883299999996
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 31.325625000000002,
+                "p95Ms": 174.90883299999996,
+                "maximumMs": 174.90883299999996
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 560.631208
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 28.06595799999991
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 18.600000000000023
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 26.199749999999995
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 16.635042
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 15.913042000000019
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 14.981458999999973
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 14.284458000000086
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 15.558457999999973
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 16.462625000000003
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 15.740125000000035
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 15.066083999999933
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 33.715291
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 18.194041999999996
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 71.17549999999999
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 78.13479199999998
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 63.77783299999999
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 80.25491700000003
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 40.91891700000002
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 29.415291000000025
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 73.62366600000007
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 25.054875000000038
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 25.609958000000006
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 82.3576250000001
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 161.61075
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 24.595916999999986
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 62.14179200000001
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 46.33691699999997
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 16.47583400000002
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 16.923874999999953
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 99.88020800000004
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 17.19274999999999
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 16.337290999999993
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 14.350957999999935
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 24.112499999999955
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 23.74204199999997
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 75.071958
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 20.044832999999983
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 16.247709000000015
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 31.325625000000002
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 31.828834
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 42.27162499999997
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 14.443540999999982
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 48.62737499999997
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 79.70308399999999
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 15.937457999999992
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 25.260291000000052
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 174.90883299999996
+            }
+          ]
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 20.824915999999973,
+          "p95Ms": 45.04033399999997,
+          "maximumMs": 97.91624999999999,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 21.811667,
+            "p95Ms": 168.173792,
+            "maximumMs": 341.11812499999996
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 14.472000000000094,
+                "p95Ms": 18.408916999999974,
+                "maximumMs": 18.408916999999974
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 15.145999999999958,
+                "p95Ms": 341.11812499999996,
+                "maximumMs": 341.11812499999996
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 15.088084000000038,
+                "p95Ms": 23.430082999999968,
+                "maximumMs": 23.430082999999968
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 20.33783299999999,
+                "p95Ms": 256.876542,
+                "maximumMs": 256.876542
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 23.08254199999999,
+                "p95Ms": 97.91624999999999,
+                "maximumMs": 97.91624999999999
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 23.12783300000001,
+                "p95Ms": 97.91624999999999,
+                "maximumMs": 97.91624999999999
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 22.679666999999995,
+                "p95Ms": 57.14020799999997,
+                "maximumMs": 57.14020799999997
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 23.315207999999984,
+                "p95Ms": 66.25375,
+                "maximumMs": 66.25375
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 168.173792
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 341.11812499999996
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 14.472000000000094
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 18.408916999999974
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 14.001082999999994
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 16.245000000000005
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 16.233166000000097
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 13.301625000000058
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 15.145999999999958
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 16.066374999999994
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 14.441790999999967
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 13.45154100000002
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 49.87866700000001
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 256.876542
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 23.430082999999968
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 21.538292000000013
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 21.468250000000012
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 22.49912500000005
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 20.33783299999999
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 15.088084000000038
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 12.44274999999999
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 14.4375
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 14.082874999999945
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 14.073083999999994
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 33.218959000000005
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 48.02537500000001
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 22.549499999999995
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 22.393
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 97.91624999999999
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 24.194958000000042
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 23.783916999999974
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 23.08254199999999
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 21.811667
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 45.04033399999997
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 23.12783300000001
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 20.824915999999973
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 66.25375
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 26.14925000000001
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 21.766750000000002
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 24.211374999999975
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 13.34650000000002
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 31.460999999999984
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 15.994708000000003
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 13.427167000000026
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 23.40625
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 22.679666999999995
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 23.315207999999984
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 57.14020799999997
+            }
+          ]
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 22.108374999999995,
+          "p95Ms": 30.696708,
+          "maximumMs": 34.19116700000001,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 22.873333000000002,
+            "p95Ms": 32.00079199999999,
+            "maximumMs": 34.19116700000001
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 22.74829200000002,
+                "p95Ms": 25.12120800000001,
+                "maximumMs": 25.12120800000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 23.01154200000002,
+                "p95Ms": 32.00079199999999,
+                "maximumMs": 32.00079199999999
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 22.00354200000001,
+                "p95Ms": 32.06625000000001,
+                "maximumMs": 32.06625000000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 22.83408399999999,
+                "p95Ms": 32.06625000000001,
+                "maximumMs": 32.06625000000001
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 21.308041000000003,
+                "p95Ms": 34.19116700000001,
+                "maximumMs": 34.19116700000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 21.982665999999995,
+                "p95Ms": 34.19116700000001,
+                "maximumMs": 34.19116700000001
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 22.411374999999992,
+                "p95Ms": 30.696708,
+                "maximumMs": 30.696708
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 22.905875000000037,
+                "p95Ms": 30.696708,
+                "maximumMs": 30.696708
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 29.141166999999996
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 32.00079199999999
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 25.12120800000001
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 24.960250000000002
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 23.261459000000002
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 21.759374999999977
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 21.826166
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 22.74829200000002
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 23.585041999999987
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 23.01154200000002
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 20.579499999999996
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 20.03370799999999
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 29.268833000000008
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 29.027792000000005
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 20.123999999999995
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 32.06625000000001
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 22.83408399999999
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 22.00354200000001
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 20.747625
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 23.706124999999986
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 23.134667000000036
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 24.734249999999975
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 20.723666999999978
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 20.267334000000005
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 28.144167000000003
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 28.759667000000007
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 19.682958
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 34.19116700000001
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 23.686042000000015
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 22.873333000000002
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 20.600499999999982
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 21.308041000000003
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 22.108374999999995
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 21.982665999999995
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 20.517166999999972
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 20.29037500000004
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 28.488999999999997
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 27.00325000000001
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 22.962666999999996
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 30.696708
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 22.987957999999992
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 22.08058299999999
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 21.729416999999984
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 22.411374999999992
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 22.905875000000037
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 21.48429200000004
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 24.123833999999988
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 20.19020899999998
+            }
+          ]
+        }
+      },
+      "retainedUniqueBodyBytes": 17170432,
+      "metadataRecordCount": 3194,
+      "databaseBytes": 24379392,
+      "walBytes": 0,
+      "passed": true,
+      "passedIncludingWarmups": true
+    },
+    {
+      "retainedHistoryCount": 10000,
+      "bodyBytes": 1024,
+      "seedMs": 35217.179040999996,
+      "criterionP95Ms": 1000,
+      "operations": {
+        "send": {
+          "samples": 40,
+          "p50Ms": 224.4702500000003,
+          "p95Ms": 659.1064999999999,
+          "maximumMs": 872.638541,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 228.8373749999996,
+            "p95Ms": 686.304167,
+            "maximumMs": 872.638541
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 220.50279199999977,
+                "p95Ms": 659.1064999999999,
+                "maximumMs": 659.1064999999999
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 220.50279199999977,
+                "p95Ms": 659.1064999999999,
+                "maximumMs": 659.1064999999999
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 232.00295800000004,
+                "p95Ms": 374.09358399999974,
+                "maximumMs": 374.09358399999974
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 238.0664999999999,
+                "p95Ms": 667.5320409999999,
+                "maximumMs": 667.5320409999999
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 240.71462500000007,
+                "p95Ms": 618.9895840000001,
+                "maximumMs": 618.9895840000001
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 240.71462500000007,
+                "p95Ms": 618.9895840000001,
+                "maximumMs": 618.9895840000001
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 160.80829099999983,
+                "p95Ms": 872.638541,
+                "maximumMs": 872.638541
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 167.38404199999968,
+                "p95Ms": 872.638541,
+                "maximumMs": 872.638541
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 411.123917
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 166.848209
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 173.81229200000007
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 659.1064999999999
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 233.2711670000001
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 163.92941700000006
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 395.03879199999983
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 224.26600000000008
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 225.392875
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 166.08224999999993
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 153.72466600000007
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 220.50279199999977
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 667.5320409999999
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 340.37479199999996
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 156.14462500000013
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 166.69337500000006
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 238.0664999999999
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 310.7249589999999
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 160.8500829999998
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 232.00295800000004
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 304.7292080000002
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 172.973708
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 294.0778339999997
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 374.09358399999974
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 322.55512500000003
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 171.254666
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 355.0871249999999
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 390.7203330000001
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 252.03162499999985
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 240.71462500000007
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 618.9895840000001
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 548.6621250000003
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 223.4454999999998
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 224.4702500000003
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 228.8373749999996
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 153.12649999999985
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 238.62762500000002
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 686.304167
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 160.3304169999999
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 872.638541
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 160.80829099999983
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 386.12483299999985
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 767.4182500000002
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 221.25595900000008
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 153.6933339999996
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 167.38404199999968
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 118.736042
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 113.95662500000026
+            }
+          ]
+        },
+        "readState": {
+          "samples": 40,
+          "p50Ms": 237.12012499999992,
+          "p95Ms": 548.1930840000002,
+          "maximumMs": 680.978041,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 256.14725,
+            "p95Ms": 621.607,
+            "maximumMs": 741.826416
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 226.4917499999999,
+                "p95Ms": 539.962583,
+                "maximumMs": 539.962583
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 225.68562500000007,
+                "p95Ms": 539.962583,
+                "maximumMs": 539.962583
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 226.58254199999988,
+                "p95Ms": 621.607,
+                "maximumMs": 621.607
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 231.07329200000004,
+                "p95Ms": 741.826416,
+                "maximumMs": 741.826416
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 237.12012499999992,
+                "p95Ms": 548.1930840000002,
+                "maximumMs": 548.1930840000002
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 305.43224999999984,
+                "p95Ms": 548.1930840000002,
+                "maximumMs": 548.1930840000002
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 240.31025,
+                "p95Ms": 680.978041,
+                "maximumMs": 680.978041
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 256.14725,
+                "p95Ms": 680.978041,
+                "maximumMs": 680.978041
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 212.880791
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 175.38641700000005
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 259.4715
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 172.18158400000004
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 164.08566600000006
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 411.8826660000002
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 331.0730000000001
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 226.4917499999999
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 225.3176249999999
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 312.3768329999998
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 539.962583
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 225.68562500000007
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 741.826416
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 413.9297499999999
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 160.92600000000016
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 322.74641700000006
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 161.66824999999994
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 226.58254199999988
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 231.07329200000004
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 309.4750409999997
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 221.45550000000003
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 621.607
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 316.9625000000001
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 216.71787499999982
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 470.542667
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 437.7648750000001
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 160.81708400000014
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 485.93729200000007
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 548.1930840000002
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 308.63683400000036
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 305.43224999999984
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 237.12012499999992
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 226.67095900000004
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 307.934041
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 165.00904200000014
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 219.24516700000004
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 299.144208
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 258.924833
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 680.978041
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 240.31025
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 396.6429169999999
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 455.44270800000004
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 312.56725000000006
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 227.49241699999993
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 236.91741600000023
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 216.40416700000014
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 256.14725
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 222.8048329999997
+            }
+          ]
+        },
+        "ownership": {
+          "samples": 40,
+          "p50Ms": 210.97145899999998,
+          "p95Ms": 491.07054100000005,
+          "maximumMs": 519.6965410000003,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 213.69370799999996,
+            "p95Ms": 493.11808299999996,
+            "maximumMs": 540.900875
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 238.5274589999999,
+                "p95Ms": 519.6965410000003,
+                "maximumMs": 519.6965410000003
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 238.5274589999999,
+                "p95Ms": 519.6965410000003,
+                "maximumMs": 519.6965410000003
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 213.50145800000018,
+                "p95Ms": 459.6048750000002,
+                "maximumMs": 459.6048750000002
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 213.69370799999996,
+                "p95Ms": 459.6048750000002,
+                "maximumMs": 459.6048750000002
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 199.04087500000003,
+                "p95Ms": 344.2835,
+                "maximumMs": 344.2835
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 199.21941700000025,
+                "p95Ms": 540.900875,
+                "maximumMs": 540.900875
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 196.963166,
+                "p95Ms": 493.11808299999996,
+                "maximumMs": 493.11808299999996
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 207.91320799999994,
+                "p95Ms": 493.11808299999996,
+                "maximumMs": 493.11808299999996
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 183.121042
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 298.35949999999997
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 238.5274589999999
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 210.97145899999998
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 280.010541
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 193.16487500000017
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 267.59612500000003
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 329.338792
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 193.493833
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 519.6965410000003
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 273.7488750000002
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 211.17054099999996
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 338.060917
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 213.69370799999996
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 310.6681249999999
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 214.03812500000004
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 196.48000000000002
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 196.6619579999999
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 390.4951249999999
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 459.6048750000002
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 189.50575000000026
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 410.12570800000003
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 213.50145800000018
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 142.88295800000014
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 254.765833
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 540.900875
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 199.04087500000003
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 344.2835
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 196.12033399999996
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 195.3778749999999
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 195.91979200000014
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 199.21941700000025
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 258.8964589999996
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 200.36745900000005
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 192.6360840000002
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 290.618375
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 408.396
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 238.90445800000003
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 493.11808299999996
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 457.53445899999997
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 196.963166
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 264.44658400000003
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 196.91420800000014
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 187.87620800000013
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 207.91320799999994
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 190.49299999999994
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 491.07054100000005
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 107.50179200000002
+            }
+          ]
+        },
+        "page": {
+          "samples": 40,
+          "p50Ms": 210.460917,
+          "p95Ms": 226.63858299999993,
+          "maximumMs": 231.03954199999998,
+          "includingWarmups": {
+            "samples": 48,
+            "p50Ms": 211.96445799999992,
+            "p95Ms": 248.006417,
+            "maximumMs": 251.46808300000004
+          },
+          "clients": [
+            {
+              "worker": 0,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 211.55445800000007,
+                "p95Ms": 222.82608300000015,
+                "maximumMs": 222.82608300000015
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 211.998875,
+                "p95Ms": 248.006417,
+                "maximumMs": 248.006417
+              }
+            },
+            {
+              "worker": 1,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 204.64591599999994,
+                "p95Ms": 226.77579100000003,
+                "maximumMs": 226.77579100000003
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 211.74791599999992,
+                "p95Ms": 246.073958,
+                "maximumMs": 246.073958
+              }
+            },
+            {
+              "worker": 2,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 208.37770899999998,
+                "p95Ms": 226.63858299999993,
+                "maximumMs": 226.63858299999993
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 209.698625,
+                "p95Ms": 248.41537500000004,
+                "maximumMs": 248.41537500000004
+              }
+            },
+            {
+              "worker": 3,
+              "measured": {
+                "samples": 10,
+                "p50Ms": 207.81237499999997,
+                "p95Ms": 231.03954199999998,
+                "maximumMs": 231.03954199999998
+              },
+              "includingWarmups": {
+                "samples": 12,
+                "p50Ms": 212.54033300000003,
+                "p95Ms": 251.46808300000004,
+                "maximumMs": 251.46808300000004
+              }
+            }
+          ],
+          "measurements": [
+            {
+              "worker": 0,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 248.006417
+            },
+            {
+              "worker": 0,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 241.086167
+            },
+            {
+              "worker": 0,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 211.998875
+            },
+            {
+              "worker": 0,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 211.37275
+            },
+            {
+              "worker": 0,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 216.8427499999999
+            },
+            {
+              "worker": 0,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 222.82608300000015
+            },
+            {
+              "worker": 0,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 214.18016699999998
+            },
+            {
+              "worker": 0,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 204.198167
+            },
+            {
+              "worker": 0,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 202.94045800000004
+            },
+            {
+              "worker": 0,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 211.55445800000007
+            },
+            {
+              "worker": 0,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 218.80604099999982
+            },
+            {
+              "worker": 0,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 202.140042
+            },
+            {
+              "worker": 1,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 246.073958
+            },
+            {
+              "worker": 1,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 241.578667
+            },
+            {
+              "worker": 1,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 212.34325
+            },
+            {
+              "worker": 1,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 211.74791599999992
+            },
+            {
+              "worker": 1,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 226.77579100000003
+            },
+            {
+              "worker": 1,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 203.80495799999994
+            },
+            {
+              "worker": 1,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 202.41270799999984
+            },
+            {
+              "worker": 1,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 213.6578340000001
+            },
+            {
+              "worker": 1,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 202.29829199999995
+            },
+            {
+              "worker": 1,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 220.74837500000012
+            },
+            {
+              "worker": 1,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 204.64591599999994
+            },
+            {
+              "worker": 1,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 203.53537499999993
+            },
+            {
+              "worker": 2,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 246.84220899999997
+            },
+            {
+              "worker": 2,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 248.41537500000004
+            },
+            {
+              "worker": 2,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 208.37770899999998
+            },
+            {
+              "worker": 2,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 210.460917
+            },
+            {
+              "worker": 2,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 221.44499999999994
+            },
+            {
+              "worker": 2,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 202.58112500000016
+            },
+            {
+              "worker": 2,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 226.63858299999993
+            },
+            {
+              "worker": 2,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 203.23891700000013
+            },
+            {
+              "worker": 2,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 204.47887500000002
+            },
+            {
+              "worker": 2,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 211.96445799999992
+            },
+            {
+              "worker": 2,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 203.35158300000012
+            },
+            {
+              "worker": 2,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 209.698625
+            },
+            {
+              "worker": 3,
+              "sample": 0,
+              "phase": "warmup",
+              "durationMs": 251.46808300000004
+            },
+            {
+              "worker": 3,
+              "sample": 1,
+              "phase": "warmup",
+              "durationMs": 232.23195800000002
+            },
+            {
+              "worker": 3,
+              "sample": 2,
+              "phase": "measured",
+              "durationMs": 213.51875000000007
+            },
+            {
+              "worker": 3,
+              "sample": 3,
+              "phase": "measured",
+              "durationMs": 212.54033300000003
+            },
+            {
+              "worker": 3,
+              "sample": 4,
+              "phase": "measured",
+              "durationMs": 231.03954199999998
+            },
+            {
+              "worker": 3,
+              "sample": 5,
+              "phase": "measured",
+              "durationMs": 207.81237499999997
+            },
+            {
+              "worker": 3,
+              "sample": 6,
+              "phase": "measured",
+              "durationMs": 203.9542919999999
+            },
+            {
+              "worker": 3,
+              "sample": 7,
+              "phase": "measured",
+              "durationMs": 214.36404199999993
+            },
+            {
+              "worker": 3,
+              "sample": 8,
+              "phase": "measured",
+              "durationMs": 204.88745799999992
+            },
+            {
+              "worker": 3,
+              "sample": 9,
+              "phase": "measured",
+              "durationMs": 202.44708300000002
+            },
+            {
+              "worker": 3,
+              "sample": 10,
+              "phase": "measured",
+              "durationMs": 219.98391600000014
+            },
+            {
+              "worker": 3,
+              "sample": 11,
+              "phase": "measured",
+              "durationMs": 204.9284160000002
+            }
+          ]
+        }
+      },
+      "retainedUniqueBodyBytes": 10289152,
+      "metadataRecordCount": 30194,
+      "databaseBytes": 76009472,
+      "walBytes": 0,
+      "passed": true,
+      "passedIncludingWarmups": true
+    }
+  ],
+  "finishedAt": "2026-12-14T05:54:34.935Z",
+  "sourceCommitAfter": "57f99f7039fc88bfcb48f5943ec4e42778bdaaec",
+  "sourceDigestAfter": "ac35462e2892d961bc48686d9c9c232783619d9547af677c80a7603e710a6846",
+  "workingTreeDirtyAfter": false,
+  "harnessDigestAfter": "7a52095c9623829d3843777738a184818e529ab824c0c373e9fbfecabdbaa8df",
+  "sourceUnchanged": true
+}
