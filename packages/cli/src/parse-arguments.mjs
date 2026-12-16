@@ -42,6 +42,7 @@ export const commands = {
   "notification route configure": { operation: "configureRoute" },
   "notification route enable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: true } },
   "notification route disable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: false } },
+  "notification hold resolve": { operation: "resolveNotificationHold", inbox: true, flags: ["request-id", "attempt-id", "route-revision", "expected-revision"] },
   "notification retry": { operation: "retryNotifications", inbox: true, flags: ["request-id"] },
   "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["origin-instance", "message-id"] },
   "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["origin-instance", "message-id", "limit", "cursor", "pages"] },
@@ -57,7 +58,7 @@ const globalFlags = { instance: "instanceManifestFilePath", inbox: "defaultInbox
 const booleanFlags = new Set(["quiet", "bypass-focus", "help"]);
 const adapterFlags = new Set(["inspection-cli", "pages"]);
 const repeatableFlags = new Set(["to", "message-id"]);
-const fieldFlags = { "peer-instance": "instanceId", "origin-instance": "originInstanceId", "expected-revision": "expectedRevision", outcome: "outcome", "dispatch-state": "dispatchState", "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
+const fieldFlags = { "attempt-id": "attemptId", "route-revision": "routeRevision", "peer-instance": "instanceId", "origin-instance": "originInstanceId", "expected-revision": "expectedRevision", outcome: "outcome", "dispatch-state": "dispatchState", "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
 
 export function parseArguments(arguments_) {
   const flags = Object.create(null);

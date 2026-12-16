@@ -10,7 +10,7 @@ import { getEffectiveSchedule, mergeSettings, validateSettings } from "./setting
 const mutationOperations = new Set([
   "setInstanceSettings", "setReadState", "setPlacement", "deleteMessages",
   "setNotificationMode", "setFocus", "configureRoute", "setRouteEnabled",
-  "retryNotifications", "cancelOutgoingMessage", "pruneOutgoingMessage", "configurePeer",
+  "retryNotifications", "resolveNotificationHold", "cancelOutgoingMessage", "pruneOutgoingMessage", "configurePeer",
 ]);
 
 export function executeOperation(state, operation, input, context) {
@@ -41,6 +41,7 @@ export function executeOperation(state, operation, input, context) {
     case "configureRoute": return configureRoute(state, input, context);
     case "setRouteEnabled": return setRouteEnabled(state, input, context);
     case "retryNotifications": return retryNotifications(state, input, context);
+    case "resolveNotificationHold": return resolveNotificationHold(state, input, context);
     default: throw new InboxError("INVALID_INPUT", "Unknown operation.", { operation });
   }
 }
@@ -68,6 +69,8 @@ export function getPublicRoute(state, route, now) {
     scheduleOverrides: structuredClone(route.scheduleOverrides),
     effectiveSchedule: structuredClone(getEffectiveSchedule(state, route)),
     blocked: structuredClone(route.blocked),
+    uncertainOutcomePolicy: route.uncertainOutcomePolicy ?? "retry",
+    uncertainHold: structuredClone(route.uncertainHold ?? null),
     lastBlockEvidence: structuredClone(route.lastBlockEvidence ?? null),
     progress: structuredClone(route.progress),
   };
@@ -518,6 +521,7 @@ function configureRoute(state, input, context) {
   validateCommandAction(input.action);
 
   const scheduleOverrides = structuredClone(input.scheduleOverrides ?? {});
+  const uncertainOutcomePolicy = input.uncertainOutcomePolicy ?? "retry";
 
   validateSettings(mergeSettings(state.instance.settings, { schedule: scheduleOverrides }));
 
@@ -535,6 +539,10 @@ function configureRoute(state, input, context) {
     changedFields.scheduleOverrides = scheduleOverrides;
   }
 
+  if (!routeExisting || (routeExisting.uncertainOutcomePolicy ?? "retry") !== uncertainOutcomePolicy) {
+    changedFields.uncertainOutcomePolicy = uncertainOutcomePolicy;
+  }
+
   if (routeExisting?.blocked) changedFields.blocked = null;
 
   const changed = !routeExisting || Object.keys(changedFields).length > 0;
@@ -545,6 +553,7 @@ function configureRoute(state, input, context) {
     revision: "0",
     blocked: null,
     recoveryNotBefore: null,
+    uncertainHold: null,
     progress: {
       lastAdmissionAt: null,
       retryNotBefore: null,
@@ -557,6 +566,7 @@ function configureRoute(state, input, context) {
   if (changed) {
     route.action = action;
     route.scheduleOverrides = scheduleOverrides;
+    route.uncertainOutcomePolicy = uncertainOutcomePolicy;
     route.blocked = null;
     route.revision = incrementPosition(route.revision);
     state.routes[input.inboxId] = route;
@@ -603,6 +613,27 @@ function retryNotifications(state, input, context) {
 
   return buildReceipt(input, "retryNotifications", context, [
     buildResource("route", input.inboxId, input.inboxId, route.revision, changed ? { blocked: null } : {}),
+  ]);
+}
+
+function resolveNotificationHold(state, input, context) {
+  const route = getConfiguredRoute(state, input.inboxId);
+
+  checkRevision(route.revision, input.expectedRevision, "route", input.inboxId);
+
+  if (!route.uncertainHold || route.uncertainHold.attemptId !== input.attemptId
+    || route.uncertainHold.routeRevision !== input.routeRevision) {
+    throw new InboxError("NOTIFICATION_HOLD_CONFLICT", "The route does not have the selected uncertain-attempt hold.", {
+      inboxId: input.inboxId,
+      uncertainHold: structuredClone(route.uncertainHold ?? null),
+    });
+  }
+
+  route.uncertainHold = null;
+  route.revision = incrementPosition(route.revision);
+
+  return buildReceipt(input, "resolveNotificationHold", context, [
+    buildResource("route", input.inboxId, input.inboxId, route.revision, { uncertainHold: null }),
   ]);
 }
 

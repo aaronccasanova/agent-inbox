@@ -1,6 +1,6 @@
 # Agent Inbox acceptance criteria
 
-This is the normative verification appendix to revision 5 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to revision 6 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -269,3 +269,19 @@ These gates apply alongside the retained recipient/notification scenarios. The n
 | O25 | Ownership observation unavailable. | Preserve actual storage error and absent observation, never fabricate competing-owner evidence. |
 
 The process proof for O02-O04 deletes accepted recipient copies before recovery, creates a previously rejected inbox without reviving its rejection, and removes caller-body recovery sources. In-memory transition tests supplement this proof but cannot replace it.
+
+## 13. Uncertain notification hold gates
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| U01 | A real command appends then reports uncertain, with the policy omitted. Repeat with B arriving before retry. | Automatic retry remains the default. Distinct notices cover A then A, or A then A+B, without duplicating message acceptance. |
+| U02 | Opt into hold, append then report uncertain, reopen, and accept B. | One append until resolution, visible durable cause, no next evaluation timer, B retrievable, unchanged unread/repeat state. |
+| U03 | Resolve with a wrong attempt, original revision, missing fence, or stale current revision. | Explicit no-effect failure. Current hold/configuration remains unchanged. |
+| U04 | Disable/re-enable, retry, or replace configuration/policy while held. | Existing hold and original cause survive. Refreshed explicit resolution can release it. |
+| U05 | Read A or change focus/suppression while held, then resolve. | Current state governs new membership. Controls and unexpired cooldowns remain authoritative. No historical attempt is relabeled submitted. |
+| U06 | SIGKILL the engine after a flushed command append and before settlement. Restart after lease expiry. | Recovery records uncertain and durably holds the route. No second append before explicit resolution. B stays retrievable. |
+| U07 | Replace a route while an old attempt is active, then settle or recover that attempt as uncertain. | Old result is stale and cannot hold the replacement. Its own active slot is released. |
+| U08 | Lose the resolution response, recover its receipt, then create another hold and replay the old request. | Historical receipt is replayed without changing the later hold. |
+| U09 | Hold after older attempt history at retention limit one. | Held cause and newest membership remain inspectable across reopen. |
+| U10 | Resolve using CLI flags, full JSON, and the SDK. | Matching schemas, receipts, and replay behavior. |
+| U11 | Open schema 3 with the prior schema-2 engine, and open schema 2 with the current engine. | Refuse before mutation. Preserve source bytes and retained data. No implicit conversion or new effects. |

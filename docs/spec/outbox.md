@@ -1,6 +1,6 @@
 # Durable outgoing communication
 
-This is the normative revision 5 extension to the [behavioral specification](specification.md). It defines API major 2 and persistent schema 2. Distribution remains source builds and snapshots pinned to Git commits. These technical markers protect interpretation and data integrity. They do not establish a package-release or compatibility-tier policy.
+This is the normative revision 6 extension to the [behavioral specification](specification.md). It defines API major 2 and persistent schema 3, including the hold-aware storage boundary in the behavioral specification. Distribution remains source builds and snapshots pinned to Git commits. These technical markers protect interpretation and data integrity. They do not establish a package-release or compatibility-tier policy.
 
 ## One send path and responsibility
 
@@ -64,7 +64,7 @@ Hosted shared storage is a different deployment model. The shipped storage drive
 
 ## Migration and restoration
 
-Schema 1 writers MUST reject schema 2 data. Schema 2 readers MUST reject schema 1 data until explicit offline migration. Migration creates a new target copy after all source engines/writers stop. It preserves recipient content, known outcomes, deduplication, controls, and mutation receipts. Old fingerprints cannot reconstruct missing sender content or undeclared ownership. Such history is explicitly unavailable and MUST NOT be invented or automatically resent.
+Earlier schema 1 and 2 writers MUST reject schema 3 data. Current readers MUST reject schema 1 and 2 data unchanged. Explicit offline migration supports schema 1 to a separate schema 3 copy. This commit provides no schema 2 conversion. Migration creates a new target copy after all source engines/writers stop. It preserves recipient content, known outcomes, deduplication, controls, and mutation receipts. Old fingerprints cannot reconstruct missing sender content or undeclared ownership. Such history is explicitly unavailable and MUST NOT be invented or automatically resent.
 
 An ordinary restart assumes intact durable history. A backup restore that loses acceptance, cancellation, or deduplication evidence is a discontinuity. The supported restore operation creates a quarantined copy, rotates the recovery generation, and blocks new commitments and automatic dispatch. Quarantine applies to both outgoing transport and notification actions in engine step and engine run, including after ordinary cooldowns expire. Inspection preserves item eligibility, progress, and historical attempts without scheduling overdue notification wakeups. Reacquiring an expired inspection lease MUST NOT settle pre-restore attempts, change their route pacing, or prune retained notification evidence. Existing historical receipts remain inspectable. There is no automatic unblock or generation adoption. Reconciliation requires surviving durable evidence. Without it, use a deliberately new instance identity for new work and retain the quarantined copy for inspection.
 

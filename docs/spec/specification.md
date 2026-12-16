@@ -1,6 +1,6 @@
 # Agent Inbox specification
 
-Specification revision: 5, revised December 13, 2026. API major 2 and persistent schema 2 deliberately replace the prior ordinary send contract. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
+Specification revision: 6, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
 
 Revisions 1-4 established recipient lifecycle, notification controls, exact notice membership, message-filtered attempt history, and lazy page traversal. Those controls remain except for the qualified identities and explicit changes below.
 
@@ -227,7 +227,7 @@ Track a separate notification-control revision for each item and inbox. Focus ch
 
 ### 8.1 One coordinated schedule
 
-The current contract has at most one configured route per inbox. It can be absent, disabled, enabled, or visibly blocked. The engine may execute routes concurrently within a bounded instance limit, but each route admits at most one logically active attempt. Optional future multi-endpoint delivery requires a separate contract.
+The current contract has at most one configured route per inbox. It can be absent, disabled, enabled, visibly blocked, or held after an uncertain attempt. The engine may execute routes concurrently within a bounded instance limit, but each route admits at most one logically active attempt. Optional future multi-endpoint delivery requires a separate contract.
 
 All new arrivals, state changes, controls, focus transitions, configuration changes, and timers enter the same scheduling evaluation. The engine MUST provide prompt event-driven evaluation and periodic reconciliation. It MUST NOT require an agent to poll in order for engine recovery to work. Events are hints, and durable state is authoritative.
 
@@ -237,7 +237,7 @@ A fresh message can be due before an older item's next repeat. The older repeat 
 
 ### 8.2 Admission and coalescing
 
-At admission, atomically recheck current item eligibility, due times, control revisions, route enablement/configuration, ownership, route cooldown, and the absence of another active attempt. Persist an attempt ID, route revision, ownership epoch, admission time, deadline, and covered item generation references before invoking external delivery.
+At admission, atomically recheck current item eligibility, due times, control revisions, route enablement/configuration, ownership, route cooldown, the absence of an uncertain-outcome hold, and the absence of another active attempt. Persist an attempt ID, route revision, ownership epoch, admission time, deadline, and covered item generation references before invoking external delivery.
 
 Cover up to the configured maximum of currently due eligible items, ordered by due time then acceptance position. Multiple covered items produce **one compact notice**, not one invocation per message. Work outside coverage remains due. In particular, an attempt admitted during focus can cover only allowed bypass items, and cannot consume the due status of ordinary deferred items.
 
@@ -253,7 +253,7 @@ The admission transaction is the ordering boundary for controls. A control commi
 | --- | --- | --- |
 | `submitted` | Delivery action completed its submission step. No harness receipt is required. | Record attempt evidence. For still-current covered generations, advance their repeat stage and schedule their next notice. |
 | `temporaryFailure` | A retryable failure was observed. It may still have produced an external effect unless the action can prove otherwise. | Keep work outstanding and apply route failure backoff. |
-| `uncertain` | Deadline, interrupted action, lost result, or interrupted engine leaves external outcome unknown. | Keep work outstanding and apply the same conservative failure backoff. |
+| `uncertain` | Deadline, interrupted action, lost result, or interrupted engine leaves external outcome unknown. | Keep work outstanding and apply the same conservative failure backoff. An opted-in route also enters a durable hold. |
 | `blocked` | Definite unusable configuration or endpoint requires repair. | Retain work, stop route attempts, expose a reason. |
 | `canceledBeforeInvocation` | An admitted attempt was conclusively canceled without invoking the action. | Preserve work for current policy evaluation, without counting a delivery failure. |
 
@@ -261,7 +261,19 @@ No outcome creates a message read state or terminal delivered-notification flag.
 
 Route health and item progress have different fences. A matching active attempt, route revision, and ownership epoch may update route failure evidence even if its covered item was read, deleted, or rearmed meanwhile. Updating an item's repeat progress additionally requires its covered generation and captured item/inbox notification-control revisions to match. A stale item result cannot postpone that item's newly resumed work. A stale route result cannot block or reschedule a replacement route. Deletion/read/archive/control changes always remain authoritative. Completing an obsolete attempt may release only its own active slot, never another attempt's slot.
 
-### 8.4 Timing defaults
+### 8.4 Uncertain-outcome holds
+
+Routes default to `uncertainOutcomePolicy:"retry"`. A route may opt into `"hold"` when another invocation requires external reconciliation. A current attempt that settles as `uncertain`, including an abandoned attempt recovered as uncertain, atomically establishes a durable route-wide hold with its attempt ID, original route revision, settlement time, and outcome code. The same route and ownership fences apply as for failure backoff. An obsolete attempt cannot hold a replacement route.
+
+While held, the engine admits no further notifications on that route, including for new messages. Acceptance, direct retrieval, message state, and controls remain available. The hold does not report submission, advance repeat progress, or mark messages read. Status reports `uncertainHold` independently of eligibility, and the held route has no timed next evaluation. Other routes and outgoing delivery continue normally.
+
+Only `resolveNotificationHold` releases an existing hold. The command requires a stable request ID, the exact held attempt ID and original route revision, and an expected revision matching the current route. All conditions are checked in one transaction. Configuration, enablement, retry, and uncertainty-policy changes preserve an existing hold. Its original revision evidence remains frozen even if the current route revision changes. Stale resolutions fail without modifying a newer route or hold. Successful resolution increments the route revision and returns an ordinary replayable mutation receipt. Replaying that receipt cannot release a later hold.
+
+Resolution authorizes reevaluation, not a claim about the external effect. It leaves the attempt uncertain and preserves failure cooldowns, pacing, and message progress. The next admission evaluates current unread items, controls, and route settings, with a new notice identity and potentially different membership. Integrations determine whether the external effect occurred and make any necessary message/control changes before releasing the hold. A hold reduces automatic repetition after uncertainty but does not provide exactly-once effects or retract an existing effect. `temporaryFailure` remains retryable under either policy, so an adapter requiring reconciliation must report an ambiguous effect as `uncertain`.
+
+The hold stores its minimal cause directly on the route, independently of detailed attempt retention. The held cause is normally the newest attempt, as no later notification is admitted while held. Notice membership remains subject to the ordinary attempt-history contract.
+
+### 8.5 Timing defaults
 
 All durations below are engineering defaults, not measured optima. Their effective values MUST be inspectable and validated. Numeric changes preserve state and never silently abandon outstanding work.
 
@@ -286,13 +298,13 @@ If nothing eligible remains, no action is invoked. Keep route cooldown evidence,
 
 No built-in attempt-count or age budget abandons eligible work. Consumers can disable, suppress, or postpone explicitly. Invalid destinations remain blocked rather than receiving a tight infinite retry loop. This is persistent scheduled work with bounded invocations, not an indefinitely occupied call stack.
 
-### 8.5 Clock and restart behavior
+### 8.6 Clock and restart behavior
 
 Use UTC absolute instants for persisted due times and postponements. Use a monotonic clock for elapsed invocation deadlines and minimum intervals during a process lifetime. A clock jump must not produce a busy loop or erase a control. On recovery of abandoned ownership after an abnormal stop, durably record one recovery admission floor per route at recovery time plus that route's effective minimum interval. Admission remains no earlier than this floor and existing deadlines. Persist the floor so subsequent bounded-step processes do not move it forward again. A clean shutdown, clean step handoff, or first-ever startup creates no new recovery floor. Future deadlines and already chosen jitter remain intact.
 
 A forward clock adjustment can make an absolute postponement expire earlier in real elapsed time. A backward adjustment can delay it. The system must document this normal wall-clock dependence, expose clock anomalies, and coalesce overdue work. It does not promise correctness against arbitrary clock corruption or reconstruct elapsed time while the machine was off.
 
-Restart preserves modes, focus/bypass, route settings, item generations, due times, failure progress, and minimal attempt recovery records. An abandoned active attempt becomes uncertain after ownership recovery. Its side effect may already have occurred. Recover one ordinary schedule, not one notice per missed timer. Permanent blockage persists until repair. A stopped engine does not revoke inbox addressability.
+Restart preserves modes, focus/bypass, route settings, item generations, due times, failure progress, and minimal attempt recovery records. An abandoned active attempt becomes uncertain after ownership recovery. Its side effect may already have occurred. Recover one ordinary schedule, not one notice per missed timer. Permanent blockage persists until repair. Uncertain-outcome holds persist until explicitly resolved, including across restart. A stopped engine does not revoke inbox addressability.
 
 ## 9. Generic delivery action
 

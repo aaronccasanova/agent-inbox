@@ -169,8 +169,32 @@ The transport server receives messages; the sender's engine advances outgoing wo
 
 ## Offline migration and declared restoration
 
-`migrateInstance` and `restoreInstance` take `{sourceManifestFilePath, targetManifestFilePath, targetDatabaseFilePath}` with absolute paths. `migrateInstance` requires a schema-1 source; `restoreInstance` requires a schema-2 source. They create a new copy and require unused target paths outside the source instance artifacts; they do not rewrite the source. Stop processes using the source before copying. These operations inspect their source directly and do not require a selected current instance.
+`migrateInstance` and `restoreInstance` take `{sourceManifestFilePath, targetManifestFilePath, targetDatabaseFilePath}` with absolute paths. `migrateInstance` requires a schema-1 source; `restoreInstance` requires a schema-3 source. They create a new copy and require unused target paths outside the source instance artifacts; they do not rewrite the source. Stop processes using the source before copying. These operations inspect their source directly and do not require a selected current instance.
 
 Migration preserves legacy receipt/deduplication evidence without inventing missing sender ownership or reconstructing an outgoing body. Legacy content that was never retained is unavailable and is not eligible for automatic resend. Its historical status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`, and it has no invented outbox owner. Its identity remains reserved; retry returns `HISTORY_UNAVAILABLE`. Restoration rotates the recovery generation and quarantines unresolved outgoing work. It also refuses new outgoing commitments and new incoming acceptances. This release has no operation to clear that quarantine; the restored copy supports inspection and external reconciliation. Reconfiguring a peer is not an instruction to replay a restored outbox. This is a declared history discontinuity, not automatic detection of an undisclosed rollback. Reconcile uncertain responsibility before deliberately creating any new work.
 
-The API and storage schema use version 2. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.
+The API uses version 2 and storage uses schema 3. Schema 2 stores are rejected unchanged, with no conversion in this commit. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.
+
+## Hold uncertain notification effects
+
+Set `uncertainOutcomePolicy: 'hold'` in `configureRoute` when a command must reconcile a possibly completed effect before another invocation. The default is `'retry'`. Inspect `getRoute` or `getNotificationStatus` for `route.uncertainHold`, containing `{attemptId, routeRevision, since, code}`. While held, messages are still accepted and retrievable, but the entire route stops notifications, including for new arrivals.
+
+After external reconciliation and any needed message/control changes, release the observed hold:
+
+```js
+const routeResult = await execute('getRoute', { inboxId: 'reviewer' }, context);
+if (!routeResult.ok) throw new Error(routeResult.error.code);
+const route = routeResult.data.route;
+if (route?.uncertainHold) {
+  const resolution = await execute('resolveNotificationHold', {
+    requestId: 'resolve-notice-1',
+    inboxId: 'reviewer',
+    attemptId: route.uncertainHold.attemptId,
+    routeRevision: route.uncertainHold.routeRevision,
+    expectedRevision: route.revision,
+  }, context);
+  if (!resolution.ok) throw new Error(resolution.error.code);
+}
+```
+
+All three fences are required. Keep the request unchanged if its outcome is unknown. Resolution preserves cooldowns and reevaluates current work. It does not claim the effect occurred, rewrite the uncertain outcome, mark messages read, or advance repeats. A new notice can have different membership. Route edits, enabling/disabling, `retryNotifications`, and switching policy to `'retry'` preserve an existing hold. Read the current route again after a revision conflict and use a new request ID only for a deliberate new resolution.

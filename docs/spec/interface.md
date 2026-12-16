@@ -1,8 +1,8 @@
 # Agent Inbox CLI and API contract
 
-This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 5. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
+This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 6. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to revision 5 and the [durable outgoing contract](outbox.md). API major 2 and stored schema 2 deliberately change ordinary send, sender selection, and qualified identity. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
+This appendix corresponds to revision 6 and the [durable outgoing contract](outbox.md). API major 2 defines ordinary send, sender selection, and qualified identity. Stored schema 3 additionally requires engines to respect uncertain-outcome holds. This build rejects schema 2 unchanged, with no conversion path. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
 
 ## 1. Common contract
 
@@ -36,7 +36,7 @@ A returned mutation receipt may describe earlier state if replayed after subsequ
 ### 1.2 Common fields and idempotency
 
 - `requestId` is required for every persistent mutation except `createInbox` and `sendMessage`, whose caller-known inbox/message IDs supply their own creation/retry identity. `createInstance` also uses its caller-known instance ID plus exact manifest/storage intent. Offline migration and restoration use explicit source/target paths and require an unused target, rather than a mutation receipt ID.
-- `expectedRevision` is optional for single-resource setting changes. A mismatch returns `REVISION_CONFLICT`, makes no change, and records that terminal result for the request ID. Replay does not re-test a changed revision.
+- `expectedRevision` is optional for single-resource setting changes except hold resolution, where it is required. A mismatch returns `REVISION_CONFLICT`, makes no change, and records that terminal result for the request ID. Replay does not re-test a changed revision.
 - For selected-item changes, `expectedRevisions` may map every selected message ID to its expected item revision. Partial maps are invalid. Validation and revision checks are atomic with the mutation.
 - Request identity binds operation, target instance, selected resources, normalized values, and expected revisions. Same ID/different intent is `INTENT_CONFLICT`.
 - Temporary failures before a terminal recorded result remain retryable with the same identity. If an implementation cannot establish whether the commit happened, it returns `unknown` and does not invent a rejection.
@@ -167,9 +167,10 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 | `setNotificationMode` | `notification mode` | `{requestId, scope:<NotificationScope>, notificationMode:<NotificationMode>, expectedRevision?, expectedRevisions?}` | `MutationReceipt`. Use expectedRevision for inbox scope, expectedRevisions for message scope, never both. |
 | `setFocus` | `focus set` | `{requestId, inboxId, enabled, allowBypass?:boolean, expectedRevision?}` | `MutationReceipt`. Omitted bypass choice preserves current setting. |
 | `getRoute` | `notification route get` | `{inboxId}` | `{configured, route}` with redacted action/environment secrets. Absence is not an unknown-inbox error. |
-| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action and override set, validates before commit. |
+| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, uncertainOutcomePolicy?:"retry"\|"hold", scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action, override set, and uncertainty policy (default `retry`), validates before commit. Preserves any existing hold. |
 | `setRouteEnabled` | `notification route enable` or `disable` | `{requestId, inboxId, enabled, expectedRevision?}` | `MutationReceipt`. Requires a configured route. Enabling reconciles. Disabling does not reset controls or progress. |
-| `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls or cooldown. |
+| `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls, cooldown, or an uncertain-outcome hold. |
+| `resolveNotificationHold` | `notification hold resolve` | `{requestId, inboxId, attemptId, routeRevision, expectedRevision}` | `MutationReceipt`. All fields required. Match the held attempt ID and original route revision, plus the current route revision. Releases only that hold and prompts current-state reevaluation. |
 | `getNotificationStatus` | `notification status` | `{inboxId, messageIds?:[ID], originInstanceId?:ID}` | Status described in section 4. No mutation or attempt. |
 | `listNotificationAttempts` | `notification attempts` | `{inboxId, messageId?:ID, originInstanceId?:ID, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
 
@@ -207,8 +208,8 @@ A `runEngine`/`startEngine` failure during ownership acquisition or initial stat
 | `configurePeer` | `peer configure` | `{requestId,instanceId,recoveryGeneration,endpointUrl,credentialFilePath,expectedRevision?}`. Returns a receipt. URLs use HTTPS except literal loopback HTTP. |
 | `getPeer` | `peer get` | `{instanceId}`. Returns `{configured,peer}` without credential contents. |
 | `serveTransport` | `transport serve` | `{port,host?,authorizedOrigins:[{instanceId,credentialFilePath}],tls?:{keyFilePath,certificateFilePath}}`. Default host is `127.0.0.1`. CLI lifecycle emits started/stopped envelopes. Core `startTransportServer(context,input,options)` and its `serveTransport` alias return started/stop/completion handles. The bounded `execute` dispatcher refuses lifecycle operations. |
-| `migrateInstance` | `instance migrate` | `{sourceManifestFilePath,targetManifestFilePath,targetDatabaseFilePath}`. Offline schema 1 to 2 adoption into new files. |
-| `restoreInstance` | `instance restore` | Same path input. Schema 2 backup becomes a quarantined copy with a new recovery generation. |
+| `migrateInstance` | `instance migrate` | `{sourceManifestFilePath,targetManifestFilePath,targetDatabaseFilePath}`. Offline schema 1 to 3 adoption into new files. |
+| `restoreInstance` | `instance restore` | Same path input. Schema 3 backup becomes a quarantined copy with a new recovery generation. |
 
 Offline adoption operations bypass ambient instance selection. They never overwrite the source or existing target artifacts. Both return `{instance,sourceSchemaVersion,targetManifestFilePath,targetDatabaseFilePath,legacySendCount,quarantined}`. Stop source writers first. There is no automatic live migration or quarantine-clearing control.
 
@@ -224,12 +225,14 @@ Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttempts
 
 ### 4.1 Route
 
-`Route`: `{inboxId, enabled, revision, action, scheduleOverrides, effectiveSchedule, blocked, progress}`.
+`Route`: `{inboxId, enabled, revision, action, uncertainOutcomePolicy, uncertainHold, scheduleOverrides, effectiveSchedule, blocked, progress}`.
 
+- `uncertainOutcomePolicy` is `retry` or `hold`. Omitted configuration defaults to `retry`.
+- `uncertainHold` is null or `{attemptId, routeRevision, since, code}`. Its revision identifies the causing attempt, not a later configuration. Route configuration, enablement, and explicit retry do not clear it. Resolution requires this cause plus the current `revision` as `expectedRevision`.
 - `blocked` is null or `{code, message, since, routeRevision}`.
 - `progress` contains `lastAdmissionAt`, `retryNotBefore`, `consecutiveFailures`, `activeAttemptId`, and the earliest currently known due time. These are observations, not writable policy fields.
 - Public getters show environment variable names but redact their values and secret storage options. They do not need a public secret-export operation. Configuration setters accept exact values from a trusted caller.
-- A route revision changes on action, overrides, or enablement changes. An unrelated item/control update has its own revision.
+- A route revision changes on action, overrides, uncertainty policy, enablement, or hold resolution changes. An unrelated item/control update has its own revision.
 
 `CommandAction`: `{kind:"command", executableFilePath, arguments, workingDirPath, environment?}`. Paths are absolute. Arguments is an array of literal strings. Environment is a map of string names to string values, applied over the engine's inherited environment. The release MUST document inherited environment use. Environment is trusted configuration and must not derive from message text. The action must not invoke a shell implicitly.
 
@@ -243,7 +246,7 @@ Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttempts
 
 The exact top-level shape is `{inboxId, evaluatedAt, configuredMode, effectiveMode, focus, route, engineObservation, counts, countsComplete, gateReasons, nextEvaluationAt, retryNotBefore, activeAttempt, messages}`. Route is the redacted Route or null. Counts is `{unreadInbox, eligible, due}`, each nonnegative integer or null. Messages is null if no selection was requested, otherwise the selected status array. ActiveAttempt and time fields are nullable. A non-retained selected status has readState, placement, mode, dueAt, generation, and repeatStage null, eligible=false, and a deleted or notFound reason. Generation is a decimal string when present. RepeatStage is a nonnegative integer. EffectiveMode is active or suppressed/postponed with the current deadline. Inbox and selected-item modes are shown independently.
 
-Gate reasons are `deleted`, `notFound`, `read`, `archived`, `messageSuppressed`, `messagePostponed`, `inboxSuppressed`, `inboxPostponed`, `focused`, `routeAbsent`, `routeDisabled`, `routeBlocked`, `notDue`, `cooldown`, `attemptActive`, `recoveryBlocked`, and `engineUnavailable`. A restored instance reports `recoveryBlocked` and no next evaluation time. Quarantine prevents notification admission and invocation without changing item eligibility, repeat progress, or retained attempt history. Eligibility is the item/control/focus predicate, so route/scheduling reasons may be present while `eligible=true`.
+Gate reasons are `deleted`, `notFound`, `read`, `archived`, `messageSuppressed`, `messagePostponed`, `inboxSuppressed`, `inboxPostponed`, `focused`, `routeAbsent`, `routeDisabled`, `routeBlocked`, `uncertainHold`, `notDue`, `cooldown`, `attemptActive`, `recoveryBlocked`, and `engineUnavailable`. A held route reports `uncertainHold` and no next evaluation time, without changing item eligibility. A restored instance reports `recoveryBlocked` and no next evaluation time. Quarantine prevents notification admission and invocation without changing item eligibility, repeat progress, or retained attempt history. Eligibility is the item/control/focus predicate, so route/scheduling reasons may be present while `eligible=true`.
 
 ### 4.2 Notice payload
 
@@ -296,6 +299,7 @@ Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`
 | `INBOX_NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NO_REPLY_DESTINATION` | Referenced resource/route does not exist. Send recipient errors follow terminal per-recipient rules. |
 | `NOTICE_UNAVAILABLE` | Read-only lookup returns outcome=noEffect, retryable=false, CLI exit 2. Exact membership is unknown or no longer retained for this instance/inbox, including expiry between pages. Does not assert that messages were deleted or read. The caller may deliberately start an ordinary inbox scan. |
 | `INTENT_CONFLICT` | Identity was already bound to another intent. Do not reinterpret it. |
+| `NOTIFICATION_HOLD_CONFLICT` | The selected hold is absent or its attempt ID/original revision differs. Inspect current route state and use a new request identity for a deliberate resolution. |
 | `REVISION_CONFLICT` | Conditional mutation made no effect. Inspect current state and use a new request identity for a deliberate new command. |
 | `CURSOR_INVALID` | Restart a scan with explicit filters. Do not silently reset position. |
 | `ROUTE_NOT_CONFIGURED`, `CONFIG_INVALID`, `ACTION_BLOCKED` | Fix route/configuration through public commands. Messages remain retained. |
@@ -323,6 +327,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
 | Notification mode | `--scope inbox|messages`, `--until` for postpone, selected IDs for messages. |
 | Focus | `--enabled true|false`, optional `--allow-bypass true|false`. |
+| Hold resolution | `--request-id`, `--inbox`, `--attempt-id`, `--route-revision`, and `--expected-revision`, all required. |
 | Engine step | `--max-attempts`. |
 
 Do not mix operation fields supplied by JSON input with operation-specific convenience flags. That ambiguity is `INVALID_INPUT`. Global context/format flags may accompany JSON input. An inbox in JSON must agree with an explicit `--inbox` if both are supplied. Otherwise explicit operation input outranks default inbox resolution. Fixed-value aliases reject contradictory JSON values: for example, route enable with enabled=false or mark-read with readState=unread is invalid. The engine inspection-executable default is a documented CLI execution-context default and can accompany JSON input when omitted there, but an explicit contradictory override fails. Help MUST explain these rules and show lossless file/stdin input.

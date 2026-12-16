@@ -80,14 +80,18 @@ test.test('R06 I02 atomic control survives kill after commit and rolls back kill
   assert.equal((await fixture.call('setReadState', input)).replayed, true);
 });
 
-test.test('R15 newer schemas fail before modifying storage', async (testContext) => {
+for (const unsupportedVersion of [2, 99]) test.test(`R15 unsupported schema ${unsupportedVersion} fails before modifying storage`, async (testContext) => {
   const fixture = await createFixture(testContext);
   const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
-  database.exec('PRAGMA user_version=99');
+  database.exec(`PRAGMA user_version=${unsupportedVersion}`);
   database.close();
   const before = fs.readFileSync(fixture.databaseFilePath);
-  assert.equal((await fixture.call('getInstance', {})).error.code, 'SCHEMA_UNSUPPORTED');
-  assert.deepEqual(fs.readFileSync(fixture.databaseFilePath), before);
+  for (const [operation, input] of [['getInstance', {}], ['createInbox', { inboxId: 'refused' }], ['stepEngine', { inspectionExecutableFilePath: process.execPath }]]) {
+    const result = await fixture.call(operation, input);
+    assert.equal(result.error.code, 'SCHEMA_UNSUPPORTED');
+    assert.equal(result.error.outcome, 'noEffect');
+    assert.deepEqual(fs.readFileSync(fixture.databaseFilePath), before);
+  }
 });
 
 test.test('I16 R10 disk capacity failure rejects new transaction while preserving accepted state', async (testContext) => {

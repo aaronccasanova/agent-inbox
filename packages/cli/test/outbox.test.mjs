@@ -167,7 +167,7 @@ await test.test("Offline CLI restoration bypasses ambient instance opening and q
   const restored = runCli(["instance", "restore", "--input", "-"], input, { AGENT_INBOX_INSTANCE: path.join(fixture.tempDirPath, "unopenable-legacy.json") });
 
   assert.equal(restored.status, 0, restored.stdout);
-  assert.equal(restored.result.data.sourceSchemaVersion, 2);
+  assert.equal(restored.result.data.sourceSchemaVersion, 3);
   assert.equal(restored.result.data.quarantined, true);
   assert.notEqual(restored.result.data.instance.recoveryGeneration, source.data.recoveryGeneration);
 

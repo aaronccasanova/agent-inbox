@@ -258,7 +258,10 @@ function recoverAbandonedOwnership(state, runtime, now) {
     attempt.staleResult = !routeIsCurrent;
 
     if (route?.progress.activeAttemptId === attempt.attemptId) route.progress.activeAttemptId = null;
-    if (routeIsCurrent) applyRouteFailure(state, route, runtime, now);
+    if (routeIsCurrent) {
+      applyRouteFailure(state, route, runtime, now);
+      holdUncertainRoute(route, attempt);
+    }
   }
 
   pruneAttempts(state);
@@ -750,6 +753,8 @@ async function settleAttempt(runtime, admittedAttempt, observation) {
       applyRouteFailure(state, route, runtime, now);
     }
 
+    if (routeIsCurrent && observation.outcome === "uncertain") holdUncertainRoute(route, attempt);
+
     if (routeIsCurrent && observation.outcome === "blocked") {
       route.blocked = {
         code: attempt.code ?? "ACTION_BLOCKED",
@@ -787,6 +792,17 @@ function advanceCoveredItems(state, route, attempt, runtime, now) {
     item.dueAt = new Date(now + delayMs).toISOString();
     item.repeatStage = Math.min(stage + 1, schedule.repeatDelaysMs.length - 1);
   }
+}
+
+function holdUncertainRoute(route, attempt) {
+  if (route.uncertainOutcomePolicy !== "hold") return;
+
+  route.uncertainHold = {
+    attemptId: attempt.attemptId,
+    routeRevision: attempt.routeRevision,
+    since: attempt.settledAt,
+    code: attempt.code ?? "ACTION_UNCERTAIN",
+  };
 }
 
 function applyRouteFailure(state, route, runtime, now) {
