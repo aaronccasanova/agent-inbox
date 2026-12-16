@@ -184,7 +184,11 @@ export async function startEngine(context, input, options = {}) {
       completion: handle.completion.then((data) => createResult('runEngine', instanceId, null, data), (error) => createResult('runEngine', instanceId, null, null, getError(error))).finally(() => { if (ownsStore) store.close(); }),
     };
   } catch (error) {
-    if (ownsStore) store.close();
+    if (ownsStore) {
+      try { store.close(); }
+      catch { /* Preserve startup evidence when cleanup also fails. */ }
+    }
+
     throw error;
   }
 }
