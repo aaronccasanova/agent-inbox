@@ -1,6 +1,6 @@
 # Agent Inbox specification
 
-Specification revision: 6, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
+Specification revision 6.1, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
 
 Revisions 1-4 established recipient lifecycle, notification controls, exact notice membership, message-filtered attempt history, and lazy page traversal. Those controls remain except for the qualified identities and explicit changes below.
 
@@ -263,7 +263,11 @@ Route health and item progress have different fences. A matching active attempt,
 
 ### 8.4 Uncertain-outcome holds
 
-Routes default to `uncertainOutcomePolicy:"retry"`. A route may opt into `"hold"` when another invocation requires external reconciliation. A current attempt that settles as `uncertain`, including an abandoned attempt recovered as uncertain, atomically establishes a durable route-wide hold with its attempt ID, original route revision, settlement time, and outcome code. The same route and ownership fences apply as for failure backoff. An obsolete attempt cannot hold a replacement route.
+Routes default to `uncertainOutcomePolicy:"retry"`. A route may opt into `"hold"` when another invocation requires external reconciliation. Admission records whether the attempt requires a hold on uncertainty. If it does, the settling owner or the engine recovering an abandoned attempt MUST establish a durable route-wide hold atomically with the `uncertain` outcome while that attempt still occupies the active slot for the same command. The hold records the attempt ID, original route revision, settlement time, and outcome code.
+
+Pausing, resuming, or editing timing keeps this protection. A policy edit affects future admissions. Changing the configured command, including its arguments, working directory, or environment, prevents an active attempt from holding the replacement even if a later edit restores the original command. Omitting the environment is equivalent to supplying an empty one.
+
+An intervening route revision still makes the result stale for repeat progress, failure backoff, and blocking. The hold is the only exception. A cancellation confirmed before invocation creates no hold.
 
 While held, the engine admits no further notifications on that route, including for new messages. Acceptance, direct retrieval, message state, and controls remain available. The hold does not report submission, advance repeat progress, or mark messages read. Status reports `uncertainHold` independently of eligibility, and the held route has no timed next evaluation. Other routes and outgoing delivery continue normally.
 
@@ -290,7 +294,7 @@ All durations below are engineering defaults, not measured optima. Their effecti
 | Coverage per notice | 1,000 item generations | Coalesce due work within this bound. Additional work stays due. |
 | Overall pending lifetime | No automatic expiry | Continue while eligible and operationally permitted. |
 
-On submission, schedule each still-current covered generation at outcome-recording time plus its current repeat-stage delay with jitter, then advance its stage, capped at the last array index. Stage zero schedules 30 seconds after the first submission, stage one schedules 60 seconds after the second, and stage two and later schedule 120 seconds. Failures do not advance item repeat stages. They set a durable route `retryNotBefore` at result time plus the selected failure delay. Successful submission resets the consecutive route failure count when its route fence matches. Receipt of an old route result cannot do so.
+On submission, schedule each still-current covered generation at outcome-recording time plus its current repeat-stage delay with jitter, then advance its stage, capped at the last array index. Stage zero schedules 30 seconds after the first submission, stage one schedules 60 seconds after the second, and stage two and later schedule 120 seconds. Failures do not advance item repeat stages. A temporary or uncertain failure that still matches the route revision sets a durable route `retryNotBefore` at result time plus the selected failure delay. Successful submission resets the consecutive route failure count when its route fence matches. Receipt of an old route result cannot do so.
 
 Earliest admission is the maximum of the earliest due eligible work, route `retryNotBefore`, and last admission plus minimum interval. Availability of capacity can delay it further. There is no second competing reminder loop. A repeat after submission and a retry after failure have different reasons but share this admission path.
 

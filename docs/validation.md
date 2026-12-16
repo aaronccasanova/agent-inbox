@@ -1,5 +1,19 @@
 # Validation report
 
+## Revision 6.1 hold behavior across route edits
+
+The [PR #11 report](https://github.com/aaronccasanova/agent-inbox/pull/11#issuecomment-7788994308) reproduced at `94bd7a7`. A command flushed its notice ID, disabled its route, and returned `uncertain` with code `ACK_LOST`. Re-enabling the same command and advancing past pacing deadlines produced a second write for one accepted, unread message. With the correction, all three timings keep the route held until explicit resolution.
+
+| Disable timing | First result stale | Writes at `94bd7a7` | Writes with fix |
+| --- | --- | ---: | ---: |
+| Before settlement | Yes | 2 | 1 |
+| After settlement | No | 1 | 1 |
+| Never | No | 1 | 1 |
+
+In a separate crash test, the engine received SIGKILL after the command flushed a write and before the engine recorded the outcome. Pausing, toggling, or editing only timing before takeover each reproduced the second write at `94bd7a7`. Each now retains the original cause and produces one write. A replacement command remains free to run. Policy changes take effect on the next admission.
+
+Of the 15 new [regression cases](../packages/core/test/notification-hold.test.mjs), eight failed on the prior head and seven controls passed. All 26 hold tests passed on the corrected build. The build and full suite below passed on Node.js 24.22.1 with **357 tests, zero failures, zero skips** in 41.53 seconds. These runs used fresh SQLite instances. The [storage notes](storage.md#hold-aware-storage-boundary) explain the limit for attempts already active on the earlier draft.
+
 ## Revision 6: uncertain notification holds
 
 Issue #10 was reproduced against baseline `3112ec32952a523d296c3663c2c4b9e60093c0a8` on Node.js 24.22.1 with fresh SQLite instances, a virtual clock, and an actual command that flushed its append before reporting `uncertain`. Both cases produced two appends with distinct notice IDs: A then A, and A then A+B when B arrived before retry. Message acceptance occurred only once, and the first uncertain attempt left repeat stage zero.

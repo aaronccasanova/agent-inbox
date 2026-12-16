@@ -179,7 +179,9 @@ The API uses version 2 and storage uses schema 3. Schema 2 stores are rejected u
 
 Set `uncertainOutcomePolicy: 'hold'` in `configureRoute` when a command must reconcile a possibly completed effect before another invocation. The default is `'retry'`. Inspect `getRoute` or `getNotificationStatus` for `route.uncertainHold`, containing `{attemptId, routeRevision, since, code}`. While held, messages are still accepted and retrievable, but the entire route stops notifications, including for new arrivals.
 
-After external reconciliation and any needed message/control changes, release the observed hold:
+Each attempt uses the policy at admission. Pausing, resuming, or editing timing during an attempt preserves its ability to establish a hold, including during crash recovery. Replacing the command ends that ability even if you later restore it. An existing hold survives all these edits.
+
+After checking the external effect and updating messages or controls as needed, release the observed hold.
 
 ```js
 const routeResult = await execute('getRoute', { inboxId: 'reviewer' }, context);

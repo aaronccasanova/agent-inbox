@@ -248,20 +248,12 @@ function recoverAbandonedOwnership(state, runtime, now) {
   for (const attempt of Object.values(state.attempts)) {
     if (attempt.outcome !== null) continue;
 
-    const route = state.routes[attempt.inboxId];
-    const routeIsCurrent = route?.revision === attempt.routeRevision && route.progress.activeAttemptId === attempt.attemptId;
-
     attempt.outcome = "uncertain";
     attempt.code = "OWNER_ABANDONED";
     attempt.diagnostic = "The previous engine lost ownership before recording an outcome. External effects may have occurred.";
     attempt.settledAt = new Date(now).toISOString();
-    attempt.staleResult = !routeIsCurrent;
 
-    if (route?.progress.activeAttemptId === attempt.attemptId) route.progress.activeAttemptId = null;
-    if (routeIsCurrent) {
-      applyRouteFailure(state, route, runtime, now);
-      holdUncertainRoute(route, attempt);
-    }
+    applyAttemptOutcome(state, attempt, runtime, now);
   }
 
   pruneAttempts(state);
@@ -554,6 +546,7 @@ async function admitAttempt(runtime, remainingBudgetMs) {
 
       state.attempts[attemptId] = attempt;
       route.progress.activeAttemptId = attemptId;
+      route.holdCandidateAttemptId = route.uncertainOutcomePolicy === "hold" ? attemptId : null;
       route.progress.lastAdmissionAt = admittedAt;
       route.admissionNotBefore = new Date(now + schedule.minimumIntervalMs).toISOString();
       state.engineCursor = inbox.registrationPosition;
@@ -731,49 +724,75 @@ async function settleAttempt(runtime, admittedAttempt, observation) {
     }
 
     const now = runtime.now();
-    const route = state.routes[attempt.inboxId];
-    const routeIsCurrent = route?.revision === attempt.routeRevision && route.progress.activeAttemptId === attempt.attemptId;
 
     attempt.settledAt = new Date(now).toISOString();
     attempt.outcome = observation.outcome;
     attempt.code = typeof observation.code === "string" ? observation.code.slice(0, 128) : null;
     attempt.diagnostic = typeof observation.diagnostic === "string" ? observation.diagnostic.slice(0, 2048) : null;
     attempt.diagnosticTruncated = Boolean(observation.diagnosticTruncated || observation.diagnostic?.length > 2048);
-    attempt.staleResult = !routeIsCurrent;
 
-    if (route?.progress.activeAttemptId === attempt.attemptId) route.progress.activeAttemptId = null;
-
-    if (routeIsCurrent && observation.outcome === "submitted") {
-      route.progress.consecutiveFailures = 0;
-      route.progress.retryNotBefore = null;
-      advanceCoveredItems(state, route, attempt, runtime, now);
-    }
-
-    if (routeIsCurrent && ["temporaryFailure", "uncertain"].includes(observation.outcome)) {
-      applyRouteFailure(state, route, runtime, now);
-    }
-
-    if (routeIsCurrent && observation.outcome === "uncertain") holdUncertainRoute(route, attempt);
-
-    if (routeIsCurrent && observation.outcome === "blocked") {
-      route.blocked = {
-        code: attempt.code ?? "ACTION_BLOCKED",
-        message: attempt.diagnostic ?? "The route requires repair before another attempt.",
-        since: attempt.settledAt,
-        routeRevision: route.revision,
-      };
-      route.lastBlockEvidence = {
-        ...route.blocked,
-        attemptId: attempt.attemptId,
-        position: attempt.position,
-      };
-    }
-
+    applyAttemptOutcome(state, attempt, runtime, now);
     pruneAttempts(state);
   });
 
   runtime.attemptsSettled += 1;
   runtime.options.fault?.("afterResultCommit", admittedAttempt);
+}
+
+function applyAttemptOutcome(state, attempt, runtime, now) {
+  const route = state.routes[attempt.inboxId];
+
+  if (route?.progress.activeAttemptId !== attempt.attemptId) {
+    attempt.staleResult = true;
+    return;
+  }
+
+  attempt.staleResult = route.revision !== attempt.routeRevision;
+
+  // Pausing changes the route revision but keeps the active command's hold policy.
+  const holdOnUncertainty = attempt.staleResult
+    ? route.holdCandidateAttemptId === attempt.attemptId
+    : route.uncertainOutcomePolicy === "hold";
+
+  route.progress.activeAttemptId = null;
+  route.holdCandidateAttemptId = null;
+
+  if (attempt.outcome === "uncertain" && holdOnUncertainty) {
+    route.uncertainHold = {
+      attemptId: attempt.attemptId,
+      routeRevision: attempt.routeRevision,
+      since: attempt.settledAt,
+      code: attempt.code ?? "ACTION_UNCERTAIN",
+    };
+  }
+
+  if (attempt.staleResult) return;
+
+  if (attempt.outcome === "submitted") {
+    route.progress.consecutiveFailures = 0;
+    route.progress.retryNotBefore = null;
+    advanceCoveredItems(state, route, attempt, runtime, now);
+    return;
+  }
+
+  if (attempt.outcome === "temporaryFailure" || attempt.outcome === "uncertain") {
+    applyRouteFailure(state, route, runtime, now);
+    return;
+  }
+
+  if (attempt.outcome !== "blocked") return;
+
+  route.blocked = {
+    code: attempt.code ?? "ACTION_BLOCKED",
+    message: attempt.diagnostic ?? "The route requires repair before another attempt.",
+    since: attempt.settledAt,
+    routeRevision: route.revision,
+  };
+  route.lastBlockEvidence = {
+    ...route.blocked,
+    attemptId: attempt.attemptId,
+    position: attempt.position,
+  };
 }
 
 function advanceCoveredItems(state, route, attempt, runtime, now) {
@@ -792,17 +811,6 @@ function advanceCoveredItems(state, route, attempt, runtime, now) {
     item.dueAt = new Date(now + delayMs).toISOString();
     item.repeatStage = Math.min(stage + 1, schedule.repeatDelaysMs.length - 1);
   }
-}
-
-function holdUncertainRoute(route, attempt) {
-  if (route.uncertainOutcomePolicy !== "hold") return;
-
-  route.uncertainHold = {
-    attemptId: attempt.attemptId,
-    routeRevision: attempt.routeRevision,
-    since: attempt.settledAt,
-    code: attempt.code ?? "ACTION_UNCERTAIN",
-  };
 }
 
 function applyRouteFailure(state, route, runtime, now) {

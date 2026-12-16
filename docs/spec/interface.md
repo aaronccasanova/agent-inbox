@@ -1,8 +1,8 @@
 # Agent Inbox CLI and API contract
 
-This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 6. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
+This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 6.1. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to revision 6 and the [durable outgoing contract](outbox.md). API major 2 defines ordinary send, sender selection, and qualified identity. Stored schema 3 additionally requires engines to respect uncertain-outcome holds. This build rejects schema 2 unchanged, with no conversion path. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
+This appendix corresponds to revision 6.1 and the [durable outgoing contract](outbox.md). API major 2 defines ordinary send, sender selection, and qualified identity. Stored schema 3 additionally requires engines to respect uncertain-outcome holds. This build rejects schema 2 unchanged, with no conversion path. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
 
 ## 1. Common contract
 
@@ -227,7 +227,7 @@ Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttempts
 
 `Route`: `{inboxId, enabled, revision, action, uncertainOutcomePolicy, uncertainHold, scheduleOverrides, effectiveSchedule, blocked, progress}`.
 
-- `uncertainOutcomePolicy` is `retry` or `hold`. Omitted configuration defaults to `retry`.
+- `uncertainOutcomePolicy` is `retry` or `hold`. Omitted configuration defaults to `retry`. Each attempt uses the policy in effect at admission.
 - `uncertainHold` is null or `{attemptId, routeRevision, since, code}`. Its revision identifies the causing attempt, not a later configuration. Route configuration, enablement, and explicit retry do not clear it. Resolution requires this cause plus the current `revision` as `expectedRevision`.
 - `blocked` is null or `{code, message, since, routeRevision}`.
 - `progress` contains `lastAdmissionAt`, `retryNotBefore`, `consecutiveFailures`, `activeAttemptId`, and the earliest currently known due time. These are observations, not writable policy fields.
@@ -281,7 +281,7 @@ Optional structured action output is `{version:1, outcome:submitted|temporaryFai
 
 An output diagnostic never proves model receipt and cannot execute instructions. Captured stderr alone does not select an outcome.
 
-`Attempt`: `{attemptId, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. StaleResult is boolean. The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
+`Attempt`: `{attemptId, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. A true `staleResult` prevents changes to repeat progress, backoff, and blocking. An uncertain attempt can still establish a hold after a pause or a timing or policy change if the same command remains bound to its active slot. See [uncertain-outcome holds](specification.md#84-uncertain-outcome-holds). The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
 
 An optional `messageId` on `listNotificationAttempts` (CLI `notification attempts --message-id ID`) matches exact admission membership for the selected inbox. Return the unchanged attempt rows, including active attempts with null outcomes and settled attempts across route revisions and work generations. Current message state or deletion does not affect matching. Unknown IDs return ordinary empty pages. Do not retrieve message bodies or infer current delivery/read state.
 

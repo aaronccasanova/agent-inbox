@@ -530,8 +530,9 @@ function configureRoute(state, input, context) {
   action.environment ??= {};
 
   const changedFields = {};
+  const actionChanged = !routeExisting || canonicalize(routeExisting.action) !== canonicalize(action);
 
-  if (!routeExisting || canonicalize(routeExisting.action) !== canonicalize(action)) {
+  if (actionChanged) {
     changedFields.action = redactAction(action);
   }
 
@@ -564,6 +565,9 @@ function configureRoute(state, input, context) {
   };
 
   if (changed) {
+    // Rebinding invalidates the pending claim even if a later edit restores the old command.
+    if (actionChanged) route.holdCandidateAttemptId = null;
+
     route.action = action;
     route.scheduleOverrides = scheduleOverrides;
     route.uncertainOutcomePolicy = uncertainOutcomePolicy;

@@ -87,3 +87,5 @@ Offline copy operations honor the selected call deadline, including source lock 
 ## Hold-aware storage boundary
 
 Storage schema 3 makes uncertain-outcome holds mandatory for every compatible engine. API/envelope version 2 is unchanged. Older schema-2 engines refuse schema-3 stores before mutation. The current engine refuses schema-2 stores unchanged, with no automatic conversion or migration from schema 2. Retain those instances with their matching executable and create a new instance for adoption. Do not manually change either SQLite `user_version` or the stored instance marker. Existing explicit schema-1 import and schema-3 quarantined restoration create separate schema-3 targets and preserve their sources.
+
+Revision 6.1 records the active attempt's eligibility for a hold in the route at admission. This private field requires no schema change. The earlier schema-3 draft at `94bd7a7` lacks this evidence for attempts already in flight. Stop it with no active attempts before switching builds. Use the same build for all writers and engines. Protection across edits applies to newly admitted attempts and cannot reconstruct earlier external effects.
