@@ -16,6 +16,7 @@ async function main() {
   let context = null;
   let input = {};
   let outputFailed = false;
+  let operationDispatched = false;
 
   process.stdout.on("error", () => {
     outputFailed = true;
@@ -50,6 +51,8 @@ async function main() {
       throw new core.InboxError(diagnostic.code, diagnostic.message, diagnostic.details, diagnostic.retryable, diagnostic.outcome);
     }
 
+    operationDispatched = true;
+
     if (operation === "runEngine") {
       await runEngine(input, context);
       return;
@@ -73,24 +76,24 @@ async function main() {
     writeResult(result, context.format);
     process.exitCode = outputFailed ? 4 : getExitCode(result);
   } catch (error) {
+    const hasOutcome = ["noEffect", "unknown", "partial"].includes(error?.outcome);
+    const isInputFileError = !operationDispatched && ["ENOENT", "EACCES", "EISDIR"].includes(error?.code);
     const result = {
       version: 2,
-      operation: error.operation ?? operation,
+      operation: error?.operation ?? operation,
       instanceId: context?.instanceId ?? null,
       requestId: input.requestId ?? null,
       ok: false,
       data: null,
       error: {
-        code: error.code ?? "INTERNAL_ERROR",
-        message: ["ENOENT", "EACCES", "EISDIR"].includes(error.code) ? "An input file could not be read." : error.message,
-        retryable: error.retryable ?? false,
-        outcome: error.outcome ?? "noEffect",
-        details: error.details ?? {},
+        code: isInputFileError ? "INVALID_INPUT" : hasOutcome ? error.code ?? "INTERNAL_ERROR" : "INTERNAL_ERROR",
+        message: isInputFileError ? "An input file could not be read." : hasOutcome ? error.message : "An unexpected command failure occurred. Inspect the operation's status before retrying.",
+        retryable: hasOutcome ? error.retryable ?? false : false,
+        outcome: isInputFileError ? "noEffect" : hasOutcome ? error.outcome : "unknown",
+        details: hasOutcome ? error.details ?? {} : {},
       },
       replayed: false,
     };
-
-    if (["ENOENT", "EACCES", "EISDIR"].includes(result.error.code)) result.error.code = "INVALID_INPUT";
 
     writeResult(result, context?.format ?? "json");
     process.exitCode = outputFailed ? 4 : getExitCode(result);
