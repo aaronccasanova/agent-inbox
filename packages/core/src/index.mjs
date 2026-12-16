@@ -36,7 +36,7 @@ export async function execute(operation, input = {}, context = {}, options = {})
     try {
       normalizedInput = normalizeInput(operation, input);
       if (operation === 'generateId') return createResult(operation, null, null, { id: crypto.randomUUID() });
-      if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 2, schemaVersions: [2], storageDrivers: ['sqlite'] });
+      if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 2, schemaVersions: [3], storageDrivers: ['sqlite'] });
       if (operation === 'getSchema') return createResult(operation, null, null, getSchemaData(normalizedInput));
       if (operation === 'resolveContext') return createResult(operation, null, null, resolveContextData(normalizedInput, options));
       if (operation === 'migrateInstance' || operation === 'restoreInstance') {
@@ -247,6 +247,7 @@ export const getRoute = (context, input) => execute('getRoute', input, context);
 export const configureRoute = (context, input) => execute('configureRoute', input, context);
 export const setRouteEnabled = (context, input) => execute('setRouteEnabled', input, context);
 export const retryNotifications = (context, input) => execute('retryNotifications', input, context);
+export const resolveNotificationHold = (context, input) => execute('resolveNotificationHold', input, context);
 export const getNotificationStatus = (context, input) => execute('getNotificationStatus', input, context);
 export const listNotificationAttempts = (context, input) => execute('listNotificationAttempts', input, context);
 export const getEngineStatus = (context, input = {}) => execute('getEngineStatus', input, context);
@@ -329,7 +330,7 @@ function cloneMutationState(state, operation, input) {
   if (operation === 'setFocus' || operation === 'setNotificationMode') {
     collection = 'inboxes';
     key = input.inboxId ?? input.scope.inboxId;
-  } else if (['configureRoute', 'setRouteEnabled', 'retryNotifications'].includes(operation)) {
+  } else if (['configureRoute', 'setRouteEnabled', 'retryNotifications', 'resolveNotificationHold'].includes(operation)) {
     collection = 'routes';
     key = input.inboxId;
   } else if (['cancelOutgoingMessage', 'pruneOutgoingMessage'].includes(operation)) {

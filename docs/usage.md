@@ -275,8 +275,24 @@ agent-inbox instance migrate --input @/absolute/path/to/copy.json
 agent-inbox instance restore --input @/absolute/path/to/restore-copy.json
 ```
 
-Migration requires a schema-1 source, while restoration requires a schema-2 source. Each command creates a new copy without rewriting the source and does not require `--instance`. Use distinct unused targets outside the source instance artifacts for each command. Migration preserves legacy receipts and deduplication evidence, but cannot invent missing outgoing bodies or sender ownership. Such legacy content remains unavailable and cannot be automatically resent. Legacy status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`; it does not appear under an invented outbox owner. The original identity remains reserved, and retrying that send returns `HISTORY_UNAVAILABLE`.
+Migration requires a schema-1 source, while restoration requires a schema-3 source. Both create schema-3 targets. Schema-2 data is rejected unchanged, with no schema-2 conversion in this commit. Keep it with its matching executable and use a new instance for adoption. Never alter the schema marker to force a reader to accept it. Each command creates a new copy without rewriting the source and does not require `--instance`. Use distinct unused targets outside the source instance artifacts for each command. Migration preserves legacy receipts and deduplication evidence, but cannot invent missing outgoing bodies or sender ownership. Such legacy content remains unavailable and cannot be automatically resent. Legacy status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`; it does not appear under an invented outbox owner. The original identity remains reserved, and retrying that send returns `HISTORY_UNAVAILABLE`.
 
 Restore declares a history discontinuity: it rotates the recovery generation and quarantines unresolved outgoing work. The restored copy also refuses new outgoing commitments and new incoming acceptances. This release has no command to clear that quarantine; use the copy for inspection and external reconciliation. Do not treat peer reconfiguration or a new message ID as a recovery shortcut. Reconcile uncertain responsibilities before deliberately creating new work. The system does not claim to detect an undeclared rollback or reconstruct evidence lost from every retained copy.
 
-Result envelopes and storage schema are version 2; manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
+Result envelopes use version 2 and storage uses schema 3. Manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
+
+## Pause notifications after an uncertain effect
+
+For a command that appends to a queue or otherwise needs external reconciliation after uncertainty, include `"uncertainOutcomePolicy": "hold"` in route configuration JSON. Omitting it selects the existing automatic retry policy. An uncertain command outcome or recovered interrupted attempt then holds the whole route, including notifications for newer messages. Message acceptance and direct retrieval continue.
+
+Pausing and resuming a command cannot bypass a hold, even if the pause happens before the engine records the outcome. Timing edits also preserve that protection. Policy changes apply to future attempts. Replacing a command while it runs prevents that attempt from creating a hold on the replacement. Once a hold exists, only explicit resolution releases it.
+
+Inspect `notification route get` or `notification status`. After checking the external effect and adjusting message state or controls as needed, release exactly the observed hold:
+
+```sh
+agent-inbox notification hold resolve --request-id resolve-001 --inbox coordinator --attempt-id NOTICE_ID --route-revision HOLD_REVISION --expected-revision CURRENT_ROUTE_REVISION
+```
+
+Use the held `attemptId` and `routeRevision`, plus the route's current `revision`. Those revisions can differ after route edits. All selectors are mandatory, and the command also accepts complete JSON through `--input`. Stale resolutions fail without changing the current route. Retain the same request for response recovery. Configuration, enablement, explicit retry, and policy changes do not release a hold.
+
+Resolution only permits ordinary current-state evaluation. It preserves focus, suppression, pacing, failure cooldowns, and uncertain attempt evidence. It neither marks messages read nor confirms submission. Another notice can include newer messages, so reusing the old notice ID as an external deduplication key is not a substitute for reconciliation. Successful submissions still follow the ordinary repeated-notice policy.

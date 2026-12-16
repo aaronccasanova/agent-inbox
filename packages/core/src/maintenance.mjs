@@ -25,7 +25,7 @@ function adoptInstance(input, quarantine, options) {
   const targetManifestFilePath = path.resolve(input.targetManifestFilePath);
   const targetDatabaseFilePath = path.resolve(input.targetDatabaseFilePath);
 
-  if (snapshot.schemaVersion !== (quarantine ? 2 : 1)) fail('SCHEMA_UNSUPPORTED', quarantine ? 'Restore requires a schema 2 backup.' : 'Migration requires a schema 1 source.');
+  if (snapshot.schemaVersion !== (quarantine ? 3 : 1)) fail('SCHEMA_UNSUPPORTED', quarantine ? 'Restore requires a schema 3 backup.' : 'Migration requires a schema 1 source.');
   const artifactSuffixes = ['', '.init', '.signal', '-wal', '-shm', '-journal'];
   const sourceLocations = new Set([input.sourceManifestFilePath, ...artifactSuffixes.flatMap((suffix) => [snapshot.databaseFilePath + suffix, getCanonicalLocation(snapshot.databaseFilePath) + suffix])].map(getCanonicalLocation));
   const targetLocations = [targetManifestFilePath, ...artifactSuffixes.flatMap((suffix) => [targetDatabaseFilePath + suffix, getCanonicalLocation(targetDatabaseFilePath) + suffix])].map(getCanonicalLocation);
@@ -37,7 +37,7 @@ function adoptInstance(input, quarantine, options) {
   const state = quarantine ? snapshot.state : migrateState(snapshot.state, callOptions);
   const legacySendCount = Object.values(state.sends).filter((record) => record.legacy).length;
 
-  state.instance.schemaVersion = 2;
+  state.instance.schemaVersion = 3;
   state.instance.settings = mergeSettings(defaults, state.instance.settings);
   state.cursorSecret = crypto.randomBytes(32).toString('hex');
   state.instance.recoveryGeneration = crypto.randomUUID();
@@ -99,7 +99,7 @@ function readSnapshot(manifestFilePath, options) {
     applyBudget(database, options);
     const applicationId = database.prepare('PRAGMA application_id').get().application_id;
 
-    if (applicationId !== 1095323202 || ![1, 2].includes(schemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Source is not a supported Agent Inbox schema.');
+    if (applicationId !== 1095323202 || ![1, 3].includes(schemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Source is not a supported Agent Inbox schema.');
 
     applyBudget(database, options);
     const row = database.prepare('SELECT content FROM state WHERE id=1').get();
@@ -109,7 +109,7 @@ function readSnapshot(manifestFilePath, options) {
 
     const bodies = Object.create(null);
 
-    if (schemaVersion === 2) {
+    if (schemaVersion === 3) {
       for (const name of ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers']) state[name] = Object.create(null);
       applyBudget(database, options);
       for (const record of database.prepare('SELECT collection, record_key, content FROM records').iterate()) {

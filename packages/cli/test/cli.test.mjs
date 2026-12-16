@@ -118,7 +118,8 @@ await test.test("C02: bounded messaging and configuration operations have CLI/AP
       assert.deepEqual(normalizeObservation(execution.result.data), normalizeObservation(result.data), commandName);
     }
 
-    const boundedOperations = Object.keys((await core.execute("getSchema")).data.operations).filter((operation) => !["runEngine", "serveTransport", "migrateInstance", "restoreInstance"].includes(operation));
+    // Hold resolution has CLI/JSON/API replay parity in notification-hold.test.mjs.
+    const boundedOperations = Object.keys((await core.execute("getSchema")).data.operations).filter((operation) => !["runEngine", "serveTransport", "migrateInstance", "restoreInstance", "resolveNotificationHold"].includes(operation));
 
     assert.deepEqual([...coveredOperations].sort(), boundedOperations.sort());
   } finally {

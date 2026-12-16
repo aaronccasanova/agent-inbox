@@ -1,5 +1,37 @@
 # Validation report
 
+## Revision 6.1 hold behavior across route edits
+
+The [PR #11 report](https://github.com/aaronccasanova/agent-inbox/pull/11#issuecomment-7788994308) reproduced at `94bd7a7`. A command flushed its notice ID, disabled its route, and returned `uncertain` with code `ACK_LOST`. Re-enabling the same command and advancing past pacing deadlines produced a second write for one accepted, unread message. With the correction, all three timings keep the route held until explicit resolution.
+
+| Disable timing | First result stale | Writes at `94bd7a7` | Writes with fix |
+| --- | --- | ---: | ---: |
+| Before settlement | Yes | 2 | 1 |
+| After settlement | No | 1 | 1 |
+| Never | No | 1 | 1 |
+
+In a separate crash test, the engine received SIGKILL after the command flushed a write and before the engine recorded the outcome. Pausing, toggling, or editing only timing before takeover each reproduced the second write at `94bd7a7`. Each now retains the original cause and produces one write. A replacement command remains free to run. Policy changes take effect on the next admission.
+
+Of the 15 new [regression cases](../packages/core/test/notification-hold.test.mjs), eight failed on the prior head and seven controls passed. All 26 hold tests passed on the corrected build. The build and full suite below passed on Node.js 24.22.1 with **357 tests, zero failures, zero skips** in 41.53 seconds. These runs used fresh SQLite instances. The [storage notes](storage.md#hold-aware-storage-boundary) explain the limit for attempts already active on the earlier draft.
+
+## Revision 6: uncertain notification holds
+
+Issue #10 was reproduced against baseline `3112ec32952a523d296c3663c2c4b9e60093c0a8` on Node.js 24.22.1 with fresh SQLite instances, a virtual clock, and an actual command that flushed its append before reporting `uncertain`. Both cases produced two appends with distinct notice IDs: A then A, and A then A+B when B arrived before retry. Message acceptance occurred only once, and the first uncertain attempt left repeat stage zero.
+
+The optional hold policy now stops further route admissions until an explicit resolution matches the causing attempt and original route revision plus the current route revision. Eleven [regressions](../packages/core/test/notification-hold.test.mjs) exercise default retry, actual command effects, later arrivals and direct retrieval, persisted holds, read/focus/suppression changes, preserved cooldowns, stale resolutions, route edits and policy changes, lost response recovery, historical receipt replay, retention limit one, CLI/JSON/API parity, and obsolete route results. A separate engine process is SIGKILLed after the flushed append and before settlement. Recovery records uncertain and performs no second append until resolution.
+
+Build and the full suite passed **342 tests, zero failures, zero skips**, in 36.94 seconds on macOS arm64, Node.js 24.22.1, SQLite 3.53.4. The eleven hold regressions passed again after strengthening the explicit post-arrival timer and suppression assertions. Commands use only existing local code and builtins:
+
+```sh
+node scripts/build.mjs
+node --test packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+node --test packages/core/test/notification-hold.test.mjs
+```
+
+Storage now uses schema 3 while API/envelope version 2 remains unchanged. The [schema-boundary script](../scripts/verify-schema-boundary.mjs), run against an exported baseline `3112ec3` source, verifies that its actual `createInbox`, `sendMessage`, and `stepEngine` refuse schema 3 with `SCHEMA_UNSUPPORTED` and `noEffect`. Database hashes stay unchanged and retained content remains available. The same script creates a genuine schema-2 instance with the prior implementation, then verifies current-reader refusal and unchanged bytes. Existing explicit schema-1 import and current-schema quarantined restoration tests pass. This commit provides no schema-2 conversion, and no live instance was migrated or activated.
+
+The hold does not establish external acceptance, completed agent work, exactly-once effects, power-loss durability, or a real agent integration. It delays notifications for the entire route, including newer messages. The prior revision's measurements and compatibility observations below remain historical evidence for their named source revisions.
+
 ## Revision 5: durable outgoing responsibility
 
 The initial verified implementation and tests are commit `3b35094469ae22ed3ee94ce498f4c7a6bcce43a4`. A fresh local clone passed `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm test` on December 13, 2026 (December 14 UTC): **181 tests passed, zero failed, zero skipped**, in 23.27 seconds. Tests require local socket and filesystem-event access. A restricted run that denied loopback binding was not used as conformance evidence. The successful run used macOS arm64, local APFS, Node.js 22.23.2, SQLite 3.51.3, and pnpm 11.4.0.

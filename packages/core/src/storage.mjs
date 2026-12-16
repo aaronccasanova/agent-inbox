@@ -9,7 +9,7 @@ import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
 import { captureRecordRows, initializeRecordJournal } from './storage-record-journal.mjs';
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 const applicationId = 1095323202;
 const collectionNames = ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
 

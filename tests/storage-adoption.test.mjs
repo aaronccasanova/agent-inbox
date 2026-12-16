@@ -254,7 +254,7 @@ test.test('O23: source snapshot failures preserve storage diagnostics without ta
   assert.equal(fs.existsSync(input.targetDatabaseFilePath), false);
 });
 
-test.test('A01/O23: fresh schema-2 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
+test.test('A01/O23: fresh schema-3 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
   const fixture = await createFixture(testContext);
   const instance = (await fixture.call('getInstance', {})).data;
 
@@ -266,10 +266,10 @@ test.test('A01/O23: fresh schema-2 initialization creates optional storage accel
   assert.deepEqual(repeated.data, instance);
   assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
   assert.equal((await execute('getVersion')).data.apiVersion, 2);
-  assert.equal(instance.schemaVersion, 2);
+  assert.equal(instance.schemaVersion, 3);
 });
 
-test.test('A01/O23: existing schema-2 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
+test.test('A01/O23: existing schema-3 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
   const fixture = await createFixture(testContext);
 
   for (const inboxId of ['sender', 'recipient']) assert.equal((await fixture.call('createInbox', { inboxId })).ok, true);
@@ -285,7 +285,7 @@ test.test('A01/O23: existing schema-2 stores without optional accelerators remai
   const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
   const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
 
-  assert.equal(storageDefinition.userVersion, 2);
+  assert.equal(storageDefinition.userVersion, 3);
   assert.deepEqual(storageDefinition.objects.filter((object) => optionalNames.has(object.name)), []);
   const readOnlyStore = openStore(fixture.context, { readOnly: true });
 
@@ -326,7 +326,7 @@ function assertStorageAccelerators(databaseFilePath) {
   const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
   const presentObjects = storageDefinition.objects.filter((object) => optionalNames.has(object.name)).map((object) => [object.name, object.type]);
 
-  assert.equal(storageDefinition.userVersion, 2);
+  assert.equal(storageDefinition.userVersion, 3);
   assert.deepEqual(presentObjects.sort(), [...optionalStorageObjects].sort());
   const coveringIndex = storageDefinition.bodyIndexes.find((index) => index.name === 'bodies_reference_size');
 

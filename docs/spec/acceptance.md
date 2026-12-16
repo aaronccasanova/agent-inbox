@@ -1,6 +1,6 @@
 # Agent Inbox acceptance criteria
 
-This is the normative verification appendix to revision 5 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to revision 6.1 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -155,7 +155,7 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 | E10 | Suppression commits after admission. | Later attempts prevented. Already-admitted notice may appear and is documented honestly. |
 | E11 | Suppress then resume while action is in flight. | Old item progress cannot advance due time under newer control revision. Current route failure evidence may still apply. |
 | E12 | Read/unread while current route action fails. | New generation preserved, but genuine current-route cooldown still applies. |
-| E13 | Route replaced/disabled while action is in flight. | Old outcome cannot block/reset replacement route; old slot settles without releasing a newer attempt. |
+| E13 | Route replaced/disabled while action is in flight. | The old outcome cannot block or reset a replacement command. It may release only its own slot. U12 covers the hold rule for a paused command. |
 | E14 | Command exceeds deadline after making a side effect. | Uncertain outcome, recoverable work, possible duplicate notice on retry explicitly accepted. |
 | E15 | Command missing, invalid, or not executable. | Visible blocked route, no tight attempts, inbox preserved. |
 | E16 | Ordinary nonzero command exit. | Temporary failure, not automatic permanent blockage. |
@@ -269,3 +269,21 @@ These gates apply alongside the retained recipient/notification scenarios. The n
 | O25 | Ownership observation unavailable. | Preserve actual storage error and absent observation, never fabricate competing-owner evidence. |
 
 The process proof for O02-O04 deletes accepted recipient copies before recovery, creates a previously rejected inbox without reviving its rejection, and removes caller-body recovery sources. In-memory transition tests supplement this proof but cannot replace it.
+
+## 13. Uncertain notification hold gates
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| U01 | A real command appends then reports uncertain, with the policy omitted. Repeat with B arriving before retry. | Automatic retry remains the default. Distinct notices cover A then A, or A then A+B, without duplicating message acceptance. |
+| U02 | Opt into hold, append then report uncertain, reopen, and accept B. | One append until resolution, visible durable cause, no next evaluation timer, B retrievable, unchanged unread/repeat state. |
+| U03 | Resolve with a wrong attempt, original revision, missing fence, or stale current revision. | Explicit no-effect failure. Current hold/configuration remains unchanged. |
+| U04 | Disable/re-enable, retry, or replace configuration/policy while held. | Existing hold and original cause survive. Refreshed explicit resolution can release it. |
+| U05 | Read A or change focus/suppression while held, then resolve. | Current state governs new membership. Controls and unexpired cooldowns remain authoritative. No historical attempt is relabeled submitted. |
+| U06 | SIGKILL the engine after a flushed command append and before settlement. Restart after lease expiry. | Recovery records uncertain and durably holds the route. No second append before explicit resolution. B stays retrievable. |
+| U07 | Replace the command while an old attempt is active, then settle or recover that attempt as uncertain. | Old result is stale and cannot hold the replacement. Its own active slot is released. |
+| U08 | Lose the resolution response, recover its receipt, then create another hold and replay the old request. | Historical receipt is replayed without changing the later hold. |
+| U09 | Hold after older attempt history at retention limit one. | Held cause and newest membership remain inspectable across reopen. |
+| U10 | Resolve using CLI flags, full JSON, and the SDK. | Matching schemas, receipts, and replay behavior. |
+| U11 | Open schema 3 with the prior schema-2 engine, and open schema 2 with the current engine. | Refuse before mutation. Preserve source bytes and retained data. No implicit conversion or new effects. |
+| U12 | Flush a notice, disable the route before uncertain settlement, then re-enable it. Compare with disabling after settlement and leaving it enabled. Repeat with a crash before settlement. | One write until explicit resolution in every case. A hold from a stale attempt retains the original cause and requires the current revision for release. A stale submission cannot advance repeat progress. |
+| U13 | Toggle the route, change timing, change policy in either direction, or replace and restore the command during an active attempt. Exercise both settlement and takeover. | Pauses and timing edits preserve hold protection. Admission determines the policy. Replacement ends the old attempt's ability to establish a hold, even after restoration. Stale results leave backoff and repeat progress unchanged. |

@@ -21,8 +21,8 @@ test.test('S14-S17 strict JSON profile rejects lossy or ambiguous values and pre
 
 test.test('C01 complete machine-readable schemas close request shapes and expose each required API', async () => {
   const schema = getSchema();
-  assert.equal(Object.keys(schema.operations).length, 39);
-  for (const operation of ['runEngine', 'stepEngine', 'listNotificationAttempts', 'listOutgoingMessages', 'getOutgoingMessage', 'cancelOutgoingMessage', 'pruneOutgoingMessage', 'configurePeer', 'getPeer', 'serveTransport', 'migrateInstance', 'restoreInstance']) assert.ok(schema.operations[operation], operation);
+  assert.equal(Object.keys(schema.operations).length, 40);
+  for (const operation of ['resolveNotificationHold', 'runEngine', 'stepEngine', 'listNotificationAttempts', 'listOutgoingMessages', 'getOutgoingMessage', 'cancelOutgoingMessage', 'pruneOutgoingMessage', 'configurePeer', 'getPeer', 'serveTransport', 'migrateInstance', 'restoreInstance']) assert.ok(schema.operations[operation], operation);
   for (const [operation, shapes] of Object.entries(schema.operations)) {
     assert.equal(shapes.input.$schema, 'https://json-schema.org/draft/2020-12/schema');
     assert.equal(shapes.input.additionalProperties, false);

@@ -134,6 +134,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   if (!route) routeGateReasons.push("routeAbsent");
   if (route && !route.enabled) routeGateReasons.push("routeDisabled");
   if (route?.blocked) routeGateReasons.push("routeBlocked");
+  if (route?.uncertainHold) routeGateReasons.push("uncertainHold");
   if (route?.progress.activeAttemptId) routeGateReasons.push("attemptActive");
 
   const effectiveSchedule = route ? getEffectiveSchedule(state, route) : null;
@@ -167,7 +168,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
       dueItems.push(item);
     }
 
-    if (state.instance.recoveryBlocked || !route || !route.enabled || route.blocked || route.progress.activeAttemptId) continue;
+    if (state.instance.recoveryBlocked || !route || !route.enabled || route.blocked || route.uncertainHold || route.progress.activeAttemptId) continue;
     if (item.deleted || item.metadata.readState !== "unread" || item.metadata.placement !== "inbox") continue;
     if (inbox.focus.enabled && !(inbox.focus.allowBypass && item.metadata.bypassFocus)) continue;
 
@@ -202,7 +203,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
     gateReasons: [...gateReasons],
     routeGateReasons,
     admissionNotBefore,
-    admissible: Boolean(!state.instance.recoveryBlocked && route?.enabled && !route.blocked && !route.progress.activeAttemptId && dueItems.length && admissionNotBefore <= nowMilliseconds),
+    admissible: Boolean(!state.instance.recoveryBlocked && route?.enabled && !route.blocked && !route.uncertainHold && !route.progress.activeAttemptId && dueItems.length && admissionNotBefore <= nowMilliseconds),
     nextEvaluationAt: Number.isFinite(nextEvaluationMilliseconds) ? new Date(nextEvaluationMilliseconds).toISOString() : null,
   };
 }
