@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as performanceHooks from "node:perf_hooks";
 
 import { executeCommandAction } from "./delivery.mjs";
-import { InboxError } from "./errors.mjs";
+import { getError, InboxError } from "./errors.mjs";
 import { getEngineStatus, getRouteEvaluation } from "./notification.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
 import { getMessageKey } from "./outbox.mjs";
@@ -108,9 +108,15 @@ export async function stepEngine(store, input, options = {}) {
 export async function runEngine(store, input, options = {}) {
   const runtime = createRuntime(store, input, options);
 
-  await acquireOwnership(runtime);
+  let started;
 
-  const started = await runtime.store.read((state) => getEngineStatus(state, runtime.now()));
+  try {
+    await acquireOwnership(runtime);
+    started = await runtime.store.read((state) => getEngineStatus(state, runtime.now()));
+  } catch (error) {
+    throw buildEngineFailure(runtime, error, runtime.ownerEpoch === null ? "acquisition" : "initialization");
+  }
+
   const completion = executeEngineLoop(runtime);
 
   return {
@@ -900,12 +906,22 @@ async function releaseOwnership(runtime) {
   runtime.released = true;
 }
 
-function buildEngineFailure(runtime, error) {
-  return new InboxError(error.code ?? "STORAGE_UNAVAILABLE", error instanceof InboxError ? error.message : "Engine execution stopped before all results could be durably established.", {
-    ...(error.details ?? {}),
+function buildEngineFailure(runtime, error, startupPhase) {
+  const normalizedError = getError(error);
+  const acquisitionOutcome = runtime.ownerEpoch !== null
+    ? "committed"
+    : normalizedError.outcome === "noEffect" ? "notCommitted" : "unknown";
+
+  return new InboxError(normalizedError.code, normalizedError.message, {
+    ...normalizedError.details,
+    ...(startupPhase ? { startupPhase } : {}),
+    acquisitionOutcome,
+    expectedOwnerId: runtime.ownerId,
+    expectedOwnerEpoch: runtime.ownerEpoch,
+    statusOperation: "getEngineStatus",
     attemptIds: [...new Set([...runtime.active.keys(), ...runtime.activeOutgoing.keys(), ...runtime.uncertainAttemptIds])],
-    causeCode: error.code ?? "INTERNAL_ERROR",
-  }, error.retryable ?? true, error.outcome === "unknown" || runtime.attemptsStarted > 0 ? "unknown" : "noEffect");
+    causeCode: normalizedError.code,
+  }, normalizedError.retryable, acquisitionOutcome === "committed" || runtime.attemptsStarted > 0 ? "unknown" : normalizedError.outcome);
 }
 
 function startOutgoingAttempt(runtime, attempt) {
