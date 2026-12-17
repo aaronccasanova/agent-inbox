@@ -4,7 +4,7 @@ import * as test from "node:test";
 
 import { cliFilePath, createFixture } from "../../../tests/helpers.mjs";
 
-import { execute } from "../src/index.mjs";
+import { execute, signalNotificationReady, startEngine } from "../src/index.mjs";
 import { getSchema, validateSchema } from "../src/schema.mjs";
 
 const inboxId = "receiver";
@@ -227,6 +227,62 @@ test.test("A nonzero busy command and CLI readiness flags, JSON and SDK share a 
 
   assert.equal(jsonExecution.status, 0, jsonExecution.stdout || jsonExecution.stderr);
   assert.deepEqual(JSON.parse(jsonExecution.stdout), replayed);
+});
+
+for (const changedBatch of [false, true]) {
+  test.test(`Readiness after an uncertain effect and a busy retry with ${changedBatch ? "expanded" : "unchanged"} coverage`, async (testContext) => {
+    const fixture = await createReceiver(testContext, { schedule: { failureDelaysMs: [60000] } });
+
+    await fixture.call("configureRoute", { requestId: "effects", inboxId, action: fixture.action, includeEffectId: true });
+    await fixture.step("uncertain");
+    fixture.advance(60000);
+    await fixture.step("busy");
+    await fixture.call("signalNotificationReady", fixture.signal());
+    if (changedBatch) await fixture.send("B");
+    fixture.advance(5000);
+    await fixture.step();
+    const history = await fixture.call("listNotificationAttempts", { inboxId });
+
+    assert.deepEqual(history.items.map((attempt) => attempt.outcome), ["uncertain", "busy", "submitted"]);
+    assert.equal(new Set(history.items.map((attempt) => attempt.attemptId)).size, 3);
+    assert.ok(history.items[0].effectId);
+    assert.equal(history.items[0].effectId, history.items[1].effectId);
+    assert.equal(history.items[1].effectId === history.items[2].effectId, !changedBatch);
+    assert.deepEqual(await fixture.members(), changedBatch ? ["A", "B"] : ["A"]);
+  });
+}
+
+test.test("The foreground engine picks up a separately committed readiness signal", { timeout: 15000 }, async (testContext) => {
+  const fixture = await createReceiver(testContext, {
+    schedule: { minimumIntervalMs: 100, failureDelaysMs: [300000], eventTargetMs: 10, reconcileIntervalMs: 250 },
+  }, Date.now());
+  const inspection = { inspectionExecutableFilePath: process.execPath };
+  const step = await execute("stepEngine", inspection, fixture.context);
+
+  assert.equal(step.data.attemptsSettled, 1);
+  const status = await execute("getNotificationStatus", { inboxId }, fixture.context);
+  const refusal = status.data.route.readiness;
+  const delivered = Promise.withResolvers();
+  const handle = await startEngine(fixture.context, inspection, {
+    deliver(_action, notice) {
+      delivered.resolve(notice);
+      return { outcome: "submitted" };
+    },
+  });
+
+  testContext.after(() => handle.stop());
+  const signal = await signalNotificationReady(fixture.context, { inboxId, requestId: "ready-running", attemptId: refusal.attemptId });
+
+  assert.equal(signal.ok, true, JSON.stringify(signal));
+  const notice = await delivered.promise;
+
+  assert.notEqual(notice.noticeId, refusal.attemptId);
+  assert.ok(notice.createdAt < status.data.retryNotBefore);
+  assert.ok(Date.parse(notice.createdAt) - Date.parse(status.data.route.progress.lastAdmissionAt) >= 100);
+  assert.equal((await handle.stop()).ok, true);
+  const history = await execute("listNotificationAttempts", { inboxId }, fixture.context);
+
+  assert.deepEqual(history.data.items.map((attempt) => attempt.outcome), ["busy", "submitted"]);
 });
 
 async function createReceiver(testContext, settings = {}, now = Date.parse("2030-01-01T00:00:00Z")) {
