@@ -1,5 +1,20 @@
 # Validation report
 
+## Revision 7 notification retries
+
+On December 16, 2026, implementation `1103048df3b2242dffbc803f0748d786c33ce51d` passed the local build and **389 tests with zero failures, cancellations, or skips** in 47.10 seconds on macOS arm64 with Node.js 24.22.1 and SQLite 3.53.4. The suite used disposable instances, local processes, and loopback transport.
+
+```sh
+node scripts/build.mjs
+node --test packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+```
+
+For #12, the baseline at `fae716c` kept the failure delays of 5, 15, 30, 60, 120, and 300 seconds with deterministic jitter. Adding B before the last deadline still left A and B waiting until expiry. The [readiness cases](../packages/core/test/notification-readiness.test.mjs) preserve those delays without a signal. With a busy refusal and a 300-second backoff, a matching signal permitted one check at the five-second pacing boundary. A separate foreground test used an actual command and real time. These checks do not measure real queue latency.
+
+For #13, the same baseline produced four unique notices and four writes for A after an acknowledgement loss, retry, reminder, and new unread generation. The [effect cases](../packages/core/test/notification-effect.test.mjs) use a command that creates an exclusive file for each key. The default still produces four writes. Opting in produces four notices and three writes. An engine killed after invocation also retries with the same key after takeover. A blocked retry followed by repair on the same command retains the key. Adding B changes the key so the previous batch cannot suppress B. The receiver still owns durable deduplication.
+
+The [acceptance map](acceptance-coverage.md) distinguishes controlled outcomes from process tests. These changes retain API 2 and storage schema 3. Use one build for all writers and engines. No live receiver, host sleep, or power-loss behavior was tested here.
+
 ## Revision 6.1 hold behavior across route edits
 
 The [PR #11 report](https://github.com/aaronccasanova/agent-inbox/pull/11#issuecomment-7788994308) reproduced at `94bd7a7`. A command flushed its notice ID, disabled its route, and returned `uncertain` with code `ACK_LOST`. Re-enabling the same command and advancing past pacing deadlines produced a second write for one accepted, unread message. With the correction, all three timings keep the route held until explicit resolution.
