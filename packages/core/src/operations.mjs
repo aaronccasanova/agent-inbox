@@ -10,7 +10,7 @@ import { getEffectiveSchedule, mergeSettings, validateSettings } from "./setting
 const mutationOperations = new Set([
   "setInstanceSettings", "setReadState", "setPlacement", "deleteMessages",
   "setNotificationMode", "setFocus", "configureRoute", "setRouteEnabled",
-  "retryNotifications", "resolveNotificationHold", "cancelOutgoingMessage", "pruneOutgoingMessage", "configurePeer",
+  "retryNotifications", "signalNotificationReady", "resolveNotificationHold", "cancelOutgoingMessage", "pruneOutgoingMessage", "configurePeer",
 ]);
 
 export function executeOperation(state, operation, input, context) {
@@ -41,6 +41,7 @@ export function executeOperation(state, operation, input, context) {
     case "configureRoute": return configureRoute(state, input, context);
     case "setRouteEnabled": return setRouteEnabled(state, input, context);
     case "retryNotifications": return retryNotifications(state, input, context);
+    case "signalNotificationReady": return signalNotificationReady(state, input, context);
     case "resolveNotificationHold": return resolveNotificationHold(state, input, context);
     default: throw new InboxError("INVALID_INPUT", "Unknown operation.", { operation });
   }
@@ -69,8 +70,10 @@ export function getPublicRoute(state, route, now) {
     scheduleOverrides: structuredClone(route.scheduleOverrides),
     effectiveSchedule: structuredClone(getEffectiveSchedule(state, route)),
     blocked: structuredClone(route.blocked),
+    includeEffectId: route.includeEffectId ?? false,
     uncertainOutcomePolicy: route.uncertainOutcomePolicy ?? "retry",
     uncertainHold: structuredClone(route.uncertainHold ?? null),
+    readiness: structuredClone(getNotificationReadiness(state, route, now)),
     lastBlockEvidence: structuredClone(route.lastBlockEvidence ?? null),
     progress: structuredClone(route.progress),
   };
@@ -521,6 +524,7 @@ function configureRoute(state, input, context) {
   validateCommandAction(input.action);
 
   const scheduleOverrides = structuredClone(input.scheduleOverrides ?? {});
+  const includeEffectId = input.includeEffectId ?? false;
   const uncertainOutcomePolicy = input.uncertainOutcomePolicy ?? "retry";
 
   validateSettings(mergeSettings(state.instance.settings, { schedule: scheduleOverrides }));
@@ -544,6 +548,7 @@ function configureRoute(state, input, context) {
     changedFields.uncertainOutcomePolicy = uncertainOutcomePolicy;
   }
 
+  if ((routeExisting?.includeEffectId ?? false) !== includeEffectId) changedFields.includeEffectId = includeEffectId;
   if (routeExisting?.blocked) changedFields.blocked = null;
 
   const changed = !routeExisting || Object.keys(changedFields).length > 0;
@@ -567,9 +572,11 @@ function configureRoute(state, input, context) {
   if (changed) {
     // Rebinding invalidates the pending claim even if a later edit restores the old command.
     if (actionChanged) route.holdCandidateAttemptId = null;
+    if (actionChanged || !includeEffectId) delete route.effectSource;
 
     route.action = action;
     route.scheduleOverrides = scheduleOverrides;
+    route.includeEffectId = includeEffectId;
     route.uncertainOutcomePolicy = uncertainOutcomePolicy;
     route.blocked = null;
     route.revision = incrementPosition(route.revision);
@@ -617,6 +624,47 @@ function retryNotifications(state, input, context) {
 
   return buildReceipt(input, "retryNotifications", context, [
     buildResource("route", input.inboxId, input.inboxId, route.revision, changed ? { blocked: null } : {}),
+  ]);
+}
+
+export function getNotificationReadiness(state, route, evaluatedAt) {
+  if (!route?.readiness || route.readiness.routeRevision !== route.revision) return null;
+  if (state.instance.recoveryBlocked || !route.enabled || route.blocked || route.uncertainHold || route.progress.activeAttemptId) return null;
+  if (!route.progress.retryNotBefore || route.progress.retryNotBefore <= evaluatedAt) return null;
+
+  const attempt = state.attempts[route.readiness.attemptId];
+
+  // A newer admission supersedes the refusal, even if another build made it.
+  if (attempt?.outcome !== "busy" || attempt.position !== state.inboxes[route.inboxId].attemptPosition) return null;
+
+  return route.readiness;
+}
+
+function signalNotificationReady(state, input, context) {
+  const route = getConfiguredRoute(state, input.inboxId);
+
+  checkRevision(route.revision, input.expectedRevision, "route", input.inboxId);
+
+  const activeAttempt = route.progress.activeAttemptId === input.attemptId ? state.attempts[input.attemptId] : null;
+
+  if (!state.instance.recoveryBlocked && route.enabled && activeAttempt?.outcome === null && activeAttempt.routeRevision === route.revision) {
+    throw new InboxError("NOTIFICATION_ATTEMPT_PENDING", "Retry the same signal after the attempt settles.", {
+      inboxId: input.inboxId, attemptId: input.attemptId,
+    }, true);
+  }
+
+  const readiness = getNotificationReadiness(state, route, context.now);
+
+  if (!readiness || readiness.attemptId !== input.attemptId || readiness.signaledAt) {
+    throw new InboxError("NOTIFICATION_READINESS_CONFLICT", "The route has no matching unsignaled busy refusal.", {
+      inboxId: input.inboxId, attemptId: input.attemptId,
+    });
+  }
+
+  readiness.signaledAt = context.now;
+
+  return buildReceipt(input, "signalNotificationReady", context, [
+    buildResource("route", input.inboxId, input.inboxId, route.revision, { readiness: structuredClone(readiness) }),
   ]);
 }
 

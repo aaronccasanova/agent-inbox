@@ -1,8 +1,8 @@
 # Agent Inbox CLI and API contract
 
-This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 6.1. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
+This is the normative interface appendix to the [behavioral specification](specification.md). It defines the complete required public surface. Names and numerical limits are engineering selections for revision 7. Implementation language bindings may use native types, but MUST preserve these inputs, outputs, errors, and effects.
 
-This appendix corresponds to revision 6.1 and the [durable outgoing contract](outbox.md). API major 2 defines ordinary send, sender selection, and qualified identity. Stored schema 3 additionally requires engines to respect uncertain-outcome holds. This build rejects schema 2 unchanged, with no conversion path. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
+This appendix corresponds to revision 7 and the [durable outgoing contract](outbox.md). API major 2 defines ordinary send, sender selection, and qualified identity. Stored schema 3 additionally requires engines to respect uncertain-outcome holds. This build rejects schema 2 unchanged, with no conversion path. Use explicit offline data adoption. Manifest, client-configuration, notification-action, and HTTP-transport markers remain independently versioned.
 
 ## 1. Common contract
 
@@ -167,9 +167,10 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 | `setNotificationMode` | `notification mode` | `{requestId, scope:<NotificationScope>, notificationMode:<NotificationMode>, expectedRevision?, expectedRevisions?}` | `MutationReceipt`. Use expectedRevision for inbox scope, expectedRevisions for message scope, never both. |
 | `setFocus` | `focus set` | `{requestId, inboxId, enabled, allowBypass?:boolean, expectedRevision?}` | `MutationReceipt`. Omitted bypass choice preserves current setting. |
 | `getRoute` | `notification route get` | `{inboxId}` | `{configured, route}` with redacted action/environment secrets. Absence is not an unknown-inbox error. |
-| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, uncertainOutcomePolicy?:"retry"\|"hold", scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action, override set, and uncertainty policy (default `retry`), validates before commit. Preserves any existing hold. |
+| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, includeEffectId?:boolean, uncertainOutcomePolicy?:"retry"\|"hold", scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action, override set, effect ID option (default `false`), and uncertainty policy (default `retry`). Validates before commit. Preserves any existing hold. |
 | `setRouteEnabled` | `notification route enable` or `disable` | `{requestId, inboxId, enabled, expectedRevision?}` | `MutationReceipt`. Requires a configured route. Enabling reconciles. Disabling does not reset controls or progress. |
 | `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls, cooldown, or an uncertain-outcome hold. |
+| `signalNotificationReady` | `notification ready` | `{requestId, inboxId, attemptId, expectedRevision?}` | `MutationReceipt`. Request one paced check for the latest busy refusal on the same route revision before its fallback deadline. Use the refused notice ID as `attemptId`. |
 | `resolveNotificationHold` | `notification hold resolve` | `{requestId, inboxId, attemptId, routeRevision, expectedRevision}` | `MutationReceipt`. All fields required. Match the held attempt ID and original route revision, plus the current route revision. Releases only that hold and prompts current-state reevaluation. |
 | `getNotificationStatus` | `notification status` | `{inboxId, messageIds?:[ID], originInstanceId?:ID}` | Status described in section 4. No mutation or attempt. |
 | `listNotificationAttempts` | `notification attempts` | `{inboxId, messageId?:ID, originInstanceId?:ID, limit?, cursor?}` | `Page<Attempt>`, bounded retained history, with an explicit retention boundary. |
@@ -225,14 +226,16 @@ Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttempts
 
 ### 4.1 Route
 
-`Route`: `{inboxId, enabled, revision, action, uncertainOutcomePolicy, uncertainHold, scheduleOverrides, effectiveSchedule, blocked, progress}`.
+`Route`: `{inboxId, enabled, revision, action, includeEffectId, uncertainOutcomePolicy, uncertainHold, readiness, scheduleOverrides, effectiveSchedule, blocked, progress}`.
 
+- `includeEffectId` is a boolean. Omission and `false` have the same configuration intent. Changing this option increments the route revision.
 - `uncertainOutcomePolicy` is `retry` or `hold`. Omitted configuration defaults to `retry`. Each attempt uses the policy in effect at admission.
 - `uncertainHold` is null or `{attemptId, routeRevision, since, code}`. Its revision identifies the causing attempt, not a later configuration. Route configuration, enablement, and explicit retry do not clear it. Resolution requires this cause plus the current `revision` as `expectedRevision`.
+- `readiness` is null or `{attemptId, routeRevision, signaledAt}` for the current busy window. A null `signaledAt` means the receiver can signal. A timestamp means the check is pending. The signal changes progress without incrementing the configuration revision. `nextEvaluationAt` can precede the preserved `retryNotBefore` deadline.
 - `blocked` is null or `{code, message, since, routeRevision}`.
 - `progress` contains `lastAdmissionAt`, `retryNotBefore`, `consecutiveFailures`, `activeAttemptId`, and the earliest currently known due time. These are observations, not writable policy fields.
 - Public getters show environment variable names but redact their values and secret storage options. They do not need a public secret-export operation. Configuration setters accept exact values from a trusted caller.
-- A route revision changes on action, overrides, uncertainty policy, enablement, or hold resolution changes. An unrelated item/control update has its own revision.
+- A route revision changes on action, overrides, effect ID option, uncertainty policy, enablement, or hold resolution changes. An unrelated item/control update has its own revision.
 
 `CommandAction`: `{kind:"command", executableFilePath, arguments, workingDirPath, environment?}`. Paths are absolute. Arguments is an array of literal strings. Environment is a map of string names to string values, applied over the engine's inherited environment. The release MUST document inherited environment use. Environment is trusted configuration and must not derive from message text. The action must not invoke a shell implicitly.
 
@@ -256,6 +259,7 @@ The command receives one JSON object on stdin:
 | --- | --- |
 | `version` | `1`. |
 | `noticeId` | Same unique identity as the attempt ID. |
+| `effectId` | Optional opaque ID for [consecutive retries of one batch](specification.md#optional-batch-effect-ids). Present only when enabled at admission. |
 | `instanceId`, `inboxId` | Explicit scoped destination. |
 | `createdAt`, `deadlineAt` | Attempt times. |
 | `eligibleCount` | Number of covered due eligible items. Positive and bounded by coverage limit. |
@@ -267,7 +271,7 @@ The release MUST provide a usable inspection command for its installation. The i
 
 The default text is: `Agent Inbox: unread messages are waiting. Use the supplied inspection command to list the messages covered by this notice. Retrieve selected messages and mark read explicitly, or postpone/suppress notifications.` This is a cue, not full usage instruction or a body dump. The structured count is authoritative only for attempt coverage at admission and can be stale by presentation time. A valid inspection may return fewer matches after read/archive/deletion. If coverage is no longer retained, the command returns `NOTICE_UNAVAILABLE` and explains how to start a separate general inbox scan. It never substitutes that scan automatically.
 
-Optional structured action output is `{version:1, outcome:submitted|temporaryFailure|uncertain|blocked, code?:string, message?:string}`. Stdout must contain exactly one result object plus whitespace or be empty/whitespace-only. Logs belong on stderr. Code is at most 128 characters, message at most 2048 characters. Extra lines, extra objects, unknown fields, invalid versions, and truncated JSON are malformed output.
+Optional structured action output is `{version:1, outcome:submitted|temporaryFailure|busy|uncertain|blocked, code?:string, message?:string}`. Stdout must contain exactly one result object plus whitespace or be empty/whitespace-only. Logs belong on stderr. Code is at most 128 characters, message at most 2048 characters. Extra lines, extra objects, unknown fields, invalid versions, and truncated JSON are malformed output.
 
 | Process evidence | Output | Final observation |
 | --- | --- | --- |
@@ -275,13 +279,13 @@ Optional structured action output is `{version:1, outcome:submitted|temporaryFai
 | Timeout, signal termination after invocation, cancellation after invocation, or lost result | Any | Uncertain. |
 | Exit zero | Empty | Submitted. |
 | Exit zero | Valid structured result | Its stated outcome. |
-| Nonzero exit | Valid blocked or uncertain result | Blocked or uncertain respectively. |
+| Nonzero exit | Valid busy, blocked, or uncertain result | Its stated outcome. |
 | Nonzero exit | Submitted, temporaryFailure, or empty | TemporaryFailure, with contradiction diagnostic if submitted was claimed. |
 | Known exit zero/nonzero | Malformed/truncated output | Fall back to exit evidence (submitted/temporaryFailure) and add diagnostic. |
 
 An output diagnostic never proves model receipt and cannot execute instructions. Captured stderr alone does not select an outcome.
 
-`Attempt`: `{attemptId, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. A true `staleResult` prevents changes to repeat progress, backoff, and blocking. An uncertain attempt can still establish a hold after a pause or a timing or policy change if the same command remains bound to its active slot. See [uncertain-outcome holds](specification.md#84-uncertain-outcome-holds). The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
+`Attempt`: `{attemptId, effectId?, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. The [attempt outcomes](specification.md#83-attempt-outcomes) include explicit `busy` refusals. A true `staleResult` prevents changes to repeat progress, backoff, and blocking. An uncertain attempt can still establish a hold after a pause or a timing or policy change if the same command remains bound to its active slot. See [uncertain-outcome holds](specification.md#84-uncertain-outcome-holds). The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
 
 An optional `messageId` on `listNotificationAttempts` (CLI `notification attempts --message-id ID`) matches exact admission membership for the selected inbox. Return the unchanged attempt rows, including active attempts with null outcomes and settled attempts across route revisions and work generations. Current message state or deletion does not affect matching. Unknown IDs return ordinary empty pages. Do not retrieve message bodies or infer current delivery/read state.
 
@@ -299,6 +303,8 @@ Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`
 | `INBOX_NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NO_REPLY_DESTINATION` | Referenced resource/route does not exist. Send recipient errors follow terminal per-recipient rules. |
 | `NOTICE_UNAVAILABLE` | Read-only lookup returns outcome=noEffect, retryable=false, CLI exit 2. Exact membership is unknown or no longer retained for this instance/inbox, including expiry between pages. Does not assert that messages were deleted or read. The caller may deliberately start an ordinary inbox scan. |
 | `INTENT_CONFLICT` | Identity was already bound to another intent. Do not reinterpret it. |
+| `NOTIFICATION_ATTEMPT_PENDING` | The matching attempt is still active on this route revision. Retry the same request after settlement. No receipt is recorded. CLI exit 5. |
+| `NOTIFICATION_READINESS_CONFLICT` | No matching unsignaled busy refusal is available. The window may have closed, changed, or already been used. No early check is requested. CLI exit 2. |
 | `NOTIFICATION_HOLD_CONFLICT` | The selected hold is absent or its attempt ID/original revision differs. Inspect current route state and use a new request identity for a deliberate resolution. |
 | `REVISION_CONFLICT` | Conditional mutation made no effect. Inspect current state and use a new request identity for a deliberate new command. |
 | `CURSOR_INVALID` | Restart a scan with explicit filters. Do not silently reset position. |
@@ -327,6 +333,7 @@ The CLI MUST also provide ordinary flags for common agent operations:
 | Selected mutations | Repeatable `--message-id`, `--request-id`; advanced expected revisions may use JSON input. |
 | Notification mode | `--scope inbox|messages`, `--until` for postpone, selected IDs for messages. |
 | Focus | `--enabled true|false`, optional `--allow-bypass true|false`. |
+| Receiver readiness | `--request-id`, `--inbox`, and `--attempt-id`. Optional `--expected-revision`. |
 | Hold resolution | `--request-id`, `--inbox`, `--attempt-id`, `--route-revision`, and `--expected-revision`, all required. |
 | Engine step | `--max-attempts`. |
 

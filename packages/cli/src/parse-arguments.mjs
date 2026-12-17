@@ -43,6 +43,7 @@ export const commands = {
   "notification route enable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: true } },
   "notification route disable": { operation: "setRouteEnabled", inbox: true, flags: ["request-id"], fixed: { enabled: false } },
   "notification hold resolve": { operation: "resolveNotificationHold", inbox: true, flags: ["request-id", "attempt-id", "route-revision", "expected-revision"] },
+  "notification ready": { operation: "signalNotificationReady", inbox: true, flags: ["request-id", "attempt-id", "expected-revision"] },
   "notification retry": { operation: "retryNotifications", inbox: true, flags: ["request-id"] },
   "notification status": { operation: "getNotificationStatus", inbox: true, selected: true, flags: ["origin-instance", "message-id"] },
   "notification attempts": { operation: "listNotificationAttempts", inbox: true, flags: ["origin-instance", "message-id", "limit", "cursor", "pages"] },

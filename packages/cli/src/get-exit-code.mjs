@@ -9,7 +9,7 @@ export function getExitCode(result) {
   }
 
   if (["unknown", "partial"].includes(result.error.outcome)) return 4;
-  if (["ENGINE_BUSY", "STORAGE_UNAVAILABLE", "STORAGE_FULL", "TRANSPORT_UNAVAILABLE", "DEADLINE_EXCEEDED", "INTERNAL_ERROR"].includes(result.error.code)) return 5;
+  if (["ENGINE_BUSY", "NOTIFICATION_ATTEMPT_PENDING", "STORAGE_UNAVAILABLE", "STORAGE_FULL", "TRANSPORT_UNAVAILABLE", "DEADLINE_EXCEEDED", "INTERNAL_ERROR"].includes(result.error.code)) return 5;
 
   return 2;
 }

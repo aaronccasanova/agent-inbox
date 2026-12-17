@@ -1,6 +1,6 @@
 # Agent Inbox acceptance criteria
 
-This is the normative verification appendix to revision 6.1 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to revision 7 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -166,6 +166,24 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 | E21 | Update timing settings during scheduled wait or active attempt. | Existing deadlines/jitter remain. Later scheduling uses new settings. |
 | E22 | Increase traffic and focus toggles during repeated failure. | Existing failure cooldown survives; no multiplied retry loops. |
 | E23 | Stop and run engine after a long delay. | One normal catch-up schedule, no replay of every overdue timer. |
+
+### Receiver readiness
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| BR01 | Fail six times, add B, reopen, and check just before and at the deadline. | With no signal, both busy and temporary failure retain the same backoff. Only busy opens a window. |
+| BR02 | Signal before pacing expires, change eligibility, and run the engine. | One check after pacing uses current membership. Even an empty check spends the signal. Read state, focus, and holds remain authoritative. |
+| BR03 | Race settlement, replace or pause a route, lose a response, and replay against another refusal. | Only a matching active attempt can warrant a later retry of the signal. Stale, repeated, and quarantined attempts cannot grant checks. Replay returns the saved result. |
+| BR04 | Use a real busy command, CLI flags, JSON, SDK, and a foreground engine. Retry after an uncertain effect. | Equivalent receipts and a paced early check. With effect IDs enabled, identical coverage preserves the key and expanded coverage gets a fresh one. |
+
+### Batch effect identity
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| FX01 | Lose an acknowledgement after committing a receiver effect, retry, send a reminder, then mark read and unread. Compare omission with opt-in. | Four distinct attempt IDs. The opt-in receiver can deduplicate only the retry. Reminders remain distinct even at the final repeat stage. |
+| FX02 | Kill the engine after a command effect, take over, and retry with history limit one. Resolve a hold in a separate run. | Identical consecutive retries preserve the effect ID. Holds still require resolution. |
+| FX03 | Change A to A+B and back to A. Change generation or controls during an attempt. | Each changed batch gets a fresh key, including when a former membership returns. |
+| FX04 | Pause, edit timing, opt out, replace and restore a command, or submit a stale result. | Only a continuous binding and equivalent retry preserve the key. A stale submission also ends reuse. Repairing a block on an unchanged binding keeps the key. |
 
 ## 8. Durable recovery and fencing
 

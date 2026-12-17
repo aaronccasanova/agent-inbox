@@ -127,6 +127,10 @@ test.test("Quarantined active notice history remains inspectable without expired
 
     assert.ok(attemptId);
     assert.equal(before.attempts[attemptId].outcome, null);
+    const signal = await execute("signalNotificationReady", { requestId: "historical", inboxId: "receiver", attemptId }, store);
+
+    assert.equal(signal.error.code, "NOTIFICATION_READINESS_CONFLICT");
+    assert.equal(signal.error.retryable, false);
     const evaluation = store.read((state) => getRouteEvaluation(state, "receiver", fixture.clock()));
     assert.equal(evaluation.admissible, false);
     assert.equal(evaluation.nextEvaluationAt, null);

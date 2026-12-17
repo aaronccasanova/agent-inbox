@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as performanceHooks from "node:perf_hooks";
+import * as util from "node:util";
 
 import { executeCommandAction } from "./delivery.mjs";
 import { getError, InboxError } from "./errors.mjs";
@@ -471,13 +472,17 @@ async function admitAttempt(runtime, remainingBudgetMs) {
     const admissionMonotonic = runtime.admissionMonotonicByInboxId.get(inboxId);
     const paced = admissionMonotonic !== undefined && runtime.monotonic() < admissionMonotonic.notBefore;
 
-    return { inboxId, admissible: evaluation.admissible && !paced, schedule };
+    return {
+      inboxId, schedule,
+      admissible: evaluation.admissible && !paced,
+      readinessCheckDue: evaluation.readinessCheckDue && !paced,
+    };
   }));
 
   let budgetStopped = false;
 
   for (const candidate of candidates) {
-    if (!candidate.admissible) continue;
+    if (!candidate.admissible && !candidate.readinessCheckDue) continue;
 
     const inboxId = candidate.inboxId;
 
@@ -496,7 +501,10 @@ async function admitAttempt(runtime, remainingBudgetMs) {
       const evaluation = getRouteEvaluation(state, inboxId, now);
       const schedule = getEffectiveSchedule(state, route);
 
-      if (!evaluation.admissible) return null;
+      if (!evaluation.admissible) {
+        if (evaluation.readinessCheckDue) route.readiness = null;
+        return null;
+      }
 
       const currentBudgetMs = runtime.stepDeadlineMonotonic === undefined ? remainingBudgetMs : runtime.stepDeadlineMonotonic - runtime.monotonic();
 
@@ -544,7 +552,13 @@ async function admitAttempt(runtime, remainingBudgetMs) {
         })),
       };
 
+      if (route.includeEffectId) {
+        attempt.effectId = getEffectId(state, route, attempt);
+        route.effectSource = { attemptId, recoveryGeneration: state.instance.recoveryGeneration };
+      }
+
       state.attempts[attemptId] = attempt;
+      route.readiness = null;
       route.progress.activeAttemptId = attemptId;
       route.holdCandidateAttemptId = route.uncertainOutcomePolicy === "hold" ? attemptId : null;
       route.progress.lastAdmissionAt = admittedAt;
@@ -579,10 +593,24 @@ async function admitAttempt(runtime, remainingBudgetMs) {
   return { attempt: null, budgetStopped };
 }
 
+function getEffectId(state, route, attempt) {
+  if (!route.effectSource || route.effectSource.recoveryGeneration !== state.instance.recoveryGeneration) return crypto.randomUUID();
+
+  // Only the immediately preceding admission can continue the same batch.
+  const previousAttempt = state.attempts[route.effectSource.attemptId];
+
+  if (!previousAttempt?.effectId || BigInt(previousAttempt.position) + 1n !== BigInt(attempt.position)) return crypto.randomUUID();
+  if (!["uncertain", "temporaryFailure", "busy", "blocked", "canceledBeforeInvocation"].includes(previousAttempt.outcome)) return crypto.randomUUID();
+  if (!util.isDeepStrictEqual(previousAttempt.coverage, attempt.coverage)) return crypto.randomUUID();
+
+  return previousAttempt.effectId;
+}
+
 function buildNotice(state, runtime, attempt) {
   return {
     version: 1,
     noticeId: attempt.attemptId,
+    ...(attempt.effectId && { effectId: attempt.effectId }),
     instanceId: state.instance.instanceId,
     inboxId: attempt.inboxId,
     createdAt: attempt.admittedAt,
@@ -700,7 +728,7 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
 
     runtime.options.fault?.("afterInvocation", admittedAttempt);
 
-    if (!observation || !["submitted", "temporaryFailure", "uncertain", "blocked", "canceledBeforeInvocation"].includes(observation.outcome)) {
+    if (!observation || !["submitted", "temporaryFailure", "busy", "uncertain", "blocked", "canceledBeforeInvocation"].includes(observation.outcome)) {
       return { outcome: "uncertain", code: "DELIVERY_RESULT_INVALID", diagnostic: "The delivery callback returned no valid outcome.", diagnosticTruncated: false };
     }
 
@@ -775,8 +803,13 @@ function applyAttemptOutcome(state, attempt, runtime, now) {
     return;
   }
 
-  if (attempt.outcome === "temporaryFailure" || attempt.outcome === "uncertain") {
+  if (attempt.outcome === "busy" || attempt.outcome === "temporaryFailure" || attempt.outcome === "uncertain") {
     applyRouteFailure(state, route, runtime, now);
+
+    if (attempt.outcome === "busy") {
+      route.readiness = { attemptId: attempt.attemptId, routeRevision: attempt.routeRevision, signaledAt: null };
+    }
+
     return;
   }
 

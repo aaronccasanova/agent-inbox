@@ -10,7 +10,7 @@ const actionFields = new Set([
 ]);
 
 const outputFields = new Set(["version", "outcome", "code", "message"]);
-const outputOutcomes = new Set(["submitted", "temporaryFailure", "uncertain", "blocked"]);
+const outputOutcomes = new Set(["submitted", "temporaryFailure", "busy", "uncertain", "blocked"]);
 
 export async function executeCommandAction(action, notice, options = {}) {
   if (options.signal?.aborted) return buildCancellation(false);

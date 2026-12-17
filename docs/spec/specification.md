@@ -1,6 +1,6 @@
 # Agent Inbox specification
 
-Specification revision 6.1, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
+Specification revision 7, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
 
 Revisions 1-4 established recipient lifecycle, notification controls, exact notice membership, message-filtered attempt history, and lazy page traversal. Those controls remain except for the qualified identities and explicit changes below.
 
@@ -247,11 +247,22 @@ Exact covered message IDs and acceptance positions MUST be persisted with admiss
 
 The admission transaction is the ordering boundary for controls. A control committed before admission prevents a conflicting attempt. A control committed afterward prevents later attempts but cannot guarantee retraction of the admitted notice. The engine SHOULD recheck before starting the action when practical, but cannot make external presentation atomic with a database transaction.
 
+#### Optional batch effect IDs
+
+A route can opt into `includeEffectId: true`. Persist an opaque `effectId` atomically with each such admission and include it in the compact notice and public attempt. Every admission still has its own unique `noticeId` for inspection. Omission or `false` disables effect IDs and preserves the original notice shape.
+
+Reuse the immediately preceding admission's effect ID only for a consecutive retry of the same batch. The preceding outcome must be `uncertain` (including takeover), `temporaryFailure`, `busy`, `blocked`, or `canceledBeforeInvocation`. The same command must remain bound, with effect IDs enabled, in the same instance recovery generation and inbox. Compare the entire ordered membership, including origin, message ID, acceptance position, unread generation, and captured item and inbox control revisions. A pause or timing edit preserves identity if these conditions hold. A hold still requires explicit resolution. Repairing a block on the same command preserves the key.
+
+Otherwise generate a fresh ID. This includes every reminder after `submitted`, even for a stale result or a capped repeat stage, and every command replacement, including replacement followed by restoration. A batch containing A and B gets a different ID from A alone. A receiver can see A again in a new batch.
+
+There is no elapsed expiry for consecutive retries. The latest attempt carries the key forward even with a history limit of one. Older attempts and their inspection cues retain the ordinary count limit. Receivers own durable deduplication and must retain keys for as long as they need protection, including delayed deliveries. The ID neither changes retry scheduling nor guarantees exactly-once execution.
+
 ### 8.3 Attempt outcomes
 
 | Outcome | Meaning | Scheduling effect |
 | --- | --- | --- |
 | `submitted` | Delivery action completed its submission step. No harness receipt is required. | Record attempt evidence. For still-current covered generations, advance their repeat stage and schedule their next notice. |
+| `busy` | The receiver explicitly refused work before any submission because it had no capacity. | Apply ordinary failure backoff. Allow one matching readiness signal. |
 | `temporaryFailure` | A retryable failure was observed. It may still have produced an external effect unless the action can prove otherwise. | Keep work outstanding and apply route failure backoff. |
 | `uncertain` | Deadline, interrupted action, lost result, or interrupted engine leaves external outcome unknown. | Keep work outstanding and apply the same conservative failure backoff. An opted-in route also enters a durable hold. |
 | `blocked` | Definite unusable configuration or endpoint requires repair. | Retain work, stop route attempts, expose a reason. |
@@ -277,6 +288,16 @@ Resolution authorizes reevaluation, not a claim about the external effect. It le
 
 The hold stores its minimal cause directly on the route, independently of detailed attempt retention. The held cause is normally the newest attempt, as no later notification is admitted while held. Notice membership remains subject to the ordinary attempt-history contract.
 
+#### Receiver readiness after a busy refusal
+
+Only a current `busy` settlement opens a readiness window. An error code, generic failure, lost result, or timeout alone cannot establish that a receiver refused work before submission. A busy attempt counts toward the same failure sequence and keeps the same fallback deadline as a temporary failure.
+
+Before that deadline, `signalNotificationReady` may request one early evaluation for the latest busy attempt on the unchanged route. Record the signal with its mutation receipt. A newer admission or any route revision change invalidates the window, including replacement followed by restoration. The receiver can use the attempt's `noticeId` directly. It needs no access to the engine process.
+
+The engine spends the signal at the first available admission check after minimum pacing and the recovery floor. Recheck ownership, active attempts, focus, item state, due times, and all other controls in the usual admission transaction. If work qualifies, admit one current batch and consume the signal atomically. Otherwise consume it without invoking the action. Lack of engine capacity or step budget may delay the check. The signal has no effect after the original deadline. A stopped engine does not start itself.
+
+Signaling never changes failure counts, repeat stages, read state, or holds. A check that finds nothing eligible leaves the original backoff in force. Ordinary settlement rules apply to a new admission. A subsequent busy attempt can receive its own signal.
+
 ### 8.5 Timing defaults
 
 All durations below are engineering defaults, not measured optima. Their effective values MUST be inspectable and validated. Numeric changes preserve state and never silently abandon outstanding work.
@@ -288,15 +309,15 @@ All durations below are engineering defaults, not measured optima. Their effecti
 | Minimum route admission interval | 5 seconds | Measured between admissions, including repeats, failures, and new arrivals. |
 | Action deadline | 30 seconds | Bounds one invocation, never the time a model has to read or act. |
 | Pending repeat delays | 30, 60, 120 seconds, then 120 seconds | After successive submitted notices for the same item generation. |
-| Failure delays | 5, 15, 30, 60, 120, 300 seconds, then 300 seconds | After consecutive temporary/uncertain attempts on the route. |
+| Failure delays | 5, 15, 30, 60, 120, 300 seconds, then 300 seconds | After consecutive temporary failures, busy refusals, or uncertain attempts on the route. |
 | Jitter | Uniform 80%-100% of nominal delay | Chosen once and persisted for that schedule. Subject to the minimum interval. |
 | Parallel attempts per engine instance | 8 | Route-independent bounded work, with fair scheduling. |
 | Coverage per notice | 1,000 item generations | Coalesce due work within this bound. Additional work stays due. |
 | Overall pending lifetime | No automatic expiry | Continue while eligible and operationally permitted. |
 
-On submission, schedule each still-current covered generation at outcome-recording time plus its current repeat-stage delay with jitter, then advance its stage, capped at the last array index. Stage zero schedules 30 seconds after the first submission, stage one schedules 60 seconds after the second, and stage two and later schedule 120 seconds. Failures do not advance item repeat stages. A temporary or uncertain failure that still matches the route revision sets a durable route `retryNotBefore` at result time plus the selected failure delay. Successful submission resets the consecutive route failure count when its route fence matches. Receipt of an old route result cannot do so.
+On submission, schedule each still-current covered generation at outcome-recording time plus its current repeat-stage delay with jitter, then advance its stage, capped at the last array index. Stage zero schedules 30 seconds after the first submission, stage one schedules 60 seconds after the second, and stage two and later schedule 120 seconds. Failures do not advance item repeat stages. A busy refusal, temporary failure, or uncertain result that still matches the route revision sets a durable route `retryNotBefore` at result time plus the selected failure delay. Successful submission resets the consecutive route failure count when its route fence matches. Receipt of an old route result cannot do so.
 
-Earliest admission is the maximum of the earliest due eligible work, route `retryNotBefore`, and last admission plus minimum interval. Availability of capacity can delay it further. There is no second competing reminder loop. A repeat after submission and a retry after failure have different reasons but share this admission path.
+Ordinary admission waits for due eligible work, route `retryNotBefore`, and the minimum interval after the last admission. A [matching readiness signal](#receiver-readiness-after-a-busy-refusal) can waive only `retryNotBefore` for one check. Availability of capacity can delay it further. There is no second competing reminder loop. A repeat after submission and a retry after failure have different reasons but share this admission path.
 
 If nothing eligible remains, no action is invoked. Keep route cooldown evidence, but suspend unnecessary due timers. Newly eligible work can wake evaluation without needing a new engine process. Deferrals do not increment failures. A route with an explicit permanent block requires configuration repair or `retryNotifications`, which clears the block only after validating the current action. It does not erase recipient controls or an unexpired failure cooldown.
 
@@ -314,7 +335,7 @@ Restart preserves modes, focus/bypass, route settings, item generations, due tim
 
 The required command action is an executable path plus an argument array and an explicit environment override map. Invocation MUST avoid a shell by default. Its working directory is explicit. The engine writes one versioned JSON notice payload to stdin, closes stdin, and bounds execution and captured output. The consumer command translates this compact notice to its chosen recipient input path. It need not know message bodies, read state, retry schedules, or storage internals.
 
-An exit status of zero with no structured result records submitted. Valid structured output may instead report failure, uncertainty, or blockage. Other ordinary exits record temporary failure unless valid structured output reports uncertainty or blockage. Nonzero exit cannot be upgraded to submitted by output. Failed execution due to missing executable, invalid action configuration, or permission denial is blocked. Timeout or signal termination after invocation is uncertain. An unavailable recipient is ordinarily retryable. Malformed/truncated output falls back to exit/process evidence and adds a diagnostic. No result proves model receipt. The interface appendix defines the exact precedence.
+An exit status of zero with no structured result records submitted. Valid structured output may instead report failure, uncertainty, or blockage. Other ordinary exits record temporary failure unless valid structured output reports a busy refusal, uncertainty, or blockage. Nonzero exit cannot be upgraded to submitted by output. Failed execution due to missing executable, invalid action configuration, or permission denial is blocked. Timeout or signal termination after invocation is uncertain. An unavailable recipient is ordinarily retryable. Malformed/truncated output falls back to exit/process evidence and adds a diagnostic. No result proves model receipt. The interface appendix defines the exact precedence.
 
 The action MAY emit one structured result containing `outcome`, `code`, and a bounded diagnostic. Empty output is valid. Structured output can narrow evidence but cannot mark a message read or terminate eligible pending work. The engine MUST NOT require a callback from the model. In-process callbacks, if shipped, accept the same notice data and deadline/cancellation context and produce equivalent observations.
 
