@@ -70,6 +70,7 @@ export function getPublicRoute(state, route, now) {
     scheduleOverrides: structuredClone(route.scheduleOverrides),
     effectiveSchedule: structuredClone(getEffectiveSchedule(state, route)),
     blocked: structuredClone(route.blocked),
+    includeEffectId: route.includeEffectId ?? false,
     uncertainOutcomePolicy: route.uncertainOutcomePolicy ?? "retry",
     uncertainHold: structuredClone(route.uncertainHold ?? null),
     readiness: structuredClone(getNotificationReadiness(state, route, now)),
@@ -523,6 +524,7 @@ function configureRoute(state, input, context) {
   validateCommandAction(input.action);
 
   const scheduleOverrides = structuredClone(input.scheduleOverrides ?? {});
+  const includeEffectId = input.includeEffectId ?? false;
   const uncertainOutcomePolicy = input.uncertainOutcomePolicy ?? "retry";
 
   validateSettings(mergeSettings(state.instance.settings, { schedule: scheduleOverrides }));
@@ -546,6 +548,7 @@ function configureRoute(state, input, context) {
     changedFields.uncertainOutcomePolicy = uncertainOutcomePolicy;
   }
 
+  if ((routeExisting?.includeEffectId ?? false) !== includeEffectId) changedFields.includeEffectId = includeEffectId;
   if (routeExisting?.blocked) changedFields.blocked = null;
 
   const changed = !routeExisting || Object.keys(changedFields).length > 0;
@@ -569,9 +572,11 @@ function configureRoute(state, input, context) {
   if (changed) {
     // Rebinding invalidates the pending claim even if a later edit restores the old command.
     if (actionChanged) route.holdCandidateAttemptId = null;
+    if (actionChanged || !includeEffectId) delete route.effectSource;
 
     route.action = action;
     route.scheduleOverrides = scheduleOverrides;
+    route.includeEffectId = includeEffectId;
     route.uncertainOutcomePolicy = uncertainOutcomePolicy;
     route.blocked = null;
     route.revision = incrementPosition(route.revision);

@@ -247,6 +247,16 @@ Exact covered message IDs and acceptance positions MUST be persisted with admiss
 
 The admission transaction is the ordering boundary for controls. A control committed before admission prevents a conflicting attempt. A control committed afterward prevents later attempts but cannot guarantee retraction of the admitted notice. The engine SHOULD recheck before starting the action when practical, but cannot make external presentation atomic with a database transaction.
 
+#### Optional batch effect IDs
+
+A route can opt into `includeEffectId: true`. Persist an opaque `effectId` atomically with each such admission and include it in the compact notice and public attempt. Every admission still has its own unique `noticeId` for inspection. Omission or `false` disables effect IDs and preserves the original notice shape.
+
+Reuse the immediately preceding admission's effect ID only for a consecutive retry of the same batch. The preceding outcome must be `uncertain` (including takeover), `temporaryFailure`, `busy`, or `canceledBeforeInvocation`. The same command must remain bound, with effect IDs enabled, in the same instance recovery generation and inbox. Compare the entire ordered membership, including origin, message ID, acceptance position, unread generation, and captured item and inbox control revisions. A pause or timing edit preserves identity if these conditions hold. A hold still requires explicit resolution.
+
+Otherwise generate a fresh ID. This includes every reminder after `submitted`, even for a stale result or a capped repeat stage, and every command replacement, including replacement followed by restoration. A batch containing A and B gets a different ID from A alone. A receiver can see A again in a new batch.
+
+There is no elapsed expiry for consecutive retries. The latest attempt carries the key forward even with a history limit of one. Older attempts and their inspection cues retain the ordinary count limit. Receivers own durable deduplication and must retain keys for as long as they need protection, including delayed deliveries. The ID neither changes retry scheduling nor guarantees exactly-once execution.
+
 ### 8.3 Attempt outcomes
 
 | Outcome | Meaning | Scheduling effect |

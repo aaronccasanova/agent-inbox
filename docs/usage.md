@@ -281,6 +281,14 @@ Restore declares a history discontinuity: it rotates the recovery generation and
 
 Result envelopes use version 2 and storage uses schema 3. Manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
 
+## Deduplicate retries at a receiver
+
+For a receiver that can record idempotency keys, set `"includeEffectId": true` in the JSON passed to `notification route configure --input`. Repeat the option when reconfiguring the route. The default is off. Use a single build for every writer and engine. Earlier schema-3 builds can omit the ID or ignore the option. If your receiver requires a key, refuse unkeyed notices before submitting work.
+
+Use `(instanceId, inboxId, effectId)` as the key for one batch. Atomically record the key with the receiver's enqueue operation. If the same key is already committed, return `submitted` without enqueueing again. Each retry has a new `noticeId` and inspection command. Keep the latest cue if the receiver needs to inspect membership later, as older attempt history can expire.
+
+Consecutive equivalent retries can share a key indefinitely, including after an engine restart. A receiver with a fixed retention window only protects retries within that window. A later reminder or changed batch gets a fresh key. For example, if B joins A on retry, the receiver can see A again. See the [batch identity rules](spec/specification.md#optional-batch-effect-ids). Use the hold policy when a changed batch also requires reconciliation.
+
 ## Pause notifications after an uncertain effect
 
 For a command that appends to a queue or otherwise needs external reconciliation after uncertainty, include `"uncertainOutcomePolicy": "hold"` in route configuration JSON. Omitting it selects the existing automatic retry policy. An uncertain command outcome or recovered interrupted attempt then holds the whole route, including notifications for newer messages. Message acceptance and direct retrieval continue.

@@ -269,6 +269,7 @@ export function getPublicAttempt(attempt) {
 
   return {
     attemptId: attempt.attemptId,
+    ...(attempt.effectId && { effectId: attempt.effectId }),
     inboxId: attempt.inboxId,
     position: attempt.position,
     routeRevision: attempt.routeRevision,

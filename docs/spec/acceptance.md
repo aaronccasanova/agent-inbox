@@ -167,6 +167,15 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 | E22 | Increase traffic and focus toggles during repeated failure. | Existing failure cooldown survives; no multiplied retry loops. |
 | E23 | Stop and run engine after a long delay. | One normal catch-up schedule, no replay of every overdue timer. |
 
+### Batch effect identity
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| FX01 | Lose an acknowledgement after committing a receiver effect, retry, send a reminder, then mark read and unread. Compare omission with opt-in. | Four distinct attempt IDs. The opt-in receiver can deduplicate only the retry. Reminders remain distinct even at the final repeat stage. |
+| FX02 | Kill the engine after a command effect, take over, and retry with history limit one. Resolve a hold in a separate run. | Identical consecutive retries preserve the effect ID. Holds still require resolution. |
+| FX03 | Change A to A+B and back to A. Change generation or controls during an attempt. | Each changed batch gets a fresh key, including when a former membership returns. |
+| FX04 | Pause, edit timing, opt out, replace and restore a command, or submit a stale result. | Only a continuous binding and equivalent retry preserve the key. A stale submission also ends reuse. |
+
 ## 8. Durable recovery and fencing
 
 | ID | Injection point | Required observation |

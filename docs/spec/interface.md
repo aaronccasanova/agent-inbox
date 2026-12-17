@@ -167,7 +167,7 @@ The cursor binds noticeId in addition to the usual context, filters, page size, 
 | `setNotificationMode` | `notification mode` | `{requestId, scope:<NotificationScope>, notificationMode:<NotificationMode>, expectedRevision?, expectedRevisions?}` | `MutationReceipt`. Use expectedRevision for inbox scope, expectedRevisions for message scope, never both. |
 | `setFocus` | `focus set` | `{requestId, inboxId, enabled, allowBypass?:boolean, expectedRevision?}` | `MutationReceipt`. Omitted bypass choice preserves current setting. |
 | `getRoute` | `notification route get` | `{inboxId}` | `{configured, route}` with redacted action/environment secrets. Absence is not an unknown-inbox error. |
-| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, uncertainOutcomePolicy?:"retry"\|"hold", scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action, override set, and uncertainty policy (default `retry`), validates before commit. Preserves any existing hold. |
+| `configureRoute` | `notification route configure` | `{requestId, inboxId, action:<CommandAction>, includeEffectId?:boolean, uncertainOutcomePolicy?:"retry"\|"hold", scheduleOverrides?:<partial schedule>, expectedRevision?}` | `MutationReceipt`. New route starts disabled. Updating a route preserves enabled state. Replaces action, override set, effect ID option (default `false`), and uncertainty policy (default `retry`). Validates before commit. Preserves any existing hold. |
 | `setRouteEnabled` | `notification route enable` or `disable` | `{requestId, inboxId, enabled, expectedRevision?}` | `MutationReceipt`. Requires a configured route. Enabling reconciles. Disabling does not reset controls or progress. |
 | `retryNotifications` | `notification retry` | `{requestId, inboxId, expectedRevision?}` | `MutationReceipt`. Validate route, clear a repairable block, prompt evaluation. Does not bypass controls, cooldown, or an uncertain-outcome hold. |
 | `resolveNotificationHold` | `notification hold resolve` | `{requestId, inboxId, attemptId, routeRevision, expectedRevision}` | `MutationReceipt`. All fields required. Match the held attempt ID and original route revision, plus the current route revision. Releases only that hold and prompts current-state reevaluation. |
@@ -225,14 +225,15 @@ Engine step additionally returns `outgoingAttemptsStarted` and `outgoingAttempts
 
 ### 4.1 Route
 
-`Route`: `{inboxId, enabled, revision, action, uncertainOutcomePolicy, uncertainHold, scheduleOverrides, effectiveSchedule, blocked, progress}`.
+`Route`: `{inboxId, enabled, revision, action, includeEffectId, uncertainOutcomePolicy, uncertainHold, scheduleOverrides, effectiveSchedule, blocked, progress}`.
 
+- `includeEffectId` is a boolean. Omission and `false` have the same configuration intent. Changing this option increments the route revision.
 - `uncertainOutcomePolicy` is `retry` or `hold`. Omitted configuration defaults to `retry`. Each attempt uses the policy in effect at admission.
 - `uncertainHold` is null or `{attemptId, routeRevision, since, code}`. Its revision identifies the causing attempt, not a later configuration. Route configuration, enablement, and explicit retry do not clear it. Resolution requires this cause plus the current `revision` as `expectedRevision`.
 - `blocked` is null or `{code, message, since, routeRevision}`.
 - `progress` contains `lastAdmissionAt`, `retryNotBefore`, `consecutiveFailures`, `activeAttemptId`, and the earliest currently known due time. These are observations, not writable policy fields.
 - Public getters show environment variable names but redact their values and secret storage options. They do not need a public secret-export operation. Configuration setters accept exact values from a trusted caller.
-- A route revision changes on action, overrides, uncertainty policy, enablement, or hold resolution changes. An unrelated item/control update has its own revision.
+- A route revision changes on action, overrides, effect ID option, uncertainty policy, enablement, or hold resolution changes. An unrelated item/control update has its own revision.
 
 `CommandAction`: `{kind:"command", executableFilePath, arguments, workingDirPath, environment?}`. Paths are absolute. Arguments is an array of literal strings. Environment is a map of string names to string values, applied over the engine's inherited environment. The release MUST document inherited environment use. Environment is trusted configuration and must not derive from message text. The action must not invoke a shell implicitly.
 
@@ -256,6 +257,7 @@ The command receives one JSON object on stdin:
 | --- | --- |
 | `version` | `1`. |
 | `noticeId` | Same unique identity as the attempt ID. |
+| `effectId` | Optional opaque ID for [consecutive retries of one batch](specification.md#optional-batch-effect-ids). Present only when enabled at admission. |
 | `instanceId`, `inboxId` | Explicit scoped destination. |
 | `createdAt`, `deadlineAt` | Attempt times. |
 | `eligibleCount` | Number of covered due eligible items. Positive and bounded by coverage limit. |
@@ -281,7 +283,7 @@ Optional structured action output is `{version:1, outcome:submitted|temporaryFai
 
 An output diagnostic never proves model receipt and cannot execute instructions. Captured stderr alone does not select an outcome.
 
-`Attempt`: `{attemptId, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. A true `staleResult` prevents changes to repeat progress, backoff, and blocking. An uncertain attempt can still establish a hold after a pause or a timing or policy change if the same command remains bound to its active slot. See [uncertain-outcome holds](specification.md#84-uncertain-outcome-holds). The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
+`Attempt`: `{attemptId, effectId?, inboxId, position, routeRevision, ownerEpoch, admittedAt, deadlineAt, settledAt, outcome, code, diagnostic, diagnosticTruncated, coveredCount, staleResult}`. Position is an immutable decimal admission-order position per inbox, continuing across route revisions. SettledAt, outcome, code, and diagnostic may be null while active. Outcome is one of the five attempt outcomes in the main specification. A true `staleResult` prevents changes to repeat progress, backoff, and blocking. An uncertain attempt can still establish a hold after a pause or a timing or policy change if the same command remains bound to its active slot. See [uncertain-outcome holds](specification.md#84-uncertain-outcome-holds). The public attempt row need not expose internal storage keys or every covered ID. Retained admission membership supports listMessages with noticeId, which returns current metadata for still-retained members matching the filters. Active/recovery records additionally retain exact generation/control coverage internally. Neither inspection surface is a message receipt feed.
 
 An optional `messageId` on `listNotificationAttempts` (CLI `notification attempts --message-id ID`) matches exact admission membership for the selected inbox. Return the unchanged attempt rows, including active attempts with null outcomes and settled attempts across route revisions and work generations. Current message state or deletion does not affect matching. Unknown IDs return ordinary empty pages. Do not retrieve message bodies or infer current delivery/read state.
 

@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as performanceHooks from "node:perf_hooks";
+import * as util from "node:util";
 
 import { executeCommandAction } from "./delivery.mjs";
 import { getError, InboxError } from "./errors.mjs";
@@ -547,6 +548,11 @@ async function admitAttempt(runtime, remainingBudgetMs) {
         })),
       };
 
+      if (route.includeEffectId) {
+        attempt.effectId = getEffectId(state, route, attempt);
+        route.effectSource = { attemptId, recoveryGeneration: state.instance.recoveryGeneration };
+      }
+
       state.attempts[attemptId] = attempt;
       route.readiness = null;
       route.progress.activeAttemptId = attemptId;
@@ -583,10 +589,24 @@ async function admitAttempt(runtime, remainingBudgetMs) {
   return { attempt: null, budgetStopped };
 }
 
+function getEffectId(state, route, attempt) {
+  if (!route.effectSource || route.effectSource.recoveryGeneration !== state.instance.recoveryGeneration) return crypto.randomUUID();
+
+  // Only the immediately preceding admission can continue the same batch.
+  const previousAttempt = state.attempts[route.effectSource.attemptId];
+
+  if (!previousAttempt?.effectId || BigInt(previousAttempt.position) + 1n !== BigInt(attempt.position)) return crypto.randomUUID();
+  if (!["uncertain", "temporaryFailure", "busy", "canceledBeforeInvocation"].includes(previousAttempt.outcome)) return crypto.randomUUID();
+  if (!util.isDeepStrictEqual(previousAttempt.coverage, attempt.coverage)) return crypto.randomUUID();
+
+  return previousAttempt.effectId;
+}
+
 function buildNotice(state, runtime, attempt) {
   return {
     version: 1,
     noticeId: attempt.attemptId,
+    ...(attempt.effectId && { effectId: attempt.effectId }),
     instanceId: state.instance.instanceId,
     inboxId: attempt.inboxId,
     createdAt: attempt.admittedAt,

@@ -520,6 +520,12 @@ The process-crash template Q01 expands to `afterAdmissionCommit`, `beforeInvocat
 - Workload-specific performance evidence belongs in [outbox measurements](outbox-measurements.json) and the release report. Unit assertions, configured capacity, and synthetic concurrency are not throughput guarantees or proof that the maximum configured capacity meets those timings.
 - Harness activation, busy-input handling, draft preservation, and model receipts are outside the generic implementation claims.
 
+## Batch effect identity coverage
+
+[Notification effect tests](../packages/core/test/notification-effect.test.mjs) exercise FX01-FX04 on disposable SQLite instances. On `fae716c` with Node.js 24.22.1, a command committed four effects for four attempts covering A after a lost acknowledgement, a retry, a reminder, and a new unread generation. The same command with effect IDs enabled creates three files using exclusive creation by key. A separate process test kills the engine after the command flushes its first write and before settlement. Recovery and another temporary failure preserve the key at history limit one.
+
+The changed membership and in-flight edit cases use injected outcomes. Additional tests simulate an intervening admission and a recovery identity change by modifying disposable state. These checks establish the key boundary. They do not establish external queue durability, mixed-build compatibility, or exactly-once execution.
+
 ## Uncertain notification hold coverage
 
 The `Issue 10` cases in [notification-hold.test.mjs](../packages/core/test/notification-hold.test.mjs) cover U01-U10: real command effects under default retry and optional hold, later arrivals, current controls and cooldowns, three resolution fences, policy/configuration persistence, actual process SIGKILL recovery, obsolete route outcomes, request replay after response loss, minimum history retention, and CLI/JSON/API receipt parity. These are local SQLite and subprocess checks, not live agent activation or power-loss tests.
