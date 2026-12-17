@@ -20,7 +20,7 @@ test.test("E01/E16: ordinary zero and nonzero process exits select submission an
 
 test.test("E17: structured output precedence cannot upgrade nonzero exit to submitted", () => {
   for (const exitCode of [0, 1]) {
-    for (const outcome of ["submitted", "temporaryFailure", "uncertain", "blocked"]) {
+    for (const outcome of ["submitted", "temporaryFailure", "busy", "uncertain", "blocked"]) {
       const observation = interpretCommandOutput(JSON.stringify({ version: 1, outcome }), {
         exitCode, stdoutTruncated: false, outputTruncated: false,
       });

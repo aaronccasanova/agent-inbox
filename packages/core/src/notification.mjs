@@ -1,5 +1,5 @@
 import { InboxError } from "./errors.mjs";
-import { getEffectiveMode, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
+import { getEffectiveMode, getNotificationReadiness, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
 import { getMessageKey } from "./outbox.mjs";
 
@@ -138,10 +138,11 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   if (route?.progress.activeAttemptId) routeGateReasons.push("attemptActive");
 
   const effectiveSchedule = route ? getEffectiveSchedule(state, route) : null;
+  const readiness = getNotificationReadiness(state, route, evaluatedAt);
   const admissionNotBefore = route ? Math.max(
     route.admissionNotBefore ? Date.parse(route.admissionNotBefore)
       : route.progress.lastAdmissionAt ? Date.parse(route.progress.lastAdmissionAt) + effectiveSchedule.minimumIntervalMs : 0,
-    route.progress.retryNotBefore ? Date.parse(route.progress.retryNotBefore) : 0,
+    !readiness?.signaledAt && route.progress.retryNotBefore ? Date.parse(route.progress.retryNotBefore) : 0,
     route.recoveryNotBefore ? Date.parse(route.recoveryNotBefore) : 0,
   ) : 0;
 
@@ -150,7 +151,10 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   const counts = { unreadInbox: 0, eligible: 0, due: 0 };
   const gateReasons = new Set(routeGateReasons);
   const dueItems = [];
-  let nextEvaluationMilliseconds = Infinity;
+  // Consume a signaled check at the first paced opportunity, even if focus or
+  // read state leaves no eligible work. Later changes then use normal backoff.
+  const checkReadiness = Boolean(readiness?.signaledAt && admissionNotBefore < Date.parse(route.progress.retryNotBefore));
+  let nextEvaluationMilliseconds = checkReadiness ? Math.max(admissionNotBefore, nowMilliseconds) : Infinity;
 
   for (const item of Object.values(state.messages[inboxId] ?? {})) {
     const messageStatus = getMessageNotificationStatus(state, inbox, item, now);
@@ -203,6 +207,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
     gateReasons: [...gateReasons],
     routeGateReasons,
     admissionNotBefore,
+    readinessCheckDue: checkReadiness && admissionNotBefore <= nowMilliseconds,
     admissible: Boolean(!state.instance.recoveryBlocked && route?.enabled && !route.blocked && !route.uncertainHold && !route.progress.activeAttemptId && dueItems.length && admissionNotBefore <= nowMilliseconds),
     nextEvaluationAt: Number.isFinite(nextEvaluationMilliseconds) ? new Date(nextEvaluationMilliseconds).toISOString() : null,
   };

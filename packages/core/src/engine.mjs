@@ -471,13 +471,13 @@ async function admitAttempt(runtime, remainingBudgetMs) {
     const admissionMonotonic = runtime.admissionMonotonicByInboxId.get(inboxId);
     const paced = admissionMonotonic !== undefined && runtime.monotonic() < admissionMonotonic.notBefore;
 
-    return { inboxId, admissible: evaluation.admissible && !paced, schedule };
+    return { inboxId, shouldCheck: !paced && (evaluation.admissible || evaluation.readinessCheckDue), schedule };
   }));
 
   let budgetStopped = false;
 
   for (const candidate of candidates) {
-    if (!candidate.admissible) continue;
+    if (!candidate.shouldCheck) continue;
 
     const inboxId = candidate.inboxId;
 
@@ -496,7 +496,10 @@ async function admitAttempt(runtime, remainingBudgetMs) {
       const evaluation = getRouteEvaluation(state, inboxId, now);
       const schedule = getEffectiveSchedule(state, route);
 
-      if (!evaluation.admissible) return null;
+      if (!evaluation.admissible) {
+        if (evaluation.readinessCheckDue) route.readiness = null;
+        return null;
+      }
 
       const currentBudgetMs = runtime.stepDeadlineMonotonic === undefined ? remainingBudgetMs : runtime.stepDeadlineMonotonic - runtime.monotonic();
 
@@ -545,6 +548,7 @@ async function admitAttempt(runtime, remainingBudgetMs) {
       };
 
       state.attempts[attemptId] = attempt;
+      route.readiness = null;
       route.progress.activeAttemptId = attemptId;
       route.holdCandidateAttemptId = route.uncertainOutcomePolicy === "hold" ? attemptId : null;
       route.progress.lastAdmissionAt = admittedAt;
@@ -700,7 +704,7 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
 
     runtime.options.fault?.("afterInvocation", admittedAttempt);
 
-    if (!observation || !["submitted", "temporaryFailure", "uncertain", "blocked", "canceledBeforeInvocation"].includes(observation.outcome)) {
+    if (!observation || !["submitted", "temporaryFailure", "busy", "uncertain", "blocked", "canceledBeforeInvocation"].includes(observation.outcome)) {
       return { outcome: "uncertain", code: "DELIVERY_RESULT_INVALID", diagnostic: "The delivery callback returned no valid outcome.", diagnosticTruncated: false };
     }
 
@@ -775,8 +779,13 @@ function applyAttemptOutcome(state, attempt, runtime, now) {
     return;
   }
 
-  if (attempt.outcome === "temporaryFailure" || attempt.outcome === "uncertain") {
+  if (attempt.outcome === "busy" || attempt.outcome === "temporaryFailure" || attempt.outcome === "uncertain") {
     applyRouteFailure(state, route, runtime, now);
+
+    if (attempt.outcome === "busy") {
+      route.readiness = { attemptId: attempt.attemptId, routeRevision: attempt.routeRevision, signaledAt: null };
+    }
+
     return;
   }
 
