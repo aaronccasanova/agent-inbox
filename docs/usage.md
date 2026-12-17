@@ -149,7 +149,7 @@ Exit zero with empty stdout records submitted. Optional action stdout is exactly
 {"version":1,"outcome":"temporaryFailure","code":"ENDPOINT_UNAVAILABLE","message":"Try again later."}
 ```
 
-The other outcomes are `submitted`, `uncertain`, and `blocked`. A nonzero exit cannot become submitted through its output. Timeout or signal termination after invocation is uncertain. Invalid executable/configuration is blocked. Malformed output falls back to process evidence with a bounded diagnostic. Logs belong on stderr. Neither success nor a structured result marks messages read.
+The other outcomes are `submitted`, [`busy`](#signal-capacity-after-a-busy-refusal), `uncertain`, and `blocked`. A nonzero exit cannot become submitted through its output. Timeout or signal termination after invocation is uncertain. Invalid executable/configuration is blocked. Malformed output falls back to process evidence with a bounded diagnostic. Logs belong on stderr. Neither success nor a structured result marks messages read.
 
 The default schedules repeat pending notifications after nominal 30, 60, 120, then 120 seconds. Consecutive failures use nominal 5, 15, 30, 60, 120, then 300 seconds. Jitter is 80%-100%, selected once and persisted. The default minimum admission interval is five seconds. Inspect and configure settings through `instance get`, `instance configure --input`, and route configuration. Existing chosen deadlines survive changes and restarts.
 
@@ -280,6 +280,22 @@ Migration requires a schema-1 source, while restoration requires a schema-3 sour
 Restore declares a history discontinuity: it rotates the recovery generation and quarantines unresolved outgoing work. The restored copy also refuses new outgoing commitments and new incoming acceptances. This release has no command to clear that quarantine; use the copy for inspection and external reconciliation. Do not treat peer reconfiguration or a new message ID as a recovery shortcut. Reconcile uncertain responsibilities before deliberately creating new work. The system does not claim to detect an undeclared rollback or reconstruct evidence lost from every retained copy.
 
 Result envelopes use version 2 and storage uses schema 3. Manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
+
+## Signal capacity after a busy refusal
+
+When your queue is full and you know you submitted nothing, save the notice's `inboxId` and `noticeId`. Write the following result to stdout and exit nonzero. This also lets an older engine fall back to temporary failure if it doesn't recognize `busy`. An older engine can interpret exit zero as a successful submission.
+
+```json
+{"version":1,"outcome":"busy"}
+```
+
+When capacity returns, supply that notice ID as the attempt ID. Keep the same request ID if you lose the response or receive `NOTIFICATION_ATTEMPT_PENDING` before settlement.
+
+```sh
+agent-inbox notification ready --inbox coordinator --attempt-id NOTICE_ID --request-id ready-001
+```
+
+The engine can check current work once before the fallback deadline. It still honors pacing, recovery, focus, holds, and current unread membership. Even an empty check spends the signal. Inspect `notification status` for `route.readiness`, `nextEvaluationAt`, and `retryNotBefore`. A readiness conflict means there is no matching window to signal. Never substitute the ID of another refusal. Without a signal, ordinary retries continue.
 
 ## Deduplicate retries at a receiver
 

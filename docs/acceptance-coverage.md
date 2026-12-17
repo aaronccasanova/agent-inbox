@@ -533,3 +533,9 @@ The `Issue 10` cases in [notification-hold.test.mjs](../packages/core/test/notif
 U11 is covered by unsupported-version refusal in [persistence.test.mjs](../tests/persistence.test.mjs) and the independently executed prior-source [schema boundary check](../scripts/verify-schema-boundary.mjs). The latter verifies prior engine/mutation refusal, current refusal of an actual prior-format instance, and unchanged database hashes.
 
 The `PR 11` cases in [notification-hold.test.mjs](../packages/core/test/notification-hold.test.mjs) cover U12 and U13. They compare all three pause timings, kill a separate engine after a flushed append, and exercise changes to timing, policy, and command identity during settlement and recovery. They also check that a late success cannot advance repeat progress.
+
+## Busy refusal and readiness coverage
+
+[Notification readiness tests](../packages/core/test/notification-readiness.test.mjs) cover BR01-BR04 with disposable SQLite instances. A controlled clock and callbacks verify the full unsignaled failure sequence, current batch membership, pacing, a spent check under focus or changed message state, and a repeated failure under minimum history retention. Lost-response injection, replay, stale active and settled attempts, route replacement and restoration, and hold checks cover the signal boundaries. A [quarantined active attempt](../packages/core/test/notification-quarantine.test.mjs) stays ineligible for signaling.
+
+A real command exits nonzero with a structured busy result. Separate CLI processes and the SDK recover one receipt. A foreground engine accepts a separately committed readiness signal before the fallback deadline. The combined tests check that only an unchanged batch carries its effect ID through an uncertain attempt and busy retry.

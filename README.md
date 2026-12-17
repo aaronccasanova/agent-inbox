@@ -91,4 +91,6 @@ Notices can repeat after success, timeout, crash, or uncertain results. Focus ga
 
 The API uses version 2 and storage uses schema 3. Manifests and client configuration remain version 1. Schema 2 instances are rejected unchanged and have no conversion path in this commit. Schema 1 imports still use the explicit offline migration workflow into a separate schema 3 copy. Declared restoration creates a separate quarantined copy with a new recovery generation; it never silently resumes uncertain outgoing work.
 
+A receiver that explicitly refuses work while busy can [signal when capacity returns](docs/usage.md#signal-capacity-after-a-busy-refusal). A route can also set `includeEffectId: true` so its receiver can [deduplicate equivalent batch retries](docs/usage.md#deduplicate-retries-at-a-receiver). Both options leave ordinary retries in place.
+
 Routes that require reconciliation before repeating an uncertain external effect can opt into `uncertainOutcomePolicy: "hold"`. Inspect the durable hold and release it with `notification hold resolve` after reconciliation. Automatic retry remains the default. See [hold usage](docs/usage.md#pause-notifications-after-an-uncertain-effect) for the required attempt and revision fences and route-wide delay tradeoff.

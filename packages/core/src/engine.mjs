@@ -472,13 +472,17 @@ async function admitAttempt(runtime, remainingBudgetMs) {
     const admissionMonotonic = runtime.admissionMonotonicByInboxId.get(inboxId);
     const paced = admissionMonotonic !== undefined && runtime.monotonic() < admissionMonotonic.notBefore;
 
-    return { inboxId, shouldCheck: !paced && (evaluation.admissible || evaluation.readinessCheckDue), schedule };
+    return {
+      inboxId, schedule,
+      admissible: evaluation.admissible && !paced,
+      readinessCheckDue: evaluation.readinessCheckDue && !paced,
+    };
   }));
 
   let budgetStopped = false;
 
   for (const candidate of candidates) {
-    if (!candidate.shouldCheck) continue;
+    if (!candidate.admissible && !candidate.readinessCheckDue) continue;
 
     const inboxId = candidate.inboxId;
 

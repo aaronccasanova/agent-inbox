@@ -175,6 +175,12 @@ Migration preserves legacy receipt/deduplication evidence without inventing miss
 
 The API uses version 2 and storage uses schema 3. Schema 2 stores are rejected unchanged, with no conversion in this commit. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.
 
+## Signal notification readiness
+
+After an explicit `busy` refusal with no submission, call `signalNotificationReady(context, {requestId, inboxId, attemptId})` when the receiver has capacity. Use the refused notice's `noticeId` as `attemptId`. An optional `expectedRevision` adds a configuration precondition. The operation always verifies the refusal's route revision. A successful receipt records one request for an early check. Only the engine can admit a notification. See [receiver readiness](usage.md#signal-capacity-after-a-busy-refusal).
+
+Set `includeEffectId: true` in `configureRoute` to receive a stable batch key for [equivalent consecutive retries](usage.md#deduplicate-retries-at-a-receiver). Always use the unique per-attempt `noticeId` for membership and readiness.
+
 ## Hold uncertain notification effects
 
 Set `uncertainOutcomePolicy: 'hold'` in `configureRoute` when a command must reconcile a possibly completed effect before another invocation. The default is `'retry'`. Inspect `getRoute` or `getNotificationStatus` for `route.uncertainHold`, containing `{attemptId, routeRevision, since, code}`. While held, messages are still accepted and retrievable, but the entire route stops notifications, including for new arrivals.

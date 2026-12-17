@@ -1,6 +1,6 @@
 # Durable outgoing communication
 
-This is the normative revision 6.1 extension to the [behavioral specification](specification.md). It defines API major 2 and persistent schema 3, including the hold-aware storage boundary in the behavioral specification. Distribution remains source builds and snapshots pinned to Git commits. These technical markers protect interpretation and data integrity. They do not establish a package-release or compatibility-tier policy.
+This is the normative revision 7 extension to the [behavioral specification](specification.md). It defines API major 2 and persistent schema 3, including the hold-aware storage boundary in the behavioral specification. Distribution remains source builds and snapshots pinned to Git commits. These technical markers protect interpretation and data integrity. They do not establish a package-release or compatibility-tier policy.
 
 ## One send path and responsibility
 
