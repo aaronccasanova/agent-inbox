@@ -170,6 +170,24 @@ test.test("A hold still requires resolution and a canceled retry preserves the b
   assert.equal(fixture.countEffects(), 1);
 });
 
+test.test("Repairing a blocked retry keeps the key of an earlier uncertain effect", async (testContext) => {
+  const fixture = await createEffectFixture(testContext, { includeEffectId: true });
+
+  await fixture.step();
+  fixture.advance(5000);
+  await fixture.step({ deliver: () => ({ outcome: "blocked", code: "ACTION_BLOCKED" }) });
+  fixture.advance(5000);
+  assert.equal((await fixture.step()).attemptsStarted, 0);
+  await fixture.call("retryNotifications", { requestId: "repaired", inboxId: "receiver" });
+  await fixture.step();
+
+  const history = await fixture.history();
+
+  assert.deepEqual(history.map((attempt) => attempt.outcome), ["uncertain", "blocked", "submitted"]);
+  assert.equal(new Set(history.map((attempt) => attempt.effectId)).size, 1);
+  assert.equal(fixture.countEffects(), 1);
+});
+
 for (const boundary of ["interveningAdmission", "recoveryGeneration"]) {
   test.test(`A stale effect source cannot continue a retry (${boundary})`, async (testContext) => {
     const fixture = await createEffectFixture(testContext, { includeEffectId: true });

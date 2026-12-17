@@ -596,7 +596,7 @@ function getEffectId(state, route, attempt) {
   const previousAttempt = state.attempts[route.effectSource.attemptId];
 
   if (!previousAttempt?.effectId || BigInt(previousAttempt.position) + 1n !== BigInt(attempt.position)) return crypto.randomUUID();
-  if (!["uncertain", "temporaryFailure", "busy", "canceledBeforeInvocation"].includes(previousAttempt.outcome)) return crypto.randomUUID();
+  if (!["uncertain", "temporaryFailure", "busy", "blocked", "canceledBeforeInvocation"].includes(previousAttempt.outcome)) return crypto.randomUUID();
   if (!util.isDeepStrictEqual(previousAttempt.coverage, attempt.coverage)) return crypto.randomUUID();
 
   return previousAttempt.effectId;
