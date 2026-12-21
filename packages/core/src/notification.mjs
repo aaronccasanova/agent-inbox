@@ -62,6 +62,8 @@ export function getEngineStatus(state, now = Date.now()) {
     ownerEpoch: engine.ownerEpoch,
     lastHeartbeatAt: engine.lastHeartbeatAt,
     lastReconciliationAt: engine.lastReconciliationAt,
+    lastReconciliationOwnerEpoch: engine.reconciliationTrackingEpoch === engine.ownerEpoch
+      ? engine.lastReconciliationOwnerEpoch ?? null : null,
     activeAttemptCount: Object.values(state.attempts).filter((attempt) => attempt.outcome === null).length,
     outgoingActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + (record.recipients ?? []).filter((recipient) => recipient.attemptId).length, 0),
     blockedRouteCount: Object.values(state.routes).filter((route) => route.blocked !== null).length,

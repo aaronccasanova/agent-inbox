@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 
-import { execute } from '../packages/core/src/index.mjs';
+import { execute, openStore, startEngine } from '../packages/core/src/index.mjs';
 import { createStore } from '../packages/core/src/storage.mjs';
 
 const request = JSON.parse(process.env.AGENT_INBOX_TEST_REQUEST);
@@ -12,7 +12,21 @@ if (request.crashPoint) options.fault = (point) => { if (point === request.crash
 if (request.deliver === 'submit') options.deliver = async () => ({ outcome: 'submitted', code: null, diagnostic: null, diagnosticTruncated: false });
 if (request.deliver === 'slow') options.deliver = async () => { fs.writeFileSync(request.marker, 'started'); await new Promise((resolve) => setTimeout(resolve, 1000)); return { outcome: 'submitted', code: null, diagnostic: null, diagnosticTruncated: false }; };
 if (request.pauseBeforeAcceptance) options.recipientAvailability = () => { fs.writeFileSync(request.marker, 'paused'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); };
-if (request.createDirect) {
+if (request.operation === 'runEngine' && request.crashPoint === 'afterAcquisitionCommit') {
+  const store = openStore(request.context);
+  const handle = await startEngine({
+    ...store,
+    transact(callback, budget) {
+      const ownership = store.transact(callback, budget);
+
+      process.kill(process.pid, 'SIGKILL');
+      return ownership;
+    },
+  }, request.input, options);
+
+  fs.writeSync(1, `${JSON.stringify(handle.started)}\n`);
+  await handle.stop();
+} else if (request.createDirect) {
   const result = createStore(request.input, options);
   fs.writeSync(1, `${JSON.stringify(result)}\n`);
 } else {

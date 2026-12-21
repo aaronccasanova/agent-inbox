@@ -1,5 +1,18 @@
 # Validation report
 
+## Revision 8 engine startup
+
+The build and all 394 tests passed with zero failures, cancellations, or skips on December 21, 2026, using Node.js 24.22.1 and SQLite 3.53.4 on macOS arm64. The tested engine and test sources are in `1ba6df7b025cd4ec9b40182610446e1912abb85e`.
+
+```sh
+node scripts/build.mjs
+node --test packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+```
+
+For [#15](https://github.com/aaronccasanova/agent-inbox/issues/15), a separate CLI probe paused the first process for 14.1 seconds after SQLite committed its lease. One of two contenders took over after expiry. On `dccee58` the first process then reported the successor's ID and epoch in `started`. With the fix it reported its own ID and epoch. Both runs rejected further work by the original owner with `ownershipChanged` and left the successor in control. See the [regression coverage](acceptance-coverage.md#engine-startup-and-reconciliation).
+
+A local timing probe used one open SQLite store containing 10,000 quiet sends with distinct 1 KiB bodies. It alternated the baseline and revised foreground engines, with one warmup and six measured starts each. Median time to return a handle fell from 263 ms to 163 ms. The median interval from successful `BEGIN IMMEDIATE` through acquisition `COMMIT` rose from about 80 ms to 84 ms. Building the observation now counts records while holding the write lock. These small, uncontended samples don't establish concurrent writer latency or a performance guarantee.
+
 ## Revision 7 notification retries
 
 On December 16, 2026, implementation `1103048df3b2242dffbc803f0748d786c33ce51d` passed the local build and **389 tests with zero failures, cancellations, or skips** in 47.10 seconds on macOS arm64 with Node.js 24.22.1 and SQLite 3.53.4. The suite used disposable instances, local processes, and loopback transport.

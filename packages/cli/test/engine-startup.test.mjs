@@ -12,11 +12,11 @@ const repositoryDirPath = path.resolve(path.dirname(url.fileURLToPath(import.met
 const executableFilePath = path.join(repositoryDirPath, "packages/cli/dist/index.mjs");
 const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_INBOX_")));
 
-test.test("CLI startup read failure reports committed ownership before any started event", async (testContext) => {
+test.test("CLI reports acquisition before a failed first loop read and retains the prior reconciliation epoch", async (testContext) => {
   const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-engine-startup-"));
   const manifestFilePath = path.join(temporaryDirPath, "instance.json");
   const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
-  const preloadFilePath = path.join(temporaryDirPath, "fail-startup-read.mjs");
+  const preloadFilePath = path.join(temporaryDirPath, "fail-first-loop-read.mjs");
 
   testContext.after(() => fs.rmSync(temporaryDirPath, { recursive: true, force: true }));
 
@@ -34,6 +34,13 @@ test.test("CLI startup read failure reports committed ownership before any start
   assert.equal(initialExecution.result.data.status, "stopped");
   assert.equal(initialExecution.result.data.ownerEpoch, "0");
   assert.equal(initialExecution.result.data.ownerId, null);
+  assert.equal(initialExecution.result.data.lastReconciliationOwnerEpoch, null);
+
+  const stepExecution = runCli(["engine", "step", "--instance", manifestFilePath]);
+
+  assert.equal(stepExecution.status, 0);
+  assert.equal(stepExecution.result.data.engineObservation.lastReconciliationOwnerEpoch, "1");
+  assert.ok(stepExecution.result.data.engineObservation.lastReconciliationAt);
 
   fs.writeFileSync(preloadFilePath, `
 import * as sqlite from "node:sqlite";
@@ -65,16 +72,29 @@ sqlite.DatabaseSync.prototype.prepare = function (statement, ...options) {
   const startupExecution = runCli(["engine", "run", "--instance", manifestFilePath], ["--import", preloadFilePath]);
 
   assert.equal(startupExecution.status, 4);
-  assert.equal(startupExecution.results.length, 1);
+  assert.equal(startupExecution.results.length, 2);
+  assert.equal(startupExecution.results[0].operation, "runEngine");
+  assert.equal(startupExecution.results[0].ok, true);
+  assert.equal(startupExecution.results[0].data.event, "started");
+
+  const startedObservation = startupExecution.results[0].data.engineObservation;
+
+  assert.equal(startedObservation.status, "running");
+  assert.equal(startedObservation.ownerEpoch, "2");
+  assert.equal(startedObservation.lastReconciliationOwnerEpoch, "1");
+  assert.equal(startedObservation.lastReconciliationAt, stepExecution.result.data.engineObservation.lastReconciliationAt);
+
   assert.equal(startupExecution.result.operation, "runEngine");
   assert.equal(startupExecution.result.ok, false);
   assert.equal(startupExecution.result.data, null);
   assert.equal(startupExecution.result.error.code, "STORAGE_UNAVAILABLE");
   assert.equal(startupExecution.result.error.retryable, true);
   assert.equal(startupExecution.result.error.outcome, "unknown");
-  assert.equal(startupExecution.result.error.details.startupPhase, "initialization");
+  assert.equal(startupExecution.result.error.details.startupPhase, undefined);
+  assert.deepEqual(startupExecution.result.error.details.attemptIds, []);
   assert.equal(startupExecution.result.error.details.acquisitionOutcome, "committed");
-  assert.equal(startupExecution.result.error.details.expectedOwnerEpoch, "1");
+  assert.equal(startupExecution.result.error.details.expectedOwnerEpoch, startedObservation.ownerEpoch);
+  assert.equal(startupExecution.result.error.details.expectedOwnerId, startedObservation.ownerId);
   assert.equal(startupExecution.result.error.details.statusOperation, "getEngineStatus");
   assert.equal(startupExecution.stdout.includes("Private injected startup diagnostic"), false);
 
@@ -82,11 +102,15 @@ sqlite.DatabaseSync.prototype.prepare = function (statement, ...options) {
 
   assert.equal(statusExecution.status, 0);
   assert.equal(statusExecution.result.data.status, "running");
-  assert.equal(statusExecution.result.data.ownerEpoch, "1");
-  assert.equal(statusExecution.result.data.ownerId, startupExecution.result.error.details.expectedOwnerId);
+  assert.equal(statusExecution.result.data.ownerEpoch, startedObservation.ownerEpoch);
+  assert.equal(statusExecution.result.data.ownerId, startedObservation.ownerId);
+  assert.equal(statusExecution.result.data.lastReconciliationOwnerEpoch, "1");
+  assert.equal(statusExecution.result.data.lastReconciliationAt, startedObservation.lastReconciliationAt);
 
   const retryExecution = runCli(["engine", "run", "--instance", manifestFilePath]);
 
+  assert.equal(retryExecution.status, 5);
+  assert.equal(retryExecution.results.length, 1);
   assert.equal(retryExecution.result.ok, false);
   assert.equal(retryExecution.result.error.code, "ENGINE_BUSY");
   assert.equal(retryExecution.result.error.outcome, "noEffect");
@@ -127,7 +151,6 @@ const closeDatabase = sqlite.DatabaseSync.prototype.close;
 const writingDatabases = new WeakSet();
 let engineDatabase;
 let failedDatabase;
-let readsAfterCommit = 0;
 
 sqlite.DatabaseSync.prototype.exec = function (statement, ...options) {
   const result = executeSql.call(this, statement, ...options);
@@ -140,14 +163,10 @@ sqlite.DatabaseSync.prototype.exec = function (statement, ...options) {
 };
 
 sqlite.DatabaseSync.prototype.prepare = function (statement, ...options) {
-  if (this === engineDatabase && statement === "SELECT content FROM state WHERE id = 1") {
-    readsAfterCommit += 1;
-
-    if (readsAfterCommit === ${command === "run" ? 2 : 1}) {
-      failedDatabase = this;
-      fs.appendFileSync(${JSON.stringify(markerFilePath)}, "read\\n");
-      throw new Error("Private injected primary diagnostic");
-    }
+  if (!failedDatabase && this === engineDatabase && statement === "SELECT content FROM state WHERE id = 1") {
+    failedDatabase = this;
+    fs.appendFileSync(${JSON.stringify(markerFilePath)}, "read\\n");
+    throw new Error("Private injected primary diagnostic");
   }
 
   return prepareStatement.call(this, statement, ...options);
@@ -177,6 +196,7 @@ sqlite.DatabaseSync.prototype.close = function (...options) {
       assert.equal(execution.result.error.code, "STORAGE_UNAVAILABLE");
       assert.equal(execution.result.error.retryable, true);
       assert.equal(execution.result.error.outcome, "unknown");
+      assert.equal(execution.result.error.details.startupPhase, undefined);
       assert.equal(execution.result.error.details.acquisitionOutcome, "committed");
       assert.equal(execution.result.error.details.expectedOwnerEpoch, "1");
       assert.equal(execution.result.error.details.statusOperation, "getEngineStatus");
@@ -185,6 +205,7 @@ sqlite.DatabaseSync.prototype.close = function (...options) {
       if (command === "run") {
         assert.equal(execution.results[0].ok, true);
         assert.equal(execution.results[0].data.event, "started");
+        assert.equal(execution.results[0].data.engineObservation.lastReconciliationOwnerEpoch, null);
         assert.equal(execution.results[0].data.engineObservation.ownerId, execution.result.error.details.expectedOwnerId);
       }
 
@@ -193,6 +214,7 @@ sqlite.DatabaseSync.prototype.close = function (...options) {
       assert.equal(statusExecution.status, 0);
       assert.equal(statusExecution.result.data.status, "running");
       assert.equal(statusExecution.result.data.ownerEpoch, "1");
+      assert.equal(statusExecution.result.data.lastReconciliationOwnerEpoch, null);
       assert.equal(statusExecution.result.data.ownerId, execution.result.error.details.expectedOwnerId);
 
       errors.push({

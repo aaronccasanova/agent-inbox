@@ -43,7 +43,19 @@ const peer = object({ instanceId: identifier, recoveryGeneration: identifier, en
 export const incomingReceiptSchema = object({ instanceId: identifier, inboxId: identifier, status: enumeration('accepted', 'rejected'), code: nullable(text), evidence: enumeration('terminal'), acceptedAt: nullable(timestamp), position: nullable(decimal), digest: text, recoveryGeneration: identifier });
 export const incomingEnvelopeSchema = object({ protocolVersion: { const: 1 }, canonicalizationVersion: { const: 1 }, digest: text, originInstanceId: identifier, messageId: identifier, destination: address, expectedRecoveryGeneration: nullable(identifier), intent: object({ senderAddress: address, recipientAddresses: array(address, { minItems: 1 }), replyAddress: nullable(address), inReplyTo: nullable(messageReference), quiet: boolean, bypassFocus: boolean, body: jsonValue }) });
 
-const observation = object({ status: enumeration('running', 'stopped', 'unknown'), observedAt: timestamp, ownerId: nullable(identifier), ownerEpoch: nullable(decimal), lastHeartbeatAt: nullable(timestamp), lastReconciliationAt: nullable(timestamp), activeAttemptCount: nullable({ type: 'integer', minimum: 0 }), outgoingActiveAttemptCount: { type: 'integer', minimum: 0 }, blockedRouteCount: nullable({ type: 'integer', minimum: 0 }), inspectionExecutableFilePath: nullable(absolutePath) });
+const observationFields = {
+  status: enumeration('running', 'stopped', 'unknown'),
+  observedAt: timestamp,
+  ownerId: nullable(identifier),
+  ownerEpoch: nullable(decimal),
+  lastHeartbeatAt: nullable(timestamp),
+  lastReconciliationAt: nullable(timestamp),
+  activeAttemptCount: nullable({ type: 'integer', minimum: 0 }),
+  outgoingActiveAttemptCount: { type: 'integer', minimum: 0 },
+  blockedRouteCount: nullable({ type: 'integer', minimum: 0 }),
+  inspectionExecutableFilePath: nullable(absolutePath),
+};
+const observation = object({ ...observationFields, lastReconciliationOwnerEpoch: nullable(decimal) }, Object.keys(observationFields));
 const attemptFields = { attemptId: identifier, inboxId: identifier, position: decimal, routeRevision: decimal, ownerEpoch: decimal, admittedAt: timestamp, deadlineAt: timestamp, settledAt: nullable(timestamp), outcome: nullable(enumeration('submitted', 'temporaryFailure', 'busy', 'uncertain', 'blocked', 'canceledBeforeInvocation')), code: nullable(text), diagnostic: nullable(text), diagnosticTruncated: boolean, coveredCount: { type: 'integer', minimum: 1 }, staleResult: boolean };
 const attempt = object({ ...attemptFields, effectId: identifier }, Object.keys(attemptFields));
 const routeBlockEvidence = object({ code: text, message: text, since: timestamp, routeRevision: decimal, attemptId: identifier, position: decimal });
