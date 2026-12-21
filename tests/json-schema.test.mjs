@@ -49,3 +49,21 @@ test.test('S16 invalid envelopes and control shapes have no recipient effects', 
   assert.equal((await fixture.call('setFocus', { requestId: 'focus', inboxId: 'recipient', enabled: null })).error.code, 'INVALID_INPUT');
   assert.equal((await fixture.call('setNotificationMode', { requestId: 'mode', scope: { kind: 'inbox', inboxId: 'recipient' }, notificationMode: { mode: 'active' }, expectedRevisions: {} })).error.code, 'INVALID_INPUT');
 });
+
+test.test('Engine observations accept missing or unknown reconciliation epochs and validate recorded epochs', async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const status = await fixture.call('getEngineStatus');
+  const schema = getSchema().operations.getEngineStatus.result;
+
+  assert.equal(status.data.lastReconciliationOwnerEpoch, null);
+  validateSchema(status, schema);
+
+  delete status.data.lastReconciliationOwnerEpoch;
+  validateSchema(status, schema);
+
+  status.data.lastReconciliationOwnerEpoch = '9007199254740993';
+  validateSchema(status, schema);
+
+  status.data.lastReconciliationOwnerEpoch = 1;
+  assert.throws(() => validateSchema(status, schema), { code: 'INVALID_INPUT' });
+});

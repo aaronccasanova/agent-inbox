@@ -10,7 +10,7 @@ const inspection = { inspectionExecutableFilePath: process.execPath };
 for (const operation of ["stepEngine", "runEngine"]) {
   test.test(`${operation} preserves committed ownership when its read and owned close both fail`, async (testContext) => {
     const fixture = await createFixture(testContext);
-    const faultingStore = createFaultingStore(fixture.context, operation === "runEngine" ? 2 : 1);
+    const faultingStore = createFaultingStore(fixture.context, true);
     const options = { openStore: () => faultingStore.store };
     const result = operation === "stepEngine"
       ? await execute(operation, inspection, fixture.context, options)
@@ -63,9 +63,9 @@ for (const operation of ["stepEngine", "runEngine"]) {
   });
 
   test.test(`${operation} leaves supplied stores caller-owned on success and failure`, async (testContext) => {
-    for (const failReadAt of [Infinity, operation === "runEngine" ? 2 : 1]) {
+    for (const failAfterCommit of [false, true]) {
       const fixture = await createFixture(testContext);
-      const faultingStore = createFaultingStore(fixture.context, failReadAt);
+      const faultingStore = createFaultingStore(fixture.context, failAfterCommit);
 
       testContext.after(() => faultingStore.closeUnderlyingStore());
 
@@ -76,11 +76,11 @@ for (const operation of ["stepEngine", "runEngine"]) {
       } else {
         const handle = await startEngine(faultingStore.store, inspection);
 
-        if (failReadAt === Infinity) handle.stop();
+        if (!failAfterCommit) handle.stop();
         result = await handle.completion;
       }
 
-      assert.equal(result.ok, failReadAt === Infinity);
+      assert.equal(result.ok, !failAfterCommit);
       assert.equal(faultingStore.closeCalls, 0);
     }
   });
@@ -132,17 +132,13 @@ test.test("Owned stores close even when constructing the failure envelope throws
   for (const operation of ["getInstance", "runEngine"]) {
     const fixture = await createFixture(testContext);
     let closeCalls = 0;
-    let reads = 0;
     const options = {
       openStore(context) {
         const store = openStore(context);
 
         return {
           ...store,
-          read(callback, budget) {
-            reads += 1;
-            if (operation === "runEngine" && reads === 1) return store.read(callback, budget);
-
+          read() {
             throw new InboxError("STORAGE_UNAVAILABLE", "Unserializable diagnostic", { invalidDetail: () => {} }, false, "unknown");
           },
           close() {
@@ -167,10 +163,9 @@ test.test("Owned stores close even when constructing the failure envelope throws
 });
 
 
-function createFaultingStore(context, failReadAt = Infinity) {
+function createFaultingStore(context, failAfterCommit = false) {
   const store = openStore(context);
   let committed = false;
-  let readsAfterCommit = 0;
   let closeCalls = 0;
 
   return {
@@ -185,9 +180,7 @@ function createFaultingStore(context, failReadAt = Infinity) {
         return result;
       },
       read(callback, options) {
-        if (committed) readsAfterCommit += 1;
-
-        return store.read(callback, readsAfterCommit >= failReadAt ? { ...options, deadlineAtMonotonic: 0 } : options);
+        return store.read(callback, committed && failAfterCommit ? { ...options, deadlineAtMonotonic: 0 } : options);
       },
       close() {
         closeCalls += 1;

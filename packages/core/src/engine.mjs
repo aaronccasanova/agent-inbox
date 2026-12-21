@@ -112,10 +112,9 @@ export async function runEngine(store, input, options = {}) {
   let started;
 
   try {
-    await acquireOwnership(runtime);
-    started = await runtime.store.read((state) => getEngineStatus(state, runtime.now()));
+    started = await acquireOwnership(runtime, { observeStartup: true });
   } catch (error) {
-    throw buildEngineFailure(runtime, error, runtime.ownerEpoch === null ? "acquisition" : "initialization");
+    throw buildEngineFailure(runtime, error, "acquisition");
   }
 
   const completion = executeEngineLoop(runtime);
@@ -204,7 +203,7 @@ function validateInspectionExecutable(executableFilePath) {
   }
 }
 
-async function acquireOwnership(runtime) {
+async function acquireOwnership(runtime, { observeStartup = false } = {}) {
   const ownership = await runtime.store.transact((state) => {
     const now = runtime.now();
     const engine = state.engine;
@@ -220,16 +219,28 @@ async function acquireOwnership(runtime) {
 
     if (engine.ownerId || hasUnsettledClaims) recoverAbandonedOwnership(state, runtime, now);
 
+    // An older writer may have reconciled without updating the recorded epoch.
+    if (engine.reconciliationTrackingEpoch !== engine.ownerEpoch) engine.lastReconciliationOwnerEpoch = null;
+
     engine.ownerEpoch = (BigInt(engine.ownerEpoch ?? "0") + 1n).toString();
+    engine.reconciliationTrackingEpoch = engine.ownerEpoch;
     engine.ownerId = runtime.ownerId;
     engine.status = "running";
     engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
     engine.lastHeartbeatAt = new Date(now).toISOString();
     engine.inspectionExecutableFilePath = runtime.input.inspectionExecutableFilePath;
-    return { ownerEpoch: engine.ownerEpoch, leaseUntil: Date.parse(engine.leaseUntil) };
+
+    return {
+      ownerEpoch: engine.ownerEpoch,
+      leaseUntil: Date.parse(engine.leaseUntil),
+      started: observeStartup ? getEngineStatus(state, now) : null,
+    };
   });
 
-  Object.assign(runtime, ownership);
+  runtime.ownerEpoch = ownership.ownerEpoch;
+  runtime.leaseUntil = ownership.leaseUntil;
+
+  return ownership.started;
 }
 
 function recoverAbandonedOwnership(state, runtime, now) {
@@ -460,6 +471,7 @@ async function reconcileEngine(runtime) {
   await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "reconciliation");
     state.engine.lastReconciliationAt = new Date(runtime.now()).toISOString();
+    state.engine.lastReconciliationOwnerEpoch = runtime.ownerEpoch;
     pruneAttempts(state);
   });
 }

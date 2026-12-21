@@ -103,7 +103,11 @@ await handle.stop();
 const stoppedResult = await handle.completion;
 ```
 
-`runEngine` is an alias for `startEngine`. Startup refusal rejects with `InboxError`; completion returns a versioned `runEngine` envelope. The foreground handle does not have a bounded call deadline. `execute('runEngine', ...)` explains that a lifecycle handle is required. The CLI exposes the same lifecycle through `engine run` and signals.
+`runEngine` is an alias for `startEngine`. Startup refusal rejects with `InboxError`. The foreground handle has no bounded call deadline. Use `startEngine` directly for lifecycle control. `execute('runEngine', ...)` returns an `INVALID_INPUT` envelope. The CLI exposes the same lifecycle through `engine run` and signals.
+
+`handle.started` describes the lease acquired by this invocation. The engine builds that snapshot in the acquisition transaction and returns it after commit. The first settings read can still fail before any work starts. Always check `handle.completion` for the final `runEngine` envelope.
+
+To check this invocation's progress, call `getEngineStatus(context)`. Look for `status: "running"` and the same `ownerId` and `ownerEpoch` as `handle.started`. A matching non-null `lastReconciliationOwnerEpoch` confirms that this owner committed a reconciliation. The timestamp alone can come from a previous owner. Delivery requires separate evidence.
 
 Use `stepEngine(context, input)` or `execute('stepEngine', input, context)` for bounded work. Its default budget is 60 seconds. Ordinary calls default to 30 seconds. Set `context.deadlineMs` explicitly when needed. A step never waits for a future due time and never admits an action unless its full deadline plus one second for settlement fits. Startup requires a usable absolute inspection executable. The engine never creates inboxes or enables routes.
 

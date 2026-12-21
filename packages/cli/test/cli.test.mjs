@@ -115,6 +115,12 @@ await test.test("C02: bounded messaging and configuration operations have CLI/AP
         continue;
       }
 
+      if (command.operation === "stepEngine") {
+        for (const observation of [execution.result.data.engineObservation, result.data.engineObservation]) {
+          assert.equal(observation.lastReconciliationOwnerEpoch, observation.ownerEpoch);
+        }
+      }
+
       assert.deepEqual(normalizeObservation(execution.result.data), normalizeObservation(result.data), commandName);
     }
 
@@ -672,5 +678,5 @@ function normalizeObservation(value) {
   if (Array.isArray(value)) return value.map(normalizeObservation);
   if (!value || typeof value !== "object") return value;
 
-  return Object.fromEntries(Object.entries(value).filter(([field]) => !["evaluatedAt", "observedAt", "ownerEpoch", "lastHeartbeatAt", "lastReconciliationAt"].includes(field)).map(([field, child]) => [field, normalizeObservation(child)]));
+  return Object.fromEntries(Object.entries(value).filter(([field]) => !["evaluatedAt", "observedAt", "ownerEpoch", "lastHeartbeatAt", "lastReconciliationAt", "lastReconciliationOwnerEpoch"].includes(field)).map(([field, child]) => [field, normalizeObservation(child)]));
 }
