@@ -545,3 +545,17 @@ A real command exits nonzero with a structured busy result. Separate CLI process
 The [SDK tests](../packages/core/test/engine-startup.test.mjs) inject observation and commit failures, simulate a successor taking over before startup returns, and check the first loop read. They distinguish inherited reconciliation evidence from a new owner's progress even at identical timestamps. An untracked ownership change simulates an older writer. The [schema test](../tests/json-schema.test.mjs) validates missing, null, and decimal-string epochs.
 
 The [CLI tests](../packages/cli/test/engine-startup.test.mjs) verify that a failed settings read follows the committed start event and that a second cleanup failure preserves the first error. The [process test](../tests/engine-process.test.mjs) kills one child after notification admission and a second after acquisition commits but before it emits output. Controlled clocks test refusal one millisecond before expiry and one winner across two SQLite connections at expiry. The original attempt remains uncertain, and its hold prevents another invocation after the cooldown.
+
+## Notification delivery actions
+
+The [revision 9 scenarios](spec/acceptance.md#14-notification-delivery-actions) extend the earlier assertion map.
+
+| Scenarios | Evidence |
+| --- | --- |
+| ND01 | [Contract tests](../packages/core/test/notification-contracts.test.mjs) exercise valid and malformed data, receipts, discovery, and a packaged snapshot. A separate [TypeScript fixture](../packages/core/test/notification-contracts.test.mts) checks public declarations. |
+| ND02, ND04, ND05, ND07 | [Action tests](../packages/core/test/notification-actions.test.mjs) run real commands, loopback HTTP, and handlers against SQLite. They advance controlled clocks, leave callbacks pending past real timers, change bindings in flight, and compare coverage, attempts, effects, and unread counts. [Readiness tests](../packages/core/test/notification-readiness.test.mjs) also check stale signals and fallback. |
+| ND03 | [Host tests](../packages/core/test/notification-host.test.mjs) inspect wake times, concurrent work, missing capabilities, ownership changes, and CLI configuration with file-backed credentials. |
+| ND05, ND06 | [HTTP tests](../packages/core/test/http-action.test.mjs) exercise trust, idle closure, credential changes, redaction, response limits, and connection loss before and after the receiver records a submission. |
+| ND08 | The [prior-source probe](../scripts/verify-schema-boundary.mjs) runs the earlier engine against due HTTP and handler work, checks database hashes, and verifies an offline copy of a real schema 3 instance. |
+
+The optional [events probe](../scripts/verify-notification-events.mjs) uses an existing SDK installation. It checks each client's observations independently of the publisher's return value. See the [run report](validation.md#revision-9-notification-delivery) for commands and limits.

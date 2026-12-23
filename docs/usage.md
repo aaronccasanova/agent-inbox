@@ -1,6 +1,6 @@
 # Agent usage
 
-Use explicit instances, caller-known identities, and separate retrieval and read operations. `agent-inbox --help` lists every command. `agent-inbox schema get` publishes machine-readable request, result, and storage schemas. All examples assume an installed `agent-inbox` executable and a deliberately selected instance.
+Use explicit instances, caller-known identities, and separate retrieval and read operations. `agent-inbox --help` lists every command. `agent-inbox schema get` publishes machine-readable request, result, notification, and storage schemas. All examples assume an installed `agent-inbox` executable and a deliberately selected instance.
 
 ## Select your context
 
@@ -111,6 +111,24 @@ Choose an actual future `--until`. Absolute timestamps make identical retries st
 
 A quiet send starts suppressed. Its retained item can be resumed later. Quiet and bypass cannot be combined. Focus is a separate per-inbox gate. `--bypass-focus` on a send passes only the focus gate and only if that inbox allows bypass. It cannot defeat suppression, postponement, disabled routes, blockage, or cooldown. Focus and all these settings persist across restarts.
 
+## Select the delivery host
+
+Use `notification route configure --input` for all three actions. Choose a command for a local executable, [HTTP](notification-http.md) for an outbound POST, or a [handler](api.md#register-a-notification-handler) for trusted application code. The engine needs no inbound listener for any of them.
+
+```sh
+agent-inbox notification route configure --input - <<'JSON'
+{"requestId":"bind-builds","inboxId":"builds","action":{"kind":"handler","name":"publish","input":{"channel":"builds"}}}
+JSON
+agent-inbox notification route enable --inbox builds --request-id enable-builds
+agent-inbox notification route get --inbox builds
+agent-inbox notification status --inbox builds
+agent-inbox engine status
+```
+
+The stock CLI runs commands and HTTP actions. Bind an HTTP bearer token at startup or step with `--credential-file builds=/absolute/builds.token` for a route with `credentialRef: "builds"`. Repeat the flag for other references. File paths and contents stay on that host. Only an embedding application registers handlers. If any route needs a handler, run that application as the exclusive owner. A CLI owner will skip the route and keep the lease.
+
+Inspect `skippedRoutes` at startup, after a step, and in engine status. Match the owner epoch and route revision. A missing handler, credential provider, or inspection executable creates no attempt or block. Other routes and outgoing sends continue. Switch to a capable host or repair the host configuration without clearing retry state or holds. A supplied but unreadable credential file can block a route. Fix the file and use `notification retry`.
+
 ## Configure command delivery and run the engine
 
 Create a trusted command that reads one versioned notice JSON value from stdin and performs one bounded submission. It must not implement an unbounded retry loop. The engine supplies retry scheduling. A route input looks like this:
@@ -141,7 +159,7 @@ Routes begin disabled. Configuring or running an engine does not opt them in. Us
 
 The `started` event records successful lease acquisition. Check the final result even if startup succeeded. To see whether this owner has reconciled, run `agent-inbox engine status`. Look for `running`, the same owner ID and epoch as the start event, and a `lastReconciliationOwnerEpoch` equal to that epoch. A different epoch means the timestamp belongs to an earlier owner. A missing or null value means the owner of the last reconciliation is unknown. Reconciliation alone doesn't confirm delivery.
 
-The action executes without an implicit shell using an executable, literal argument array, working directory, and inherited engine environment plus explicit overrides. The notice contains no message body. It provides the exact instance, inbox, notice ID, coverage count, and an inspection command. The default inspection executable is this CLI's resolved real path. Override it using `--inspection-cli /absolute/executable` when necessary. Programmatic engines require `inspectionExecutableFilePath` explicitly. JSON input may omit that field to use the CLI default. An explicit contradictory override fails.
+The action executes without an implicit shell using an executable, literal argument array, working directory, and inherited engine environment plus explicit overrides. The notice contains no message body. It provides the exact instance, inbox, notice ID, coverage count, and an inspection command. The default inspection executable is this CLI's resolved real path. Override it using `--inspection-cli /absolute/executable` when necessary. Programmatic hosts supply `inspectionExecutableFilePath` to run commands. JSON input may omit that field to use the CLI default. An explicit contradictory override fails.
 
 A notice inspection command selects exact admission members with `message list --notice-id`, rather than the entire unread backlog. Current filters apply: messages subsequently read, archived, or deleted may disappear. Use `--read-state any --placement any` in a separate inspection when you need retained members regardless of those fields. Unknown or pruned notice membership returns `NOTICE_UNAVAILABLE`. Start a deliberate general inbox scan without a notice selector if desired. The CLI never broadens the scope automatically.
 
@@ -277,15 +295,15 @@ agent-inbox instance migrate --input @/absolute/path/to/copy.json
 agent-inbox instance restore --input @/absolute/path/to/restore-copy.json
 ```
 
-Migration requires a schema-1 source, while restoration requires a schema-3 source. Both create schema-3 targets. Schema-2 data is rejected unchanged, with no schema-2 conversion in this commit. Keep it with its matching executable and use a new instance for adoption. Never alter the schema marker to force a reader to accept it. Each command creates a new copy without rewriting the source and does not require `--instance`. Use distinct unused targets outside the source instance artifacts for each command. Migration preserves legacy receipts and deduplication evidence, but cannot invent missing outgoing bodies or sender ownership. Such legacy content remains unavailable and cannot be automatically resent. Legacy status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`; it does not appear under an invented outbox owner. The original identity remains reserved, and retrying that send returns `HISTORY_UNAVAILABLE`.
+Migration accepts a stopped, intact schema 1 or 3 source. Restoration accepts a schema 3 or 4 backup. Both create schema 4 targets. Follow the [offline migration guide](storage.md#offline-migration-to-schema-4) before switching writers. Schema 2 remains unsupported. Keep it with its matching executable and use a new instance for adoption. Never alter the schema marker to force a reader to accept it. Each command creates a new copy without rewriting the source and does not require `--instance`. Use distinct unused targets outside the source instance artifacts for each command. Migration preserves legacy receipts and deduplication evidence, but cannot invent missing outgoing bodies or sender ownership. Such legacy content remains unavailable and cannot be automatically resent. Legacy status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`; it does not appear under an invented outbox owner. The original identity remains reserved, and retrying that send returns `HISTORY_UNAVAILABLE`.
 
 Restore declares a history discontinuity: it rotates the recovery generation and quarantines unresolved outgoing work. The restored copy also refuses new outgoing commitments and new incoming acceptances. This release has no command to clear that quarantine; use the copy for inspection and external reconciliation. Do not treat peer reconfiguration or a new message ID as a recovery shortcut. Reconcile uncertain responsibilities before deliberately creating new work. The system does not claim to detect an undeclared rollback or reconstruct evidence lost from every retained copy.
 
-Result envelopes use version 2 and storage uses schema 3. Manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
+Result envelopes use version 2 and storage uses schema 4. Manifests and client configurations remain version 1. Transport protocol version 1 is independent. Inspect `version` and `schema get` for the exact supported surfaces before writing an adapter.
 
 ## Signal capacity after a busy refusal
 
-When your queue is full and you know you submitted nothing, save the notice's `inboxId` and `noticeId`. Write the following result to stdout and exit nonzero. This also lets an older engine fall back to temporary failure if it doesn't recognize `busy`. An older engine can interpret exit zero as a successful submission.
+When your queue is full or a required live consumer is absent and you know you submitted nothing, save the notice's `inboxId` and `noticeId`. A handler can return the following result directly. An HTTP receiver must also include the matching `noticeId` and respond with HTTP 200. A command writes this result to stdout and exits nonzero. This lets older command runners fall back to temporary failure if they don't recognize `busy`.
 
 ```json
 {"version":1,"outcome":"busy"}
@@ -301,17 +319,17 @@ The engine can check current work once before the fallback deadline. It still ho
 
 ## Deduplicate retries at a receiver
 
-For a receiver that can record idempotency keys, set `"includeEffectId": true` in the JSON passed to `notification route configure --input`. Repeat the option when reconfiguring the route. The default is off. Use a single build for every writer and engine. Earlier schema-3 builds can omit the ID or ignore the option. If your receiver requires a key, refuse unkeyed notices before submitting work.
+For a receiver that can record idempotency keys, set `"includeEffectId": true` in the JSON passed to `notification route configure --input`. Repeat the option when reconfiguring the route. The default is off. Use a single build for every writer and engine. If your receiver requires a key, refuse unkeyed notices before submitting work.
 
-Use `(instanceId, inboxId, effectId)` as the key for one batch. Atomically record the key with the receiver's enqueue operation. If the same key is already committed, return `submitted` without enqueueing again. Each retry has a new `noticeId` and inspection command. Keep the latest cue if the receiver needs to inspect membership later, as older attempt history can expire.
+Use `(instanceId, inboxId, effectId)` as the key for one batch. Atomically record the key with the receiver's enqueue operation. If the same key is already committed, return `submitted` without enqueueing again. Each retry has a new `noticeId`. Only command notices include a refreshed `inspectionCommand`. Keep the latest cue if the receiver needs to inspect membership later, as older attempt history can expire.
 
 Consecutive equivalent retries can share a key indefinitely, including after an engine restart. A receiver with a fixed retention window only protects retries within that window. A later reminder or changed batch gets a fresh key. For example, if B joins A on retry, the receiver can see A again. See the [batch identity rules](spec/specification.md#optional-batch-effect-ids). Use the hold policy when a changed batch also requires reconciliation.
 
 ## Pause notifications after an uncertain effect
 
-For a command that appends to a queue or otherwise needs external reconciliation after uncertainty, include `"uncertainOutcomePolicy": "hold"` in route configuration JSON. Omitting it selects the existing automatic retry policy. An uncertain command outcome or recovered interrupted attempt then holds the whole route, including notifications for newer messages. Message acceptance and direct retrieval continue.
+For a receiver that appends to a queue or otherwise needs external reconciliation after uncertainty, include `"uncertainOutcomePolicy": "hold"` in route configuration JSON. Omitting it selects the existing automatic retry policy. An uncertain action outcome or recovered interrupted attempt then holds the whole route, including notifications for newer messages. Message acceptance and direct retrieval continue.
 
-Pausing and resuming a command cannot bypass a hold, even if the pause happens before the engine records the outcome. Timing edits also preserve that protection. Policy changes apply to future attempts. Replacing a command while it runs prevents that attempt from creating a hold on the replacement. Once a hold exists, only explicit resolution releases it.
+Pausing and resuming a route cannot bypass a hold, even if the pause happens before the engine records the outcome. Timing edits also preserve that protection. Policy changes apply to future attempts. Replacing an action while it runs prevents that attempt from creating a hold on the replacement. Once a hold exists, only explicit resolution releases it.
 
 Inspect `notification route get` or `notification status`. After checking the external effect and adjusting message state or controls as needed, release exactly the observed hold:
 

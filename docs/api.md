@@ -91,6 +91,57 @@ Continue until `nextCursor` is null, even after an empty page. The cursor inheri
 
 Filtering matches retained admission membership, including active attempts and messages later read, archived, or deleted. It returns existing attempt rows without bodies or a new delivery/read guarantee. Without a cursor, omitting `messageId` starts the ordinary unfiltered scan. No retained match returns an empty page with inbox-wide `earliestRetainedPosition` and `historyTruncated`, not a missing-message error or proof that no older attempt occurred.
 
+## Register a notification handler
+
+Use a stable action name and optional nonsecret JSON input to bind a route. Only the application that runs the engine registers code. The following example assumes an existing inbox and a receiver that can commit to a queue.
+
+```js
+import { configureRoute, setRouteEnabled, stepEngine } from "./packages/core/dist/index.mjs";
+
+const configured = await configureRoute(context, {
+  requestId: "configure-builds",
+  inboxId: "builds",
+  action: { kind: "handler", name: "publish", input: { channel: "builds" } },
+  includeEffectId: true,
+});
+if (!configured.ok) throw new Error(configured.error.code);
+
+const enabled = await setRouteEnabled(context, {
+  requestId: "enable-builds", inboxId: "builds", enabled: true,
+});
+if (!enabled.ok) throw new Error(enabled.error.code);
+
+const options = {
+  handlers: {
+    async publish(notice, { input, signal, deadlineMs }) {
+      if (input?.channel !== "builds") return { outcome: "blocked", code: "UNKNOWN_CHANNEL" };
+
+      const receipt = await queue.submit(input.channel, notice, { signal, deadlineMs });
+      if (receipt.committed) return { outcome: "submitted" };
+      if (receipt.refusedForCapacityBeforeSubmission) return { outcome: "busy" };
+
+      return { outcome: "uncertain" };
+    },
+  },
+};
+
+const step = await stepEngine(context, {}, options);
+if (!step.ok) throw new Error(step.error.code);
+console.log(step.data.engineObservation.skippedRoutes);
+```
+
+Use `busy` only for explicit refusal before submission due to capacity or a missing required live consumer. A queue that commits offline can acknowledge that commit. A forwarding command must explicitly report `uncertain` after a possible effect to engage a reconciliation hold. Nonzero exit alone means `temporaryFailure`.
+
+Pass the same options to `startEngine(context, input, options)` or `execute("stepEngine", input, context, options)`. Registration maps are captured at startup or step. The same owner can also run [HTTP actions](notification-http.md) and commands. Supply `input.inspectionExecutableFilePath` for commands. A missing capability appears in `skippedRoutes`, with the inbox, route revision, and reason. A skipped route consumes no attempt or pacing budget. A capable successor reevaluates it under the existing schedule.
+
+Validate the meaning of handler input yourself. It can contain up to 16 KiB of canonical JSON, appears in receipts and status, and arrives as a separate snapshot. Reordering keys preserves identity. Changing the input, name, endpoint, credential reference, or command replaces the binding. When a name starts pointing somewhere else, change the durable binding too.
+
+Return a valid handler result before the deadline. Throwing, returning malformed data, or losing the result leaves submission uncertain. Respect the abort signal. A timer cannot interrupt synchronous work, and an ignored abort can let a previous call overlap a retry. Blocking the event loop can also prevent lease renewal. Move blocking code to a worker, command, or service. Document what counts as submission and keep secrets out of handler diagnostics.
+
+### Validate and inspect a notice
+
+Use `getSchemaDocument().notifications` for the [wire contracts and exported validators](spec/interface.md#42-notice-payload). Validate untrusted JSON with `validateNotice(parseJson(text))` for HTTP or `validateCommandNotice(parseJson(text))` for command stdin. A validated identifier grants no access. After authorizing the instance and inbox, call `listMessages(context, {inboxId, noticeId})` to inspect just the notice's coverage. Fetch selected bodies with qualified `getMessage` calls. On `NOTICE_UNAVAILABLE` report expired or unknown coverage. An unread listing answers a separate question and can include quiet items.
+
 ## Engine lifecycle
 
 ```js
@@ -109,7 +160,7 @@ const stoppedResult = await handle.completion;
 
 To check this invocation's progress, call `getEngineStatus(context)`. Look for `status: "running"` and the same `ownerId` and `ownerEpoch` as `handle.started`. A matching non-null `lastReconciliationOwnerEpoch` confirms that this owner committed a reconciliation. The timestamp alone can come from a previous owner. Delivery requires separate evidence.
 
-Use `stepEngine(context, input)` or `execute('stepEngine', input, context)` for bounded work. Its default budget is 60 seconds. Ordinary calls default to 30 seconds. Set `context.deadlineMs` explicitly when needed. A step never waits for a future due time and never admits an action unless its full deadline plus one second for settlement fits. Startup requires a usable absolute inspection executable. The engine never creates inboxes or enables routes.
+Use `stepEngine(context, input)` or `execute('stepEngine', input, context)` for bounded work. Its default budget is 60 seconds. Ordinary calls default to 30 seconds. Set `context.deadlineMs` explicitly when needed. A step never waits for a future due time and never admits an action unless its full deadline plus one second for settlement fits. Only command routes need an inspection executable. The engine never creates inboxes or enables routes.
 
 The engine processes outgoing responsibility independently of notification controls. A disabled notification route does not stop outgoing delivery. Internal clock, jitter, delivery, persistence-fault, and recipient-availability hooks support deterministic conformance tests; applications use the shipped transport and public operations.
 
@@ -173,23 +224,23 @@ The transport server receives messages; the sender's engine advances outgoing wo
 
 ## Offline migration and declared restoration
 
-`migrateInstance` and `restoreInstance` take `{sourceManifestFilePath, targetManifestFilePath, targetDatabaseFilePath}` with absolute paths. `migrateInstance` requires a schema-1 source; `restoreInstance` requires a schema-3 source. They create a new copy and require unused target paths outside the source instance artifacts; they do not rewrite the source. Stop processes using the source before copying. These operations inspect their source directly and do not require a selected current instance.
+`migrateInstance` and `restoreInstance` take `{sourceManifestFilePath, targetManifestFilePath, targetDatabaseFilePath}` with absolute paths. `migrateInstance` accepts an intact schema 1 or 3 source. `restoreInstance` accepts a schema 3 or 4 backup. Both create separate schema 4 copies at unused paths outside the source artifacts. [Offline migration](storage.md#offline-migration-to-schema-4) preserves the recovery generation of a stopped schema 3 source. Stop processes using the source before copying. These operations inspect their source directly and do not require a selected current instance.
 
 Migration preserves legacy receipt/deduplication evidence without inventing missing sender ownership or reconstructing an outgoing body. Legacy content that was never retained is unavailable and is not eligible for automatic resend. Its historical status reports `outgoingRecorded: false` and `historicalContentUnavailable: true`, and it has no invented outbox owner. Its identity remains reserved; retry returns `HISTORY_UNAVAILABLE`. Restoration rotates the recovery generation and quarantines unresolved outgoing work. It also refuses new outgoing commitments and new incoming acceptances. This release has no operation to clear that quarantine; the restored copy supports inspection and external reconciliation. Reconfiguring a peer is not an instruction to replay a restored outbox. This is a declared history discontinuity, not automatic detection of an undisclosed rollback. Reconcile uncertain responsibility before deliberately creating any new work.
 
-The API uses version 2 and storage uses schema 3. Schema 2 stores are rejected unchanged, with no conversion in this commit. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.
+The API uses version 2 and storage uses schema 4. Schema 2 remains unsupported. Manifest, client configuration, and transport protocol versions remain 1. Consult `getVersion` and `getSchema` rather than assuming one version applies to all surfaces.
 
 ## Signal notification readiness
 
-After an explicit `busy` refusal with no submission, call `signalNotificationReady(context, {requestId, inboxId, attemptId})` when the receiver has capacity. Use the refused notice's `noticeId` as `attemptId`. An optional `expectedRevision` adds a configuration precondition. The operation always verifies the refusal's route revision. A successful receipt records one request for an early check. Only the engine can admit a notification. See [receiver readiness](usage.md#signal-capacity-after-a-busy-refusal).
+After an explicit `busy` refusal with no submission, call `signalNotificationReady(context, {requestId, inboxId, attemptId})` when the receiver has capacity or its required live consumer is ready. Use the refused notice's `noticeId` as `attemptId`. An optional `expectedRevision` adds a configuration precondition. The operation always verifies the refusal's route revision. A successful receipt records one request for an early check. Only the engine can admit a notification. See [receiver readiness](usage.md#signal-capacity-after-a-busy-refusal).
 
 Set `includeEffectId: true` in `configureRoute` to receive a stable batch key for [equivalent consecutive retries](usage.md#deduplicate-retries-at-a-receiver). Always use the unique per-attempt `noticeId` for membership and readiness.
 
 ## Hold uncertain notification effects
 
-Set `uncertainOutcomePolicy: 'hold'` in `configureRoute` when a command must reconcile a possibly completed effect before another invocation. The default is `'retry'`. Inspect `getRoute` or `getNotificationStatus` for `route.uncertainHold`, containing `{attemptId, routeRevision, since, code}`. While held, messages are still accepted and retrievable, but the entire route stops notifications, including for new arrivals.
+Set `uncertainOutcomePolicy: 'hold'` in `configureRoute` when a receiver must reconcile a possibly completed effect before another invocation. The default is `'retry'`. Inspect `getRoute` or `getNotificationStatus` for `route.uncertainHold`, containing `{attemptId, routeRevision, since, code}`. While held, messages are still accepted and retrievable, but the entire route stops notifications, including for new arrivals.
 
-Each attempt uses the policy at admission. Pausing, resuming, or editing timing during an attempt preserves its ability to establish a hold, including during crash recovery. Replacing the command ends that ability even if you later restore it. An existing hold survives all these edits.
+Each attempt uses the policy at admission. Pausing, resuming, or editing timing during an attempt preserves its ability to establish a hold, including during crash recovery. Replacing the action ends that ability even if you later restore it. An existing hold survives all these edits.
 
 After checking the external effect and updating messages or controls as needed, release the observed hold.
 
