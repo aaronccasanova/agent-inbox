@@ -907,7 +907,7 @@ async function createDurableFixture(testContext) {
 
 function createFixture(inboxIds = ["recipient"]) {
   const state = {
-    instance: { instanceId: "instance", schemaVersion: 3, recoveryGeneration: "generation", recoveryBlocked: false, createdAt: initialNow, revision: "0", storageDriver: "sqlite", settings: structuredClone(defaults) },
+    instance: { instanceId: "instance", schemaVersion: 4, recoveryGeneration: "generation", recoveryBlocked: false, createdAt: initialNow, revision: "0", storageDriver: "sqlite", settings: structuredClone(defaults) },
     acceptances: {}, peers: {}, bodies: {}, bodySizes: {}, bodyBytesTotal: 0,
     cursorSecret: crypto.randomBytes(32).toString("hex"),
     inboxes: Object.create(null),

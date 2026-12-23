@@ -6,6 +6,7 @@
   "engines": {
     "node": ">=22.23.2"
   },
+  "types": "./dist/index.d.mts",
   "exports": "./dist/index.mjs",
   "files": [
     "dist"

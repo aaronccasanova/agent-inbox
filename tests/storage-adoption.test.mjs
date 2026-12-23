@@ -254,7 +254,7 @@ test.test('O23: source snapshot failures preserve storage diagnostics without ta
   assert.equal(fs.existsSync(input.targetDatabaseFilePath), false);
 });
 
-test.test('A01/O23: fresh schema-3 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
+test.test('A01/O23: fresh schema-4 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
   const fixture = await createFixture(testContext);
   const instance = (await fixture.call('getInstance', {})).data;
 
@@ -266,10 +266,10 @@ test.test('A01/O23: fresh schema-3 initialization creates optional storage accel
   assert.deepEqual(repeated.data, instance);
   assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
   assert.equal((await execute('getVersion')).data.apiVersion, 2);
-  assert.equal(instance.schemaVersion, 3);
+  assert.equal(instance.schemaVersion, 4);
 });
 
-test.test('A01/O23: existing schema-3 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
+test.test('A01/O23: existing schema-4 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
   const fixture = await createFixture(testContext);
 
   for (const inboxId of ['sender', 'recipient']) assert.equal((await fixture.call('createInbox', { inboxId })).ok, true);
@@ -285,7 +285,7 @@ test.test('A01/O23: existing schema-3 stores without optional accelerators remai
   const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
   const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
 
-  assert.equal(storageDefinition.userVersion, 3);
+  assert.equal(storageDefinition.userVersion, 4);
   assert.deepEqual(storageDefinition.objects.filter((object) => optionalNames.has(object.name)), []);
   const readOnlyStore = openStore(fixture.context, { readOnly: true });
 
@@ -326,7 +326,7 @@ function assertStorageAccelerators(databaseFilePath) {
   const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
   const presentObjects = storageDefinition.objects.filter((object) => optionalNames.has(object.name)).map((object) => [object.name, object.type]);
 
-  assert.equal(storageDefinition.userVersion, 3);
+  assert.equal(storageDefinition.userVersion, 4);
   assert.deepEqual(presentObjects.sort(), [...optionalStorageObjects].sort());
   const coveringIndex = storageDefinition.bodyIndexes.find((index) => index.name === 'bodies_reference_size');
 
@@ -372,4 +372,150 @@ function createLegacySnapshot(manifestFilePath, databaseFilePath) {
   database.prepare('INSERT INTO state VALUES (1,?)').run(JSON.stringify(state));
   database.close();
   fs.writeFileSync(manifestFilePath, JSON.stringify({ version: 1, instanceId: 'legacy-instance', storage: { driver: 'sqlite', options: { databaseFilePath } } }));
+}
+
+test.test('Schema 3 migration retains pending delivery and invalidates old cursors. Restore quarantines the same source.', async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  for (const inboxId of ['sender', 'recipient']) assert.equal((await fixture.call('createInbox', { inboxId })).ok, true);
+
+  const input = { messageId: 'pending', senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: 'retained intent' };
+  const pending = await fixture.call('sendMessage', input, { recipientAvailability: () => ({ evidence: 'notAccepted' }) });
+  const source = (await fixture.call('getInstance', {})).data;
+  const cursor = (await fixture.call('listInboxes', { limit: 1 })).data.nextCursor;
+
+  assert.equal(pending.data.overall, 'unresolved');
+  assert.ok(cursor);
+
+  const migration = prepareSchemaThreeFixture(fixture);
+  const sourceBefore = fs.readFileSync(fixture.databaseFilePath);
+  const migrated = await execute('migrateInstance', migration);
+
+  assert.equal(migrated.ok, true, JSON.stringify(migrated));
+  assert.equal(migrated.data.sourceSchemaVersion, 3);
+  assert.equal(migrated.data.instance.schemaVersion, 4);
+  assert.equal(migrated.data.instance.recoveryGeneration, source.recoveryGeneration);
+  assert.equal(migrated.data.quarantined, false);
+  assertStorageAccelerators(migration.targetDatabaseFilePath);
+
+  const context = { instanceManifestFilePath: migration.targetManifestFilePath };
+  assert.equal((await execute('listInboxes', { cursor }, context)).error.code, 'CURSOR_INVALID');
+  assert.deepEqual((await execute('getSendStatus', { messageId: input.messageId }, context)).data.sendResult, pending.data);
+
+  const stepped = await execute('stepEngine', { inspectionExecutableFilePath: process.execPath }, context);
+  assert.equal(stepped.data.outgoingAttemptsSettled, 1);
+  assert.equal((await execute('getMessage', { messageId: input.messageId, inboxId: 'recipient' }, context)).data.body, input.body);
+
+  const restored = await execute('restoreInstance', {
+    ...migration,
+    targetManifestFilePath: path.join(fixture.directoryPath, 'restored.json'),
+    targetDatabaseFilePath: path.join(fixture.directoryPath, 'restored.sqlite'),
+  });
+  assert.equal(restored.ok, true, JSON.stringify(restored));
+  assert.equal(restored.data.sourceSchemaVersion, 3);
+  assert.equal(restored.data.quarantined, true);
+  assert.notEqual(restored.data.instance.recoveryGeneration, source.recoveryGeneration);
+  assert.deepEqual(fs.readFileSync(fixture.databaseFilePath), sourceBefore);
+});
+
+test.test('Schema 3 migration refuses a recorded owner, an unsettled claim, or quarantine before creating a target', async (testContext) => {
+  for (const reason of ['owner', 'claim', 'quarantine']) {
+    const fixture = await createFixture(testContext);
+    const store = openStore(fixture.context);
+
+    try {
+      store.transact((state) => {
+        if (reason === 'owner') state.engine.ownerId = 'source-owner';
+        if (reason === 'claim') state.attempts.pending = { outcome: null };
+        if (reason === 'quarantine') state.instance.recoveryBlocked = true;
+      });
+    } finally {
+      store.close();
+    }
+
+    const migration = prepareSchemaThreeFixture(fixture);
+    const sourceBefore = fs.readFileSync(fixture.databaseFilePath);
+    const result = await execute('migrateInstance', migration);
+
+    assert.equal(result.error.code, reason === 'quarantine' ? 'RECOVERY_BLOCKED' : 'ENGINE_BUSY');
+    assert.equal(result.error.outcome, 'noEffect');
+    assert.equal(fs.existsSync(migration.targetManifestFilePath), false);
+    assert.equal(fs.existsSync(migration.targetDatabaseFilePath), false);
+    assert.equal(fs.existsSync(migration.targetDatabaseFilePath + '.init'), false);
+    assert.deepEqual(fs.readFileSync(fixture.databaseFilePath), sourceBefore);
+  }
+});
+
+test.test('Schema 3 migration refuses missing retained content before publishing a target', async (testContext) => {
+  const fixture = await createFixture(testContext);
+
+  assert.equal((await fixture.call('createInbox', { inboxId: 'sender' })).ok, true);
+  const sent = await fixture.call('sendMessage', { messageId: 'missing', recipientInboxIds: ['sender'], body: 'original' });
+  assert.equal(sent.data.overall, 'accepted');
+
+  const migration = prepareSchemaThreeFixture(fixture);
+  const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+
+  try {
+    database.exec('DELETE FROM bodies');
+  } finally {
+    database.close();
+  }
+
+  const result = await execute('migrateInstance', migration);
+
+  assert.equal(result.error.code, 'STORAGE_UNAVAILABLE');
+  assert.equal(result.error.outcome, 'noEffect');
+  assert.equal(fs.existsSync(migration.targetManifestFilePath), false);
+  assert.equal(fs.existsSync(migration.targetDatabaseFilePath), false);
+});
+
+test.test('Restoring a handler route drops the previous host observation and retains quarantine on a capable host', async (testContext) => {
+  const fixture = await createFixture(testContext);
+  const inboxId = 'events';
+
+  assert.equal((await fixture.call('createInbox', { inboxId })).ok, true);
+  assert.equal((await fixture.call('configureRoute', { requestId: 'configure', inboxId, action: { kind: 'handler', name: 'publish' } })).ok, true);
+  assert.equal((await fixture.call('setRouteEnabled', { requestId: 'enable', inboxId, enabled: true })).ok, true);
+  assert.equal((await fixture.call('sendMessage', { messageId: 'waiting', recipientInboxIds: [inboxId], body: 'waiting' })).ok, true);
+
+  const skipped = await fixture.call('stepEngine', { inspectionExecutableFilePath: process.execPath });
+  assert.equal(skipped.data.engineObservation.skippedRoutes[0].reason, 'missingHandler');
+
+  const restored = await execute('restoreInstance', {
+    sourceManifestFilePath: fixture.context.instanceManifestFilePath,
+    targetManifestFilePath: path.join(fixture.directoryPath, 'restored.json'),
+    targetDatabaseFilePath: path.join(fixture.directoryPath, 'restored.sqlite'),
+  });
+  assert.equal(restored.ok, true, JSON.stringify(restored));
+
+  const context = { instanceManifestFilePath: restored.data.targetManifestFilePath };
+  const observation = (await execute('getEngineStatus', {}, context)).data;
+  assert.deepEqual(observation.skippedRoutes, []);
+  assert.equal(observation.inspectionExecutableFilePath, null);
+
+  const publish = testContext.mock.fn(() => ({ outcome: 'submitted' }));
+  const stepped = await execute('stepEngine', {}, context, { handlers: { publish } });
+
+  assert.equal(stepped.data.attemptsStarted, 0);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.equal((await execute('getNotificationStatus', { inboxId }, context)).data.nextEvaluationAt, null);
+});
+
+// Schemas 3 and 4 share these tables. Only test fixtures without new action kinds
+// use synthetic markers. verify-schema-boundary.mjs also runs the prior implementation.
+function prepareSchemaThreeFixture(fixture) {
+  const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+
+  try {
+    database.exec("BEGIN; UPDATE state SET content=json_set(content, '$.instance.schemaVersion', 3); PRAGMA user_version=3; COMMIT;");
+  } finally {
+    database.close();
+  }
+
+  return {
+    sourceManifestFilePath: fixture.context.instanceManifestFilePath,
+    targetManifestFilePath: path.join(fixture.directoryPath, 'migrated.json'),
+    targetDatabaseFilePath: path.join(fixture.directoryPath, 'migrated.sqlite'),
+  };
 }

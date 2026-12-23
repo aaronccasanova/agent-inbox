@@ -9,7 +9,7 @@ import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
 import { captureRecordRows, initializeRecordJournal } from './storage-record-journal.mjs';
 
-const schemaVersion = 3;
+export const schemaVersion = 4;
 const applicationId = 1095323202;
 const collectionNames = ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
 
@@ -433,7 +433,7 @@ function connectStore(context, manifest, initializing, options = {}) {
   }
 }
 
-function getBodyReference(collectionName, record) {
+export function getBodyReference(collectionName, record) {
   const bodyRef = collectionName === 'sends' ? record?.intent?.bodyRef
     : collectionName === 'messages' && !record?.deleted ? record?.bodyRef : null;
 

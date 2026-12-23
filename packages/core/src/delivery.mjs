@@ -3,14 +3,46 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { InboxError } from "./errors.mjs";
+import { executeHttpAction, validateHttpAction } from "./http-action.mjs";
 import { parseJson } from "./json.mjs";
+import { notificationActionSchema, validateActionResult, validateHandlerResult, validateSchema } from "./schema.mjs";
 
 const actionFields = new Set([
   "kind", "executableFilePath", "arguments", "workingDirPath", "environment",
 ]);
 
-const outputFields = new Set(["version", "outcome", "code", "message"]);
-const outputOutcomes = new Set(["submitted", "temporaryFailure", "busy", "uncertain", "blocked"]);
+export function validateDeliveryAction(action) {
+  validateSchema(action, notificationActionSchema);
+
+  if (action.kind === "command") validateCommandAction(action);
+  if (action.kind === "http") validateHttpAction(action);
+}
+
+export async function executeDeliveryAction(action, notice, options) {
+  if (options.signal.aborted) return buildCancellation(false);
+  if (action?.kind === "command") return executeCommandAction(action, notice, options);
+  if (action?.kind === "http") return executeHttpAction(action, notice, options);
+
+  const result = await options.handler(notice, {
+    input: action.input,
+    signal: options.signal,
+    deadlineMs: options.deadlineMs,
+  });
+
+  try {
+    const handlerResult = validateHandlerResult(result);
+
+    return {
+      outcome: handlerResult.outcome, code: handlerResult.code ?? null,
+      diagnostic: handlerResult.message ?? null, diagnosticTruncated: false,
+    };
+  } catch {
+    return {
+      outcome: "uncertain", code: "DELIVERY_RESULT_INVALID",
+      diagnostic: "The handler returned an invalid result.", diagnosticTruncated: false,
+    };
+  }
+}
 
 export async function executeCommandAction(action, notice, options = {}) {
   if (options.signal?.aborted) return buildCancellation(false);
@@ -203,16 +235,9 @@ export function interpretCommandOutput(stdout, evidence) {
   let actionResult;
 
   try {
-    actionResult = parseJson(stdout);
+    if (evidence.stdoutTruncated) throw new Error("Truncated action output");
 
-    if (
-      evidence.stdoutTruncated ||
-      !actionResult || typeof actionResult !== "object" || Array.isArray(actionResult) ||
-      Object.keys(actionResult).some((field) => !outputFields.has(field)) ||
-      actionResult.version !== 1 || !outputOutcomes.has(actionResult.outcome) ||
-      (actionResult.code !== undefined && (typeof actionResult.code !== "string" || actionResult.code.length > 128)) ||
-      (actionResult.message !== undefined && (typeof actionResult.message !== "string" || actionResult.message.length > 2048))
-    ) throw new Error("Invalid action output");
+    actionResult = validateActionResult(parseJson(stdout));
   } catch {
     return {
       outcome: fallback, code: "ACTION_OUTPUT_INVALID",

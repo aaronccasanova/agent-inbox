@@ -7,7 +7,7 @@ import * as sqlite from 'node:sqlite';
 import { InboxError, fail } from './errors.mjs';
 import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
-import { createStore } from './storage.mjs';
+import { createStore, getBodyReference, schemaVersion } from './storage.mjs';
 
 /** Offline adoption always creates a separate copy. It never upgrades a live source. */
 export function migrateInstance(input, options = {}) {
@@ -25,26 +25,39 @@ function adoptInstance(input, quarantine, options) {
   const targetManifestFilePath = path.resolve(input.targetManifestFilePath);
   const targetDatabaseFilePath = path.resolve(input.targetDatabaseFilePath);
 
-  if (snapshot.schemaVersion !== (quarantine ? 3 : 1)) fail('SCHEMA_UNSUPPORTED', quarantine ? 'Restore requires a schema 3 backup.' : 'Migration requires a schema 1 source.');
+  if (quarantine && ![3, schemaVersion].includes(snapshot.schemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Restore requires a schema 3 or 4 backup.');
+  if (!quarantine && ![1, 3].includes(snapshot.schemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Migration requires a schema 1 or 3 source.');
+
   const artifactSuffixes = ['', '.init', '.signal', '-wal', '-shm', '-journal'];
   const sourceLocations = new Set([input.sourceManifestFilePath, ...artifactSuffixes.flatMap((suffix) => [snapshot.databaseFilePath + suffix, getCanonicalLocation(snapshot.databaseFilePath) + suffix])].map(getCanonicalLocation));
   const targetLocations = [targetManifestFilePath, ...artifactSuffixes.flatMap((suffix) => [targetDatabaseFilePath + suffix, getCanonicalLocation(targetDatabaseFilePath) + suffix])].map(getCanonicalLocation);
 
   if (targetLocations.some((location) => sourceLocations.has(location))) fail('INVALID_INPUT', 'Target artifacts overlap the source instance. Use a separate target directory.');
-  if (fs.existsSync(targetManifestFilePath) || ['', '.init', '.signal', '-wal', '-shm'].some((suffix) => fs.existsSync(targetDatabaseFilePath + suffix))) fail('INSTANCE_MISMATCH', 'Offline adoption never overwrites existing target artifacts.');
-  if (!quarantine && snapshot.state.engine?.ownerId) fail('ENGINE_BUSY', 'Stop the source engine before migration.', { phase: 'migration', reason: 'sourceOwnerPresent' });
+  if (fs.existsSync(targetManifestFilePath) || artifactSuffixes.some((suffix) => fs.existsSync(targetDatabaseFilePath + suffix))) fail('INSTANCE_MISMATCH', 'Offline adoption never overwrites existing target artifacts.');
+  if (!quarantine) requireStoppedSource(snapshot.state);
 
-  const state = quarantine ? snapshot.state : migrateState(snapshot.state, callOptions);
+  const state = snapshot.schemaVersion === 1 ? migrateLegacyState(snapshot.state, callOptions) : snapshot.state;
   const legacySendCount = Object.values(state.sends).filter((record) => record.legacy).length;
 
-  state.instance.schemaVersion = 3;
+  state.instance.schemaVersion = schemaVersion;
   state.instance.settings = mergeSettings(defaults, state.instance.settings);
   state.cursorSecret = crypto.randomBytes(32).toString('hex');
-  state.instance.recoveryGeneration = crypto.randomUUID();
+
+  // Intact schema 3 history already has peers and pending sends pinned to its generation.
+  if (quarantine || snapshot.schemaVersion === 1) state.instance.recoveryGeneration = crypto.randomUUID();
+
   state.instance.recoveryBlocked = quarantine;
   state.instance.revision = String(BigInt(state.instance.revision) + 1n);
   state.instance.restoredAt = quarantine ? new Date().toISOString() : null;
-  state.engine = { ...state.engine, ownerId: null, leaseUntil: null, status: 'stopped', ownerEpoch: String(BigInt(state.engine.ownerEpoch ?? '0') + 1n) };
+  state.engine = {
+    ...state.engine,
+    ownerId: null,
+    leaseUntil: null,
+    status: 'stopped',
+    ownerEpoch: String(BigInt(state.engine.ownerEpoch ?? '0') + 1n),
+    inspectionExecutableFilePath: null,
+    skippedRoutes: [],
+  };
 
   if (quarantine) {
     for (const record of Object.values(state.sends)) {
@@ -80,6 +93,18 @@ function adoptInstance(input, quarantine, options) {
   }
 }
 
+function requireStoppedSource(state) {
+  if (state.instance.recoveryBlocked) fail('RECOVERY_BLOCKED', 'Use restore to copy quarantined history. Migration cannot clear a quarantine.');
+
+  if (state.engine?.ownerId) fail('ENGINE_BUSY', 'Stop the source engine before migration.', { phase: 'migration', reason: 'sourceOwnerPresent' });
+
+  const activeAttempt = Object.values(state.attempts).some((attempt) => attempt.outcome === null)
+    || Object.values(state.routes).some((route) => route.progress?.activeAttemptId)
+    || Object.values(state.sends).some((record) => record.recipients?.some((recipient) => recipient.attemptId));
+
+  if (activeAttempt) fail('ENGINE_BUSY', 'Recover outstanding claims with the source engine before migration.', { phase: 'migration', reason: 'sourceClaimsPresent' });
+}
+
 function readSnapshot(manifestFilePath, options) {
   let database;
 
@@ -95,26 +120,32 @@ function readSnapshot(manifestFilePath, options) {
 
     applyBudget(database, options);
     database.exec('BEGIN');
-    const schemaVersion = database.prepare('PRAGMA user_version').get().user_version;
+    const sourceSchemaVersion = database.prepare('PRAGMA user_version').get().user_version;
     applyBudget(database, options);
     const applicationId = database.prepare('PRAGMA application_id').get().application_id;
 
-    if (applicationId !== 1095323202 || ![1, 3].includes(schemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Source is not a supported Agent Inbox schema.');
+    if (applicationId !== 1095323202 || ![1, 3, schemaVersion].includes(sourceSchemaVersion)) fail('SCHEMA_UNSUPPORTED', 'Source is not a supported Agent Inbox schema.');
 
     applyBudget(database, options);
     const row = database.prepare('SELECT content FROM state WHERE id=1').get();
     const state = parseJson(row?.content ?? 'null');
 
-    if (state?.instance?.instanceId !== manifest.instanceId || state.instance.schemaVersion !== schemaVersion) fail('INSTANCE_MISMATCH', 'Source manifest and stored identity differ.');
+    if (state?.instance?.instanceId !== manifest.instanceId || state.instance.schemaVersion !== sourceSchemaVersion) fail('INSTANCE_MISMATCH', 'Source manifest and stored identity differ.');
 
     const bodies = Object.create(null);
 
-    if (schemaVersion === 3) {
+    if (sourceSchemaVersion !== 1) {
+      const missingBodyReferences = new Set();
+
       for (const name of ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers']) state[name] = Object.create(null);
       applyBudget(database, options);
       for (const record of database.prepare('SELECT collection, record_key, content FROM records').iterate()) {
         requireBudget(options);
         const value = parseJson(record.content);
+        const bodyReference = getBodyReference(record.collection, value);
+
+        if (bodyReference) missingBodyReferences.add(bodyReference);
+
         if (record.collection === 'messages') {
           const separator = record.record_key.indexOf('/');
           const inboxId = record.record_key.slice(0, separator);
@@ -131,12 +162,15 @@ function readSnapshot(manifestFilePath, options) {
         const body = parseJson(bodyRow.content);
         if (fingerprint(body) !== bodyRow.body_ref) fail('STORAGE_UNAVAILABLE', 'Source contains damaged retained content.');
         bodies[bodyRow.body_ref] = body;
+        missingBodyReferences.delete(bodyRow.body_ref);
       }
+
+      if (missingBodyReferences.size) fail('STORAGE_UNAVAILABLE', 'Source is missing referenced message content.');
     }
 
     requireBudget(options);
     database.exec('COMMIT');
-    return { state, bodies, schemaVersion, databaseFilePath };
+    return { state, bodies, schemaVersion: sourceSchemaVersion, databaseFilePath };
   } catch (error) {
     if (error instanceof InboxError) throw error;
 
@@ -150,7 +184,7 @@ function readSnapshot(manifestFilePath, options) {
   }
 }
 
-function migrateState(state, options) {
+function migrateLegacyState(state, options) {
   const instanceId = state.instance.instanceId;
 
   state.bodies = Object.create(null);
