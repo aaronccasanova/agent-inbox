@@ -20,6 +20,14 @@ SQLite uses WAL journaling, `synchronous=FULL`, `fullfsync=ON`, and `checkpoint_
 
 The SQLite busy timeout follows the selected call budget and resets for each operation. Engine storage configures a busy timeout of at most 100 ms per storage attempt, yields through the event loop, and retries only normalized SQLite busy/locked errors or a pre-callback snapshot conflict, each with a known `noEffect` outcome. Those retries remain bounded by the operation budget and remaining lease time. Bounded operations check the remaining monotonic budget before commit. Synchronous JSON work, filesystem calls, and a flush cannot be preempted, so this is not a hard real-time deadline. A failed commit with uncertain outcome remains `unknown`. Failure before a commit attempt is `noEffect`. Neither result establishes whether a different in-flight caller can commit. Preserve the original message/request identity.
 
+## Idle reconciliation
+
+The foreground engine still checks for changes on every wake and records periodic reconciliation under its ownership fence. After a full evaluation, it can reuse the next notification and outgoing deadlines while both lanes are idle. An unchanged sweep reads settings and updates the reconciliation timestamp and epoch without rebuilding keyed records or body sizes.
+
+The SQLite adapter samples `PRAGMA data_version` before reading the evaluated snapshot. That value detects commits from other connections. The adapter also invalidates the observation before its own commits, except for heartbeat and idle reconciliation bookkeeping. Change signals interrupt sleep. A missed signal leaves the next durable check in place. Stores without change tracking use full evaluations.
+
+Startup, changed work, elapsed deadlines, and changes to inspection executable availability all require fresh evaluation. A settings revision that hasn't been reconciled also requires a full sweep so attempt pruning follows the current limit. Admission and settlement still check ownership and current state. This optimization leaves startup, active work, status queries, and shutdown subject to the retained-history costs above.
+
 ## Initialization and file protection
 
 Creation publishes a private initialization identity, commits storage, then atomically links a fully written and synced manifest. It never replaces existing unrelated files. Exact creation can finish a matching interrupted initialization. A different identity, schema, or intent fails explicitly.

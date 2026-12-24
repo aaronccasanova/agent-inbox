@@ -1,5 +1,25 @@
 # Validation report
 
+## Idle reconciliation
+
+On December 24, 2026, the build and all 443 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No failures, skips, or cancellations. The implementation and tests are in `92759673ebece7e1eb61f664c26bcc1dc7550dd5`.
+
+```sh
+node scripts/build.mjs
+node --test --test-concurrency=4 packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+```
+
+The [idle tests](../tests/engine-idle.test.mjs) count full snapshots after startup. Three unchanged five-second sweeps loaded retained history 12 times on `44b62f0` and zero times on the revised engine. They also exercise missed signals, timer expiry, settings changes between pruning and evaluation, and recovery when the inspection executable becomes available.
+
+For [#19](https://github.com/aaronccasanova/agent-inbox/issues/19), a separate process seeded 1,500 archived, read local messages with completed sends and retained acceptance records. Both engines measured the same idle instance in fresh processes with no configured routes, listeners, or status polling. These two consecutive 20-second samples followed a 2.5-second warmup on an Apple M1 Max with Node 26.15.0 and SQLite 3.54.1. CPU is process time as a percentage of one core.
+
+| Source | CPU | Resident memory |
+| --- | --- | --- |
+| `44b62f0` | 1.898%, 2.334% | 165, 171 MiB |
+| `9275967` | 0.043%, 0.191% | 132, 82 MiB |
+
+The measurement excludes seeding and startup CPU. Resident memory still includes startup allocations and depends on garbage collection. These samples do not establish a memory bound or active delivery throughput. See [idle reconciliation](storage.md#idle-reconciliation).
+
 ## Revision 9 notification delivery
 
 On December 23, 2026, the build and all 435 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No tests failed, skipped, or were canceled. The implementation and test sources are in `0f39725b75fa2d62911f6384b50e662105e716a1`. The [assertion map](acceptance-coverage.md#notification-delivery-actions) distinguishes the main suite from separate probes.
