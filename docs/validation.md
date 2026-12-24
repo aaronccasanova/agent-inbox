@@ -1,5 +1,26 @@
 # Validation report
 
+## Active notification cost
+
+On December 24, 2026, the build and all 447 tests passed at `c82abcdd2fd1c1d1141f515b88bc0d5810391757` on Node 22.23.2 using the [commands below](#idle-reconciliation). All 30 idle engine and storage journal tests also passed on Node 26.15.0. Neither run had any skips or cancellations.
+
+The [active notification benchmark](../scripts/measure-active-notifications.mjs) compares checkout roots in order. To measure one revision, omit both paths.
+
+```sh
+node scripts/measure-active-notifications.mjs 1500 /path/to/previous-checkout .
+```
+
+The benchmark starts both engines in fresh processes from the same seeded SQLite image with 1,500 archived, read messages. After a 2.5-second warmup, a separate process sends one message in each of four eight-second windows. The handler returns `submitted`. The benchmark checks that each attempt settled and covered exactly the new message. CPU time covers the foreground process, excluding startup, the sender, and shutdown.
+
+| Source | Engine CPU per window (ms) | Median (ms) | Full snapshots per window |
+| --- | --- | ---: | --- |
+| `49f561e` | 230.835, 219.054, 288.084, 247.542 | 239.2 | 8, 8, 11, 8 |
+| `c82abcd` | 37.076, 26.481, 33.735, 62.909 | 35.4 | 0, 0, 0, 0 |
+
+The paired run used an Apple M1 Max on macOS arm64, Node 26.15.0, and SQLite 3.54.1. The revised engine still made eight calls per window that needed keyed records. Full snapshots here include the body-size index. The [engine tests](../tests/engine-idle.test.mjs) also check the actual SQL for record and body-size scans after warmup. The [journal tests](../packages/core/test/storage-journal.test.mjs) cover rollover, missing triggers, changed eligibility, and a completed send at the rotation cursor. A [journal rebuild](storage.md#active-notifications) can still scan all records. These samples do not measure the cost of sending or a large unread backlog.
+
+With change hints disabled, a send committed after the settings read on an idle pass waited for another sweep on `49f561e`. The revised engine observes that write before returning to sleep. A commit after the last version check can still wait for reconciliation.
+
 ## Idle reconciliation
 
 On December 24, 2026, the build and all 443 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No failures, skips, or cancellations. The implementation and tests are in `92759673ebece7e1eb61f664c26bcc1dc7550dd5`.
