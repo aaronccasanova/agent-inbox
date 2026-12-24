@@ -26,6 +26,10 @@ For local development, `"allowInsecureLoopback": true` permits plain HTTP at lit
 
 Omit `credentialRef` for an unauthenticated POST. Otherwise, start the CLI engine with a matching file binding, for example `engine run --instance /absolute/instance.json --credential-file builds=/absolute/builds.token`. The engine reads the token at each attempt. A single trailing LF or CRLF is allowed in the file. Protect it with appropriate filesystem permissions.
 
+To rotate the token, write its replacement to a new file with restrictive permissions in the same directory. Close the new file, then atomically rename it over the current one so the engine can't read a partial token.
+
+If an attempt finds the configured file empty or missing, the engine blocks the route with `HTTP_CREDENTIAL_INVALID`. Restoring the file alone won't clear the block. Once the file is valid again, run `agent-inbox notification retry --inbox builds --request-id retry-builds-001` with a fresh request ID.
+
 An embedding host supplies the corresponding function under `credentialProviders` in the options to `startEngine` or `stepEngine`.
 
 ```js
