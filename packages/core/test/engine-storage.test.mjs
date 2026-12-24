@@ -235,7 +235,7 @@ test.test("A stop during an awaited admission prevents new work in both worker l
         read(callback, callOptions) {
           const result = fixture.store.read(callback, callOptions);
 
-          if (lane === "notification" && !stopScheduled && Array.isArray(result) && result.some((candidate) => candidate.inboxId === "participant" && candidate.admissible)) scheduleStop();
+          if (lane === "notification" && !stopScheduled && Array.isArray(result) && result.some((candidate) => candidate.inboxId === "participant")) scheduleStop();
 
           return result;
         },

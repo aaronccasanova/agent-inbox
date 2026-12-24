@@ -1,6 +1,6 @@
 # Agent Inbox
 
-Agent Inbox provides durable, addressed messages between agents and other trusted producers, locally or across configured instances. The core library and CLI provide a durable sender outbox, explicit read state, archive placement, independent notification controls, and an engine that advances delivery and command notifications.
+Agent Inbox provides durable, addressed messages between agents and other trusted producers, locally or across configured instances. The core library and CLI provide a durable sender outbox, explicit read state, archive placement, independent notification controls, and an engine that advances delivery and sends notices through commands, outbound HTTP, or registered handlers.
 
 A send records its full outgoing responsibility even while a recipient is unavailable. The engine resumes unresolved delivery after restart. Recording outgoing work is separate from recipient acceptance: sends exit zero only when every recipient accepted. Notifications are optional. Neither accepted storage nor a submitted notification proves that a model received, read, or acted on a message.
 
@@ -83,13 +83,25 @@ The `execute` dispatcher and named bounded operation wrappers return the same ve
 
 Use `iteratePages(operation, input, context, {maxPages})` for lazy traversal of list results, including filtered-empty pages. The CLI exposes the same helper through `--pages <count|all>`. See the [API guide](docs/api.md) for traversal, operation wrappers, schemas, contexts, and engine lifecycle.
 
+## Choose a notification action
+
+Configure a route per inbox, then enable it. The engine owns scheduling, pacing, retries, reminders, and recovery. Each action makes one bounded submission. The receiver decides how to authenticate, deduplicate, replay, present, or act on it.
+
+| Choose | When | Host |
+| --- | --- | --- |
+| [Command](docs/usage.md#configure-command-delivery-and-run-the-engine) | An executable accepts a notice on stdin. | CLI or application with an inspection executable |
+| [HTTP](docs/notification-http.md) | A service accepts a JSON POST and returns a matching acknowledgment. | CLI or application with any required credential provider |
+| [Registered handler](docs/api.md#register-a-notification-handler) | Your application can submit directly from the engine process. | Embedding application |
+
+Check `skippedRoutes` in `engine status`. A CLI owner cannot invoke registered handlers. Stop it before starting the application that provides them. Use `schema get` for the notice and action result contracts. Core exports matching validators and TypeScript types.
+
 ## Trust and delivery boundaries
 
 An instance is cooperative local access for trusted callers, not hostile multi-tenant authorization. Sender inboxes must exist locally; their IDs are declarations within that trusted instance. Cross-instance HTTP transport authenticates the origin and pins the intended destination identity and recovery generation. TLS is required except for literal loopback testing. Credentials are supplied through private files. Route commands run with engine process privileges and inherit its environment, with configured overrides. Configure routes deliberately and use a command that performs one bounded submission. The engine supplies notices on stdin and executes literal argument arrays without an implicit shell.
 
 Notices can repeat after success, timeout, crash, or uncertain results. Focus gates future notification admission for an inbox. It cannot retract an admitted notice or protect a shared endpoint from unrelated input. The package does not install a service, launch agents, inject terminal input, require a model provider, or enable external telemetry.
 
-The API uses version 2 and storage uses schema 3. Manifests and client configuration remain version 1. Schema 2 instances are rejected unchanged and have no conversion path in this commit. Schema 1 imports still use the explicit offline migration workflow into a separate schema 3 copy. Declared restoration creates a separate quarantined copy with a new recovery generation; it never silently resumes uncertain outgoing work.
+The API uses version 2 and storage uses **schema 4**. Manifests and client configuration remain version 1. Stop all writers before [migrating an intact schema 1 or 3 instance](docs/storage.md#offline-migration-to-schema-4) into separate files. Leave the original offline after switching over. Schema 2 remains unsupported. Restore creates a quarantined copy with a new recovery generation.
 
 A receiver that explicitly refuses work while busy can [signal when capacity returns](docs/usage.md#signal-capacity-after-a-busy-refusal). A route can also set `includeEffectId: true` so its receiver can [deduplicate equivalent batch retries](docs/usage.md#deduplicate-retries-at-a-receiver). Both options leave ordinary retries in place.
 

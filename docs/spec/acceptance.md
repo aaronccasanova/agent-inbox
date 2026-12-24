@@ -1,6 +1,6 @@
 # Agent Inbox acceptance criteria
 
-This is the normative verification appendix to revision 7 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Section 12 adds the outbox and transport gates. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
+This is the normative verification appendix to revision 9 of the [behavioral specification](specification.md) and [CLI/API contract](interface.md). Sections 2-9 preserve the prior 160 scenario identifiers with revised sender/identity expectations. Sections 12-14 cover outgoing delivery, uncertainty holds, and notification actions. Section 10 defines release evidence. Section 11 provides separate consumer integration guidance, not additional core conformance gates. No test is claimed to have passed merely because this document exists.
 
 ## 1. Verification approach
 
@@ -155,7 +155,7 @@ Cover all combinations of read/unread, inbox/archive, item mode, inbox mode, foc
 | E10 | Suppression commits after admission. | Later attempts prevented. Already-admitted notice may appear and is documented honestly. |
 | E11 | Suppress then resume while action is in flight. | Old item progress cannot advance due time under newer control revision. Current route failure evidence may still apply. |
 | E12 | Read/unread while current route action fails. | New generation preserved, but genuine current-route cooldown still applies. |
-| E13 | Route replaced/disabled while action is in flight. | The old outcome cannot block or reset a replacement command. It may release only its own slot. U12 covers the hold rule for a paused command. |
+| E13 | Route replaced/disabled while action is in flight. | The old outcome cannot block or reset a replacement action. It may release only its own slot. U12 covers the hold rule for a paused command. |
 | E14 | Command exceeds deadline after making a side effect. | Uncertain outcome, recoverable work, possible duplicate notice on retry explicitly accepted. |
 | E15 | Command missing, invalid, or not executable. | Visible blocked route, no tight attempts, inbox preserved. |
 | E16 | Ordinary nonzero command exit. | Temporary failure, not automatic permanent blockage. |
@@ -305,3 +305,18 @@ The process proof for O02-O04 deletes accepted recipient copies before recovery,
 | U11 | Open schema 3 with the prior schema-2 engine, and open schema 2 with the current engine. | Refuse before mutation. Preserve source bytes and retained data. No implicit conversion or new effects. |
 | U12 | Flush a notice, disable the route before uncertain settlement, then re-enable it. Compare with disabling after settlement and leaving it enabled. Repeat with a crash before settlement. | One write until explicit resolution in every case. A hold from a stale attempt retains the original cause and requires the current revision for release. A stale submission cannot advance repeat progress. |
 | U13 | Toggle the route, change timing, change policy in either direction, or replace and restore the command during an active attempt. Exercise both settlement and takeover. | Pauses and timing edits preserve hold protection. Admission determines the policy. Replacement ends the old attempt's ability to establish a hold, even after restoration. Stale results leave backoff and repeat progress unchanged. |
+
+## 14. Notification delivery actions
+
+| ID | Scenario | Required observation |
+| --- | --- | --- |
+| ND01 | Exercise route configuration, receipts, and discovery through the CLI and core. Check valid and malformed notices and results. | Schemas, validators, and types agree on the wire formats. Only commands carry local paths. No receiver can claim `canceledBeforeInvocation`. |
+| ND02 | Run a command, an HTTP receiver, and a registered handler through the same schedule across restarts. | Coalesce eligible messages, omit quiet ones, cancel before invocation, and preserve pacing, retry, hold, repair, and reminder behavior. Each attempt gets a new notice ID. Equivalent retries can reuse an effect ID. Reminders cannot. All messages stay unread. |
+| ND03 | Mix routes and outgoing work. Omit a handler, a credential provider, or the inspection executable. Enable an unavailable route while workers are busy. Change owners. | Report skips by owner epoch and route revision without admitting, pacing, blocking, or repeatedly waking for overdue work. Preserve holds and backoff. Other work proceeds. A capable owner resumes without repair. |
+| ND04 | Overrun a handler deadline synchronously or asynchronously, ignore cancellation, or lose the lease under each uncertainty policy. | A timer bounds a pending promise. A late result cannot settle as success, even if the timer has yet to run. Only a successor recovers an expired lease. A retry can overlap ignored cancellation. A hold prevents another invocation. |
+| ND05 | Reorder handler input keys, change and restore the input during an attempt, rotate a credential, and replace a held route. | Equivalent JSON and secret rotation behind an unchanged reference preserve the binding. Replacement fences stale results and starts a new effect. Existing holds need explicit resolution. |
+| ND06 | Refuse a connection, close an idle socket, fail TLS verification, or commit then drop the response. Return a redirect, a bare success status, or a malformed, oversized, or mismatched acknowledgment. | One bounded POST at most. No automatic retry or redirect. Pre-send refusal backs off under both policies. A trust failure blocks. Ambiguous transmission follows retry or hold. No secret or peer text leaks into diagnostics. |
+| ND07 | Reconnect a required live consumer before and after busy settlement. Repeat or omit the readiness signal. Also accept work offline. | Only the latest explicit refusal permits one paced early check. A pending signal can be retried after settlement. The fallback deadline survives. A receiver that accepted offline reports its actual handoff. |
+| ND08 | Attempt takeover and mutation with a schema 3 build. Migrate a stopped, intact schema 3 source. | Older engines refuse before changing the database. Ordinary opens never convert data. Offline migration creates a separate schema 4 copy preserving the recovery generation and retained history, including holds. |
+
+For an optional events integration, observe a matching event at the authorized client through both a registered handler and a separate HTTP receiver. Check invalid event data, omitted and present effect IDs, denied inspection, expired coverage, and quiet unread messages. A publisher's resolved promise alone cannot establish delivery. This check adds no event protocol requirement to the engine.

@@ -51,14 +51,14 @@ export const commands = {
   "peer get": { operation: "getPeer", flags: ["peer-instance"] },
   "transport serve": { operation: "serveTransport" },
   "engine status": { operation: "getEngineStatus" },
-  "engine run": { operation: "runEngine", flags: ["inspection-cli"] },
-  "engine step": { operation: "stepEngine", flags: ["max-attempts", "inspection-cli"] },
+  "engine run": { operation: "runEngine", flags: ["inspection-cli", "credential-file"] },
+  "engine step": { operation: "stepEngine", flags: ["max-attempts", "inspection-cli", "credential-file"] },
 };
 
 const globalFlags = { instance: "instanceManifestFilePath", inbox: "defaultInboxId", config: "clientConfigFilePath", format: "format", "deadline-ms": "deadlineMs" };
 const booleanFlags = new Set(["quiet", "bypass-focus", "help"]);
-const adapterFlags = new Set(["inspection-cli", "pages"]);
-const repeatableFlags = new Set(["to", "message-id"]);
+const adapterFlags = new Set(["inspection-cli", "credential-file", "pages"]);
+const repeatableFlags = new Set(["to", "message-id", "credential-file"]);
 const fieldFlags = { "attempt-id": "attemptId", "route-revision": "routeRevision", "peer-instance": "instanceId", "origin-instance": "originInstanceId", "expected-revision": "expectedRevision", outcome: "outcome", "dispatch-state": "dispatchState", "request-id": "requestId", "inbox-id": "inboxId", "notice-id": "noticeId", "read-state": "readState", placement: "placement", limit: "limit", cursor: "cursor", "allow-bypass": "allowBypass", enabled: "enabled", "max-attempts": "maxAttempts", operation: "operation" };
 
 export function parseArguments(arguments_) {
@@ -169,6 +169,39 @@ export async function buildInput(parsedArguments, context, options = {}) {
   }
 
   return input;
+}
+
+export function getCredentialProviders(bindings = []) {
+  const providers = Object.create(null);
+
+  for (const binding of bindings) {
+    const separator = binding.indexOf("=");
+    const name = binding.slice(0, separator);
+    const credentialFilePath = binding.slice(separator + 1);
+
+    if (separator <= 0 || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)
+      || !path.isAbsolute(credentialFilePath) || Object.hasOwn(providers, name)) {
+      throw createInputError("--credential-file requires a unique reference and an absolute file path (name=/path).");
+    }
+
+    providers[name] = async ({ signal }) => {
+      try {
+        const file = await fs.stat(credentialFilePath);
+
+        if (!file.isFile() || file.size > 4098 || signal.aborted) return null;
+
+        const credential = await fs.readFile(credentialFilePath, { encoding: "utf8", signal });
+
+        return credential.replace(/\r?\n$/, "");
+      } catch (error) {
+        if (["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"].includes(error.code)) return null;
+
+        throw error;
+      }
+    };
+  }
+
+  return providers;
 }
 
 export function createInputError(message, operation) {

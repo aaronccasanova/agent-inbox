@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as performanceHooks from "node:perf_hooks";
 import * as util from "node:util";
 
-import { executeCommandAction } from "./delivery.mjs";
+import { executeDeliveryAction, validateDeliveryAction } from "./delivery.mjs";
 import { getError, InboxError } from "./errors.mjs";
 import { getEngineStatus, getRouteEvaluation } from "./notification.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
@@ -66,30 +66,24 @@ export async function stepEngine(store, input, options = {}) {
 
     if (runtime.failure) throw runtime.failure;
 
-    await releaseOwnership(runtime);
+    const release = await releaseOwnership(runtime);
+    const stoppedReason = budgetStopped
+      ? "budget"
+      : runtime.attemptsStarted >= maxAttempts ? "attemptLimit"
+        : release.evaluation.nextEvaluationAt ? "waiting" : "idle";
 
-    const observation = await runtime.store.read((state) => {
-      const evaluation = getInstanceEvaluation(state, runtime.now());
-      const stoppedReason = budgetStopped
-        ? "budget"
-        : runtime.attemptsStarted >= maxAttempts ? "attemptLimit"
-          : evaluation.nextEvaluationAt ? "waiting" : "idle";
-
-      return {
-        reconciled: true,
-        attemptsStarted: runtime.attemptsStarted,
-        attemptsSettled: runtime.attemptsSettled,
-        outgoingAttemptsStarted: runtime.outgoingAttemptsStarted,
-        outgoingAttemptsSettled: runtime.outgoingAttemptsSettled,
-        uncertainAttemptIds: [...runtime.uncertainAttemptIds],
-        remainingDue: evaluation.remainingDue,
-        nextEvaluationAt: evaluation.nextEvaluationAt,
-        stoppedReason,
-        engineObservation: getEngineStatus(state, runtime.now()),
-      };
-    });
-
-    return observation;
+    return {
+      reconciled: true,
+      attemptsStarted: runtime.attemptsStarted,
+      attemptsSettled: runtime.attemptsSettled,
+      outgoingAttemptsStarted: runtime.outgoingAttemptsStarted,
+      outgoingAttemptsSettled: runtime.outgoingAttemptsSettled,
+      uncertainAttemptIds: [...runtime.uncertainAttemptIds],
+      remainingDue: release.evaluation.remainingDue,
+      nextEvaluationAt: release.evaluation.nextEvaluationAt,
+      stoppedReason,
+      engineObservation: release.engineObservation,
+    };
   } catch (error) {
     runtime.failure = buildEngineFailure(runtime, error);
     runtime.stopping = true;
@@ -135,8 +129,6 @@ export async function runEngine(store, input, options = {}) {
 export { getEngineStatus, getNotificationStatus, listNotificationAttempts, executeEngineRead } from "./notification.mjs";
 
 function createRuntime(store, input, options) {
-  validateInspectionExecutable(input.inspectionExecutableFilePath);
-
   if (!store.context?.instanceManifestFilePath || !path.isAbsolute(store.context.instanceManifestFilePath)) {
     throw new InboxError("CONFIG_INVALID", "The engine needs a verified absolute instance manifest path.");
   }
@@ -154,7 +146,9 @@ function createRuntime(store, input, options) {
     now,
     monotonic,
     random: options.random ?? Math.random,
-    deliver: options.deliver ?? executeCommandAction,
+    deliver: options.deliver ?? executeDeliveryAction,
+    handlers: getRegistrations(options.handlers),
+    credentialProviders: getRegistrations(options.credentialProviders),
     ownerId: crypto.randomUUID(),
     ownerEpoch: null,
     active: new Map(),
@@ -189,18 +183,70 @@ function createRuntime(store, input, options) {
   return runtime;
 }
 
-function validateInspectionExecutable(executableFilePath) {
-  if (typeof executableFilePath !== "string" || !path.isAbsolute(executableFilePath) || executableFilePath.includes("\0")) {
-    throw new InboxError("CONFIG_INVALID", "inspectionExecutableFilePath must be an absolute executable path.");
+function getRegistrations(registrations = {}) {
+  if (!registrations || typeof registrations !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(registrations))) {
+    throw new InboxError("INVALID_INPUT", "Engine registrations must be a record of named functions.");
   }
+
+  const registered = new Map(Object.entries(registrations));
+
+  for (const [name, callback] of registered) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) || typeof callback !== "function") {
+      throw new InboxError("INVALID_INPUT", "Engine registrations require valid identifiers and functions.");
+    }
+  }
+
+  return registered;
+}
+
+function canInspect(executableFilePath) {
+  if (!executableFilePath) return false;
 
   try {
-    if (!fs.statSync(executableFilePath).isFile()) throw new Error("Not a file");
+    if (!fs.statSync(executableFilePath).isFile()) return false;
 
     fs.accessSync(executableFilePath, fs.constants.X_OK);
+    return true;
   } catch {
-    throw new InboxError("CONFIG_INVALID", "The inspection executable is missing or inaccessible.");
+    return false;
   }
+}
+
+function getMissingCapability(runtime, route, inspectionAvailable) {
+  if (!route?.enabled) return null;
+
+  const action = route.action;
+
+  if (action?.kind === "command" && !(inspectionAvailable ?? canInspect(runtime.input.inspectionExecutableFilePath))) return "missingInspectionExecutable";
+
+  const needsHandler = action?.kind === "handler" && !runtime.handlers.has(action.name);
+  const needsProvider = action?.kind === "http" && action.credentialRef && !runtime.credentialProviders.has(action.credentialRef);
+
+  if (needsHandler || needsProvider) {
+    // A broken binding needs repair even when this owner lacks its capability.
+    try {
+      validateDeliveryAction(action);
+    } catch {
+      return null;
+    }
+
+    return needsHandler ? "missingHandler" : "missingCredentialProvider";
+  }
+
+  return null;
+}
+
+function getSkippedRoutes(runtime, state) {
+  const skippedRoutes = [];
+  const inspectionAvailable = canInspect(runtime.input.inspectionExecutableFilePath);
+
+  for (const route of Object.values(state.routes)) {
+    const reason = getMissingCapability(runtime, route, inspectionAvailable);
+
+    if (reason) skippedRoutes.push({ inboxId: route.inboxId, routeRevision: route.revision, reason });
+  }
+
+  return skippedRoutes;
 }
 
 async function acquireOwnership(runtime, { observeStartup = false } = {}) {
@@ -228,7 +274,8 @@ async function acquireOwnership(runtime, { observeStartup = false } = {}) {
     engine.status = "running";
     engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
     engine.lastHeartbeatAt = new Date(now).toISOString();
-    engine.inspectionExecutableFilePath = runtime.input.inspectionExecutableFilePath;
+    engine.inspectionExecutableFilePath = runtime.input.inspectionExecutableFilePath ?? null;
+    engine.skippedRoutes = getSkippedRoutes(runtime, state);
 
     return {
       ownerEpoch: engine.ownerEpoch,
@@ -417,6 +464,16 @@ async function executeEngineLoop(runtime) {
       if (runtime.failure) throw runtime.failure;
       if (runtime.stopping) break;
 
+      // Status must also follow route edits while every worker slot is occupied.
+      if (evaluation.capabilitiesChanged) {
+        await runtime.store.transact((state) => {
+          requireOwnership(state, runtime, "notificationCapabilities");
+          state.engine.skippedRoutes = getSkippedRoutes(runtime, state);
+        });
+
+        if (runtime.stopping) break;
+      }
+
       const untilReconciliationMs = reconcileIntervalMs - (runtime.monotonic() - lastReconciliationMonotonic);
       const untilNotificationMs = runtime.active.size < parallelAttempts && evaluation.notificationEvaluationAt
         ? Date.parse(evaluation.notificationEvaluationAt) - runtime.now() : Infinity;
@@ -443,11 +500,11 @@ async function executeEngineLoop(runtime) {
 
     if (runtime.failure) throw runtime.failure;
 
-    await releaseOwnership(runtime);
+    const release = await releaseOwnership(runtime);
 
     return {
       event: "stopped",
-      engineObservation: await runtime.store.read((state) => getEngineStatus(state, runtime.now())),
+      engineObservation: release.engineObservation,
       reason: runtime.stopReason,
       uncertainAttemptIds: [...runtime.uncertainAttemptIds],
     };
@@ -477,25 +534,30 @@ async function reconcileEngine(runtime) {
 }
 
 async function admitAttempt(runtime, remainingBudgetMs) {
-  const candidates = await runtime.store.read((state) => getFairRoutes(state).map((inboxId) => {
-    const route = state.routes[inboxId];
-    const evaluation = getRouteEvaluation(state, inboxId, runtime.now());
-    const schedule = getEffectiveSchedule(state, route);
-    const admissionMonotonic = runtime.admissionMonotonicByInboxId.get(inboxId);
-    const paced = admissionMonotonic !== undefined && runtime.monotonic() < admissionMonotonic.notBefore;
+  const candidates = await runtime.store.read((state) => {
+    const inspectionAvailable = canInspect(runtime.input.inspectionExecutableFilePath);
+    const candidates = [];
 
-    return {
-      inboxId, schedule,
-      admissible: evaluation.admissible && !paced,
-      readinessCheckDue: evaluation.readinessCheckDue && !paced,
-    };
-  }));
+    for (const inboxId of getFairRoutes(state)) {
+      const route = state.routes[inboxId];
+
+      if (getMissingCapability(runtime, route, inspectionAvailable)) continue;
+
+      const evaluation = getRouteEvaluation(state, inboxId, runtime.now());
+      const admissionMonotonic = runtime.admissionMonotonicByInboxId.get(inboxId);
+
+      if (!evaluation.admissible && !evaluation.readinessCheckDue) continue;
+      if (admissionMonotonic && runtime.monotonic() < admissionMonotonic.notBefore) continue;
+
+      candidates.push({ inboxId, schedule: getEffectiveSchedule(state, route) });
+    }
+
+    return candidates;
+  });
 
   let budgetStopped = false;
 
   for (const candidate of candidates) {
-    if (!candidate.admissible && !candidate.readinessCheckDue) continue;
-
     const inboxId = candidate.inboxId;
 
     if (candidate.schedule.actionDeadlineMs + settlementAllowanceMs > remainingBudgetMs) {
@@ -510,6 +572,13 @@ async function admitAttempt(runtime, remainingBudgetMs) {
 
       const now = runtime.now();
       const route = state.routes[inboxId];
+
+      // The route or the inspection executable may have changed since selection.
+      if (getMissingCapability(runtime, route)) {
+        state.engine.skippedRoutes = getSkippedRoutes(runtime, state);
+        return null;
+      }
+
       const evaluation = getRouteEvaluation(state, inboxId, now);
       const schedule = getEffectiveSchedule(state, route);
 
@@ -619,7 +688,7 @@ function getEffectId(state, route, attempt) {
 }
 
 function buildNotice(state, runtime, attempt) {
-  return {
+  const notice = {
     version: 1,
     noticeId: attempt.attemptId,
     ...(attempt.effectId && { effectId: attempt.effectId }),
@@ -629,6 +698,13 @@ function buildNotice(state, runtime, attempt) {
     deadlineAt: attempt.deadlineAt,
     eligibleCount: attempt.coveredCount,
     focusBypass: state.inboxes[attempt.inboxId].focus.enabled,
+    text: "Unread messages are waiting. Use the instance, inbox, and notice IDs to inspect the covered messages. Mark read explicitly.",
+  };
+
+  if (state.routes[attempt.inboxId].action?.kind !== "command") return notice;
+
+  return {
+    ...notice,
     text: noticeText,
     inspectionCommand: {
       executable: runtime.input.inspectionExecutableFilePath,
@@ -697,6 +773,17 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
     };
   }
 
+  if (!["command", "http"].includes(admittedAttempt.action?.kind)) {
+    try {
+      validateDeliveryAction(admittedAttempt.action);
+    } catch {
+      return {
+        outcome: "blocked", code: "CONFIG_INVALID",
+        diagnostic: "The stored notification action requires repair.", diagnosticTruncated: false,
+      };
+    }
+  }
+
   runtime.options.fault?.("beforeInvocation", admittedAttempt);
 
   const invocationDeadlineMonotonic = Math.min(admittedAttempt.invocationDeadlineMonotonic, runtime.stepDeadlineMonotonic ?? Infinity);
@@ -709,6 +796,23 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
   if (deadlineMs <= 0) return canceledBeforeInvocation;
 
   let deadlineTimer;
+  let transmissionStarted = false;
+
+  function expireAction() {
+    controller.abort();
+
+    if (admittedAttempt.action?.kind === "http" && !transmissionStarted) {
+      return {
+        outcome: "temporaryFailure", code: "ACTION_TIMEOUT",
+        diagnostic: "The deadline elapsed before sending the request.", diagnosticTruncated: false,
+      };
+    }
+
+    return {
+      outcome: "uncertain", code: "ACTION_TIMEOUT",
+      diagnostic: "The action exceeded its invocation deadline. External effects may have occurred.", diagnosticTruncated: false,
+    };
+  }
 
   try {
     const delivery = Promise.resolve().then(() => {
@@ -719,6 +823,9 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
       return runtime.deliver(admittedAttempt.action, admittedAttempt.notice, {
         deadlineMs: remainingDeadlineMs,
         outputBytesMax: admittedAttempt.outputBytesMax,
+        handler: runtime.handlers.get(admittedAttempt.action?.name),
+        credentialProvider: runtime.credentialProviders.get(admittedAttempt.action?.credentialRef),
+        onTransmission() { transmissionStarted = true; },
         signal: controller.signal,
       });
     }).catch(() => ({
@@ -727,16 +834,13 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
     }));
 
     const deadline = new Promise((resolve) => {
-      deadlineTimer = setTimeout(() => {
-        controller.abort();
-        resolve({
-          outcome: "uncertain", code: "ACTION_TIMEOUT",
-          diagnostic: "The action exceeded its invocation deadline. External effects may have occurred.", diagnosticTruncated: false,
-        });
-      }, deadlineMs);
+      deadlineTimer = setTimeout(() => resolve(expireAction()), Math.ceil(deadlineMs));
     });
 
     const observation = await Promise.race([delivery, deadline]);
+
+    // Synchronous work can run past the deadline before the timer gets a turn.
+    if (observation !== canceledBeforeInvocation && runtime.monotonic() >= invocationDeadlineMonotonic) return expireAction();
 
     runtime.options.fault?.("afterInvocation", admittedAttempt);
 
@@ -789,7 +893,7 @@ function applyAttemptOutcome(state, attempt, runtime, now) {
 
   attempt.staleResult = route.revision !== attempt.routeRevision;
 
-  // Pausing changes the route revision but keeps the active command's hold policy.
+  // Pausing changes the route revision but keeps the active action's hold policy.
   const holdOnUncertainty = attempt.staleResult
     ? route.holdCandidateAttemptId === attempt.attemptId
     : route.uncertainOutcomePolicy === "hold";
@@ -906,10 +1010,14 @@ function getInstanceEvaluation(state, now, runtime) {
   let remainingDue = false;
   let nextEvaluationAt = null;
 
+  const skippedRoutes = getSkippedRoutes(runtime, state);
+  const skippedInboxIds = new Set(skippedRoutes.map((route) => route.inboxId));
+
   for (const inbox of Object.values(state.inboxes)) {
     const evaluation = getRouteEvaluation(state, inbox.inboxId, now);
 
     if (evaluation.counts.due > 0) remainingDue = true;
+    if (skippedInboxIds.has(inbox.inboxId)) continue;
 
     const admissionMonotonic = runtime?.admissionMonotonicByInboxId.get(inbox.inboxId);
     const monotonicDelayMs = admissionMonotonic ? Math.max(0, admissionMonotonic.notBefore - runtime.monotonic()) : 0;
@@ -929,6 +1037,7 @@ function getInstanceEvaluation(state, now, runtime) {
   }
 
   return {
+    capabilitiesChanged: !util.isDeepStrictEqual(skippedRoutes, state.engine.skippedRoutes),
     remainingDue: remainingDue || outgoingEvaluation.remainingDue,
     nextEvaluationAt,
     notificationEvaluationAt,
@@ -965,14 +1074,24 @@ function buildOwnershipDetails(state, runtime, reason, phase, now) {
 }
 
 async function releaseOwnership(runtime) {
-  await runtime.store.transact((state) => {
+  const release = await runtime.store.transact((state) => {
     requireOwnership(state, runtime, "release");
+    const now = runtime.now();
+
+    state.engine.skippedRoutes = getSkippedRoutes(runtime, state);
     state.engine.ownerId = null;
     state.engine.leaseUntil = null;
     state.engine.status = "stopped";
+
+    // Keep the observation and step evaluation tied to this owner on immediate takeover.
+    return {
+      engineObservation: getEngineStatus(state, now),
+      evaluation: runtime.stepDeadlineMonotonic === undefined ? null : getInstanceEvaluation(state, now, runtime),
+    };
   });
 
   runtime.released = true;
+  return release;
 }
 
 function buildEngineFailure(runtime, error, startupPhase) {

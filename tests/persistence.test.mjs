@@ -80,7 +80,7 @@ test.test('R06 I02 atomic control survives kill after commit and rolls back kill
   assert.equal((await fixture.call('setReadState', input)).replayed, true);
 });
 
-for (const unsupportedVersion of [2, 99]) test.test(`R15 unsupported schema ${unsupportedVersion} fails before modifying storage`, async (testContext) => {
+for (const unsupportedVersion of [2, 3, 99]) test.test(`R15 unsupported schema ${unsupportedVersion} fails before modifying storage`, async (testContext) => {
   const fixture = await createFixture(testContext);
   const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
   database.exec(`PRAGMA user_version=${unsupportedVersion}`);

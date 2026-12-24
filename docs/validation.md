@@ -1,5 +1,30 @@
 # Validation report
 
+## Revision 9 notification delivery
+
+On December 23, 2026, the build and all 435 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No tests failed, skipped, or were canceled. The implementation and test sources are in `0f39725b75fa2d62911f6384b50e662105e716a1`. The [assertion map](acceptance-coverage.md#notification-delivery-actions) distinguishes the main suite from separate probes.
+
+```sh
+node scripts/build.mjs
+node --test --test-concurrency=4 packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+tsc --noEmit --strict --target es2022 --module nodenext packages/core/test/notification-contracts.test.mts
+```
+
+The declaration check used an existing TypeScript 5.9.3 installation. In separate real-time checks, a handler stalled the event loop for 10.5 seconds under each policy. The old owner lost its lease. The next owner recorded `OWNER_ABANDONED`. Retry used a new notice ID and the original effect ID. Hold prevented a second invocation.
+
+The HTTP tests deliberately race reuse of an idle socket against closure by the receiver. A fresh connection avoids that reuse race. A receiver can still commit and disconnect before acknowledging the POST. The tests verify both retry and hold in that case.
+
+Run the following checks with a local source export of `2a06bd85ce80f471cef0b8b747aeed7b518edb58` and an existing project containing the MCP client and server SDKs, respectively.
+
+```sh
+node scripts/verify-schema-boundary.mjs /absolute/path/to/previous-source 2a06bd85ce80f471cef0b8b747aeed7b518edb58
+node scripts/verify-notification-events.mjs /absolute/path/to/sdk-project
+```
+
+The previous engine refused step, startup, and ordinary mutations without changing the schema 4 database. Offline migration preserved the schema 3 source and copied its generation, command hold, effect ID, receipts, and messages.
+
+The optional SDK 2.6.0 probe observed matching notices and reminders at two authorized push clients through the public handler API and a separate loopback HTTP receiver. An invalid event raised a publisher error even though `emit()` resolved. The probe also checked readiness, optional effect IDs, access denial, expired coverage, and quiet unread messages. It used isolated instances and no live model. It makes no claim about production deployment, replay across server restarts, or agent activation.
+
 ## Revision 8 engine startup
 
 The build and all 394 tests passed with zero failures, cancellations, or skips on December 21, 2026, using Node.js 24.22.1 and SQLite 3.53.4 on macOS arm64. The tested engine and test sources are in `1ba6df7b025cd4ec9b40182610446e1912abb85e`.

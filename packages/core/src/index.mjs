@@ -7,9 +7,10 @@ import { cloneJson, fingerprint, parseJson } from './json.mjs';
 import { executeOperation, isMutationOperation } from './operations.mjs';
 import { getMessageKey } from './outbox.mjs';
 import { getSchema as getSchemaData, normalizeInput } from './schema.mjs';
-import { createStore, openStore } from './storage.mjs';
+import { createStore, openStore, schemaVersion } from './storage.mjs';
 
 export { parseJson, openStore, InboxError };
+export { validateNotice, validateCommandNotice, validateActionResult, validateHandlerResult, validateHttpAcknowledgment } from './schema.mjs';
 export const resolveClientContext = resolveContextData;
 export const getSchemaDocument = getSchemaData;
 
@@ -36,7 +37,7 @@ export async function execute(operation, input = {}, context = {}, options = {})
     try {
       normalizedInput = normalizeInput(operation, input);
       if (operation === 'generateId') return createResult(operation, null, null, { id: crypto.randomUUID() });
-      if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 2, schemaVersions: [3], storageDrivers: ['sqlite'] });
+      if (operation === 'getVersion') return createResult(operation, null, null, { productVersion: '0.1.0', apiVersion: 2, schemaVersions: [schemaVersion], storageDrivers: ['sqlite'] });
       if (operation === 'getSchema') return createResult(operation, null, null, getSchemaData(normalizedInput));
       if (operation === 'resolveContext') return createResult(operation, null, null, resolveContextData(normalizedInput, options));
       if (operation === 'migrateInstance' || operation === 'restoreInstance') {
@@ -180,7 +181,7 @@ export async function startTransportServer(context, input, options = {}) {
 }
 
 /** Foreground engine lifecycle is deliberately distinct from a bounded call. */
-export async function startEngine(context, input, options = {}) {
+export async function startEngine(context, input = {}, options = {}) {
   const normalizedInput = normalizeInput('runEngine', input);
   validateContext(context, 'runEngine');
   const store = context.read && context.transact ? context : (options.openStore ?? openStore)(context);
@@ -252,7 +253,7 @@ export const resolveNotificationHold = (context, input) => execute('resolveNotif
 export const getNotificationStatus = (context, input) => execute('getNotificationStatus', input, context);
 export const listNotificationAttempts = (context, input) => execute('listNotificationAttempts', input, context);
 export const getEngineStatus = (context, input = {}) => execute('getEngineStatus', input, context);
-export const stepEngine = (context, input) => execute('stepEngine', input, context);
+export const stepEngine = (context, input = {}, options = {}) => execute('stepEngine', input, context, options);
 
 function closeStoreAfterFailure(store) {
   try { store.close(); }

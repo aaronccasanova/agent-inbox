@@ -1,6 +1,6 @@
 # Agent Inbox specification
 
-Specification revision 7, revised December 16, 2026. API major 2 defines the ordinary send contract. Persistent schema 3 adds a hold-aware storage boundary: schema 2 stores are rejected unchanged, with no conversion in this commit. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
+Specification revision 9, revised December 23, 2026. API major 2 retains the ordinary send contract. Persistent schema 4 fences engines that cannot interpret all three delivery actions. Use [offline migration](../storage.md#offline-migration-to-schema-4) for intact schema 1 or 3 data. Schema 2 remains unsupported. This document specifies required behavior, not completed validation. The [durable outgoing communication contract](outbox.md) is normative and defines complete sender recovery, history, transport, capacity, migration, and restoration.
 
 Revisions 1-4 established recipient lifecycle, notification controls, exact notice membership, message-filtered attempt history, and lazy page traversal. Those controls remain except for the qualified identities and explicit changes below.
 
@@ -31,10 +31,10 @@ The implementation MUST provide:
 
 - A reusable core library implementing the public operations in the interface contract.
 - At least one shipped durable local persistence implementation. Other storage implementations may follow, and every implementation advertised as conforming must satisfy the same behavioral guarantees.
-- A CLI exposing every public capability, including configuration, inspection, message management, notification controls, and engine execution.
+- A CLI exposing all public operations, including configuration, inspection, message management, notification controls, and engine execution. Registration of in-process code belongs to the embedding host.
 - An outgoing delivery worker with retained complete requests, independent outcomes, and recovery after caller exit.
 - A notification engine with recoverable work, event and timer evaluation, pacing, retries, backoff, coalescing, focus, and restart recovery.
-- A generic command delivery action usable from the CLI without a harness-specific adapter. Programmatic delivery callbacks may also be supported behind the same attempt contract.
+- Per-route command, outbound HTTP, and registered in-process actions sharing one admission and settlement contract.
 - Machine-readable results, inspectable effective settings and failures, public schemas, command help, and usage instructions sufficient for an agent to participate through ordinary commands.
 - The conformance tests described in the acceptance document, including engine tests with controlled delivery actions.
 
@@ -237,11 +237,13 @@ A fresh message can be due before an older item's next repeat. The older repeat 
 
 ### 8.2 Admission and coalescing
 
-At admission, atomically recheck current item eligibility, due times, control revisions, route enablement/configuration, ownership, route cooldown, the absence of an uncertain-outcome hold, and the absence of another active attempt. Persist an attempt ID, route revision, ownership epoch, admission time, deadline, and covered item generation references before invoking external delivery.
+Before admission the owner checks for a registered handler, a provider for any credential reference, or a usable command inspection executable as applicable. A missing host capability MUST skip that route without an attempt, pacing charge, durable block, or change to holds, retries, or readiness. Exclude skipped routes from timed wakeups. Recheck on ownership, configuration changes, and normal reconciliation. Startup and status identify skipped routes by owner epoch, inbox, revision, and reason. Independent routes and outgoing work continue.
+
+At admission, atomically recheck the owner's capability, current item eligibility, due times, control revisions, route enablement/configuration, ownership, route cooldown, the absence of an uncertain-outcome hold, and the absence of another active attempt. Persist an attempt ID, route revision, ownership epoch, admission time, deadline, and covered item generation references before invoking external delivery.
 
 Cover up to the configured maximum of currently due eligible items, ordered by due time then acceptance position. Multiple covered items produce **one compact notice**, not one invocation per message. Work outside coverage remains due. In particular, an attempt admitted during focus can cover only allowed bypass items, and cannot consume the due status of ordinary deferred items.
 
-The notice contains a count of covered eligible items, not an assertion about every unread item in the inbox. It contains no message bodies. The external action receives the bounded payload defined in the interface contract, including instance and inbox selectors, notice/attempt ID, count, focus-bypass indication, and an explicit inspection command as an argument vector. That command MUST select this notice's captured membership through `noticeId`, with explicit unread/inbox filters. It must not direct the recipient to an unrestricted unread scan or merely filter every bypass-intent item. Recipients can independently inspect other items using ordinary listing or change the read/placement filters for this notice.
+The notice contains a count of covered eligible items, not an assertion about every unread item in the inbox. It contains no message bodies. The external action receives the bounded payload defined in the interface contract, including instance and inbox selectors, notice/attempt ID, count, focus-bypass indication, and a text cue. Only command notices add an explicit inspection command as an argument vector. That command MUST select this notice's captured membership through `noticeId`, with explicit unread/inbox filters. It must not direct the recipient to an unrestricted unread scan or merely filter every bypass-intent item. Recipients can independently inspect other items using ordinary listing or change the read/placement filters for this notice.
 
 Exact covered message IDs and acceptance positions MUST be persisted with admission and remain available for read-only inspection while the detailed attempt record is retained, including after settlement and restart. Internal generation/control references needed for progress and recovery remain distinct from public membership inspection. Keep coverage for active/recovery records and the most recent `engine.attemptHistoryCount` settled attempts per inbox, across route revisions. The default is 100 settled attempts, with the configurable bounds in the interface. Retention is count-based, not a promised elapsed lifetime. Inspection and pagination do not extend retention. Prune settled coverage with its detailed attempt history, never before it, and never prune recovery data still required for correctness. Minimal block diagnostics can survive pruning without preserving inspectable coverage. Do not retain message bodies in notice history or embed the full member list in compact payloads.
 
@@ -251,9 +253,9 @@ The admission transaction is the ordering boundary for controls. A control commi
 
 A route can opt into `includeEffectId: true`. Persist an opaque `effectId` atomically with each such admission and include it in the compact notice and public attempt. Every admission still has its own unique `noticeId` for inspection. Omission or `false` disables effect IDs and preserves the original notice shape.
 
-Reuse the immediately preceding admission's effect ID only for a consecutive retry of the same batch. The preceding outcome must be `uncertain` (including takeover), `temporaryFailure`, `busy`, `blocked`, or `canceledBeforeInvocation`. The same command must remain bound, with effect IDs enabled, in the same instance recovery generation and inbox. Compare the entire ordered membership, including origin, message ID, acceptance position, unread generation, and captured item and inbox control revisions. A pause or timing edit preserves identity if these conditions hold. A hold still requires explicit resolution. Repairing a block on the same command preserves the key.
+Reuse the immediately preceding admission's effect ID only for a consecutive retry of the same batch. The preceding outcome must be `uncertain` (including takeover), `temporaryFailure`, `busy`, `blocked`, or `canceledBeforeInvocation`. The same action must remain bound, with effect IDs enabled, in the same instance recovery generation and inbox. Compare the entire ordered membership, including origin, message ID, acceptance position, unread generation, and captured item and inbox control revisions. A pause or timing edit preserves identity if these conditions hold. A hold still requires explicit resolution. Repairing a block on the same action preserves the key.
 
-Otherwise generate a fresh ID. This includes every reminder after `submitted`, even for a stale result or a capped repeat stage, and every command replacement, including replacement followed by restoration. A batch containing A and B gets a different ID from A alone. A receiver can see A again in a new batch.
+Otherwise generate a fresh ID. This includes every reminder after `submitted`, even for a stale result or a capped repeat stage, and every action replacement, including replacement followed by restoration. A batch containing A and B gets a different ID from A alone. A receiver can see A again in a new batch.
 
 There is no elapsed expiry for consecutive retries. The latest attempt carries the key forward even with a history limit of one. Older attempts and their inspection cues retain the ordinary count limit. Receivers own durable deduplication and must retain keys for as long as they need protection, including delayed deliveries. The ID neither changes retry scheduling nor guarantees exactly-once execution.
 
@@ -262,11 +264,11 @@ There is no elapsed expiry for consecutive retries. The latest attempt carries t
 | Outcome | Meaning | Scheduling effect |
 | --- | --- | --- |
 | `submitted` | Delivery action completed its submission step. No harness receipt is required. | Record attempt evidence. For still-current covered generations, advance their repeat stage and schedule their next notice. |
-| `busy` | The receiver explicitly refused work before any submission because it had no capacity. | Apply ordinary failure backoff. Allow one matching readiness signal. |
+| `busy` | The receiver explicitly refused before any submission due to insufficient capacity or the known absence of a required live consumer. | Apply ordinary failure backoff. Allow one matching readiness signal. |
 | `temporaryFailure` | A retryable failure was observed. It may still have produced an external effect unless the action can prove otherwise. | Keep work outstanding and apply route failure backoff. |
 | `uncertain` | Deadline, interrupted action, lost result, or interrupted engine leaves external outcome unknown. | Keep work outstanding and apply the same conservative failure backoff. An opted-in route also enters a durable hold. |
 | `blocked` | Definite unusable configuration or endpoint requires repair. | Retain work, stop route attempts, expose a reason. |
-| `canceledBeforeInvocation` | An admitted attempt was conclusively canceled without invoking the action. | Preserve work for current policy evaluation, without counting a delivery failure. |
+| `canceledBeforeInvocation` | Only the engine can establish that it canceled an admitted attempt before invoking the action. | Preserve work for current policy evaluation, without counting a delivery failure. |
 
 No outcome creates a message read state or terminal delivered-notification flag. A submitted notice leaves eligible work pending for the next paced notice. That behavior is the required initial profile. A future receipt-aware or notify-once profile is not part of the mandatory baseline.
 
@@ -274,9 +276,9 @@ Route health and item progress have different fences. A matching active attempt,
 
 ### 8.4 Uncertain-outcome holds
 
-Routes default to `uncertainOutcomePolicy:"retry"`. A route may opt into `"hold"` when another invocation requires external reconciliation. Admission records whether the attempt requires a hold on uncertainty. If it does, the settling owner or the engine recovering an abandoned attempt MUST establish a durable route-wide hold atomically with the `uncertain` outcome while that attempt still occupies the active slot for the same command. The hold records the attempt ID, original route revision, settlement time, and outcome code.
+Routes default to `uncertainOutcomePolicy:"retry"`. A route may opt into `"hold"` when another invocation requires external reconciliation. Admission records whether the attempt requires a hold on uncertainty. If it does, the settling owner or the engine recovering an abandoned attempt MUST establish a durable route-wide hold atomically with the `uncertain` outcome while that attempt still occupies the active slot for the same action. The hold records the attempt ID, original route revision, settlement time, and outcome code.
 
-Pausing, resuming, or editing timing keeps this protection. A policy edit affects future admissions. Changing the configured command, including its arguments, working directory, or environment, prevents an active attempt from holding the replacement even if a later edit restores the original command. Omitting the environment is equivalent to supplying an empty one.
+Pausing, resuming, or editing timing keeps this protection. A policy edit affects future admissions. Replacing the action prevents an active attempt from holding the replacement, even if a later edit restores the original binding. This does not release an existing hold.
 
 An intervening route revision still makes the result stale for repeat progress, failure backoff, and blocking. The hold is the only exception. A cancellation confirmed before invocation creates no hold.
 
@@ -290,9 +292,9 @@ The hold stores its minimal cause directly on the route, independently of detail
 
 #### Receiver readiness after a busy refusal
 
-Only a current `busy` settlement opens a readiness window. An error code, generic failure, lost result, or timeout alone cannot establish that a receiver refused work before submission. A busy attempt counts toward the same failure sequence and keeps the same fallback deadline as a temporary failure.
+Only a current `busy` settlement opens a readiness window. A live-only receiver can signal after it observes the consumer can accept work. An adapter that accepts offline should report its actual handoff. A lost acknowledgment is insufficient evidence of refusal. An error code, generic failure, lost result, or timeout alone cannot establish that a receiver refused work before submission. A busy attempt counts toward the same failure sequence and keeps the same fallback deadline as a temporary failure.
 
-Before that deadline, `signalNotificationReady` may request one early evaluation for the latest busy attempt on the unchanged route. Record the signal with its mutation receipt. A newer admission or any route revision change invalidates the window, including replacement followed by restoration. The receiver can use the attempt's `noticeId` directly. It needs no access to the engine process.
+Before that deadline, `signalNotificationReady` may request one early evaluation for the latest busy attempt on the unchanged route. Record the signal with its mutation receipt. A newer admission or any route revision change invalidates the window, including replacement followed by restoration. The receiver uses the refused `noticeId` as `attemptId`. If readiness races settlement, `NOTIFICATION_ATTEMPT_PENDING` permits retrying the same signal after settlement. A duplicate or stale signal cannot grant a second check. It needs no access to the engine process.
 
 The engine spends the signal at the first available admission check after minimum pacing and the recovery floor. Recheck ownership, active attempts, focus, item state, due times, and all other controls in the usual admission transaction. If work qualifies, admit one current batch and consume the signal atomically. Otherwise consume it without invoking the action. Lack of engine capacity or step budget may delay the check. The signal has no effect after the original deadline. A stopped engine does not start itself.
 
@@ -333,15 +335,53 @@ Restart preserves modes, focus/bypass, route settings, item generations, due tim
 
 ## 9. Generic delivery action
 
-The required command action is an executable path plus an argument array and an explicit environment override map. Invocation MUST avoid a shell by default. Its working directory is explicit. The engine writes one versioned JSON notice payload to stdin, closes stdin, and bounds execution and captured output. The consumer command translates this compact notice to its chosen recipient input path. It need not know message bodies, read state, retry schedules, or storage internals.
+### Notification responsibilities
+
+A notification delivery action makes **one bounded attempt** to submit a notice to a configured destination and reports the outcome.
+
+- **Engine.** The engine decides which messages are eligible, groups them into notices, and schedules attempts. It records outcomes and owns retries, reminders, and recovery.
+- **Delivery action.** The action submits the notice within the allotted time, honors cancellation, and reports what it can establish. If it cannot determine whether submission succeeded, it must be able to report `uncertain`.
+- **Receiver.** The receiving integration decides how to interpret, store, deduplicate, replay, present, or act on the notice. It decides whether to start or interrupt an agent turn.
+
+Each action defines what counts as `submitted`. A receiver might commit a notice to a durable queue before responding. Another might publish it to a live stream. Submission alone proves neither durable receipt nor agent activity. No attempt outcome marks a message read.
+
+If a receiver commits a notice and its response is lost, a retry can repeat the effect. By default, the engine applies backoff and reevaluates eligible work after an uncertain outcome. A route configured to hold on uncertainty waits for explicit resolution. The integration determines what happened at the destination before releasing that hold.
+
+See [attempt outcomes](#83-attempt-outcomes) and [uncertain-outcome holds](#84-uncertain-outcome-holds) for the scheduling rules.
+
+### Durable binding
+
+Store one closed action description per route. Compare JSON by value, ignoring object key order and preserving array order. Command identity includes executable, arguments, directory, and environment (omission means an empty map). HTTP identity includes the stored URL, loopback option, and credential reference. Handler identity includes the registered name and optional input. Any change to the binding replaces it, including a change in kind. Secret rotation behind a stable reference can preserve the destination. A host redirecting a name to a different logical destination MUST also change the stored binding.
+
+Configuration and repair validate durable action data, including existing command executable and directory checks. They need no host registrations. Never persist closures or resolved credentials, evaluate route input as instructions, or load modules selected by a route or message. Handler input, destination URLs, and credential references are visible to trusted callers. Keep secrets out of them.
+
+### Command action
+
+A command action specifies an executable path, an argument array, and optional environment overrides. Invocation MUST avoid a shell by default. Its working directory is explicit. The engine writes one versioned JSON notice payload to stdin, closes stdin, and bounds execution and captured output. The consumer command translates this compact notice to its chosen recipient input path. It need not know message bodies, read state, retry schedules, or storage internals.
 
 An exit status of zero with no structured result records submitted. Valid structured output may instead report failure, uncertainty, or blockage. Other ordinary exits record temporary failure unless valid structured output reports a busy refusal, uncertainty, or blockage. Nonzero exit cannot be upgraded to submitted by output. Failed execution due to missing executable, invalid action configuration, or permission denial is blocked. Timeout or signal termination after invocation is uncertain. An unavailable recipient is ordinarily retryable. Malformed/truncated output falls back to exit/process evidence and adds a diagnostic. No result proves model receipt. The interface appendix defines the exact precedence.
 
-The action MAY emit one structured result containing `outcome`, `code`, and a bounded diagnostic. Empty output is valid. Structured output can narrow evidence but cannot mark a message read or terminate eligible pending work. The engine MUST NOT require a callback from the model. In-process callbacks, if shipped, accept the same notice data and deadline/cancellation context and produce equivalent observations.
+The command MAY emit one structured result containing `version:1` and `outcome`, with optional bounded `code` and `message` fields. Empty output is valid. Structured output can narrow evidence but cannot mark a message read or terminate eligible pending work. The engine MUST NOT require a callback from the model.
 
 No blind shell interpolation of notice text, IDs, or message content is permitted. An operator who deliberately chooses a shell executable owns that configuration, but the engine still supplies notice data through stdin. The action MUST perform one bounded submission attempt and MUST NOT run its own unbounded retry loop. The engine is the shared retry authority.
 
 At timeout, request termination/cancellation and record uncertain. Terminating a child process does not guarantee its descendants, remote calls, or queued terminal input have stopped. No exactly-once external presentation guarantee is made. A live terminal's existence is insufficient evidence that the intended agent owns its current input stream. A consumer integration must document its endpoint binding and limitations before claiming safe activation or interruption.
+
+### Registered handler
+
+The host binds trusted functions when starting or stepping the engine. Call the selected function once with a compact notice, a separate snapshot of its route input, the remaining budget, and an abort signal. An explicit, valid, timely `submitted` result attests to the handler's documented handoff. A throw, rejected promise, invalid result, or cancellation after invocation leaves the result uncertain. A handler MUST honor cancellation and keep the engine's event loop free. Use a worker, command, or service for blocking work.
+
+Maintain a deadline timer even if a handler never settles. Recheck the monotonic budget immediately before invocation and on return. If invocation has begun and the handler overruns it, record `uncertain` with `ACTION_TIMEOUT` even for a late success. Ignore later completion. Cancellation is cooperative. An ignored abort can leave work running concurrently with a retry. Synchronous code can starve unrelated work and lease renewal. A former owner MUST NOT settle after lease loss. The next owner recovers the abandoned attempt as `uncertain` with `OWNER_ABANDONED` under the original policy and binding fences.
+
+### Outbound HTTP
+
+Send one JSON POST over a fresh connection, with no redirects or automatic retries. One remaining budget covers credential lookup, connection, TLS authentication, transmission, and the complete response. Fresh connections avoid the race with a peer closing an idle pooled socket. Effects can still occur before a response is lost. Authenticate remote endpoints with verified HTTPS. Only an explicit development option permits literal loopback HTTP. The [interface](interface.md#42-notice-payload) defines the wire limits.
+
+Only a timely HTTP 200 with a complete, valid acknowledgment matching this notice can report `submitted` or another receiver outcome. A receiver promising durable acceptance must commit before acknowledging. Correlation alone cannot authenticate a receiver. An unusable binding, invalid credential, or failed certificate check requires repair. A transient failure known to precede sending, including connection refusal, gets `temporaryFailure`. After possible transmission, any missing or invalid acknowledgment, including a bare 2xx or ambiguous 5xx, gets `uncertain`. Retain only local diagnostics. Never persist receiver text or credential material.
+
+### Inspection outside the CLI
+
+HTTP and handler notices use the instance, inbox, and notice IDs as the inspection cue. They omit local paths, member lists, and message bodies. The integration supplies authentication, inbox authorization, and any remote means of listing covered items and fetching bodies. Identifiers grant no access. Expired coverage yields `NOTICE_UNAVAILABLE`. Never substitute a current unread scan, which can include quiet messages and exclude previously covered ones. The peer message transport adds no remote read API.
 
 ## 10. Persistence, concurrency, and recovery invariants
 
@@ -360,7 +400,7 @@ A conforming persistence adapter MUST provide these semantics, regardless of its
 
 The first implementation may choose one instance-wide engine owner instead of distributed route leases. It MUST still handle stale ownership safely and expose conflicts. A replacement must not treat mere heartbeat absence as proof that the old process cannot later return. Fencing protects stored state. The external command may lack fencing, so the documented duplicate boundary remains.
 
-Persistence alone does not remove concurrency races. The implementation must demonstrate transactions, conditional updates, uniqueness, or equivalent isolation covering each invariant. External command execution is outside that atomic boundary. Failures of result persistence after invocation remain uncertain until recovered, even if the action reported success to the failed process.
+Persistence alone does not remove concurrency races. The implementation must demonstrate transactions, conditional updates, uniqueness, or equivalent isolation covering each invariant. External action execution is outside that atomic boundary. Failures of result persistence after invocation remain uncertain until recovered, even if the action reported success to the failed process.
 
 Successful reads are consistent at an operation's observation point. Lists use the live filtered pagination contract. A body retrieved before concurrent deletion may still be delivered to the caller afterward. No mutation retracts data already returned or an action already admitted.
 
@@ -374,7 +414,7 @@ CLI selection precedence is explicit flag, environment variable, explicitly sele
 
 The instance selector and default inbox selector are independent. Use `--instance`, `AGENT_INBOX_INSTANCE`, and client configuration `instanceManifestFilePath` for the instance. Use `--inbox`, `AGENT_INBOX_INBOX`, and `defaultInboxId` for operations that need a default inbox. An explicitly supplied invalid selector never falls back to a lower-precedence value.
 
-For both convenience flags and complete JSON input, omitted sender resolves from the selected default inbox. An explicit sender overrides it. Null and `--no-sender` are invalid. Core calls use only explicit input or explicit context.defaultInboxId, without reading the environment. Recipient selection is always explicit. Commands and results disclose effective instance and inbox. Consumers creating agents must deliberately set each agent's default inbox. The core does not spawn processes or infer whether a child should inherit its parent's inbox.
+For both convenience flags and complete JSON input, omitted sender resolves from the selected default inbox. An explicit sender overrides it. Null and `--no-sender` are invalid. Core calls use only explicit input or explicit context.defaultInboxId, without reading the environment. Recipient selection is always explicit. Commands and results disclose effective instance and inbox. Consumers creating agents must deliberately set each agent's default inbox. The core does not launch recipient agents itself or infer whether an agent should inherit its parent's inbox.
 
 ### 11.2 Durable settings
 
@@ -388,7 +428,7 @@ Changing route action configuration increments its revision. Late outcomes from 
 
 Provide foreground `engine run`, status, and one bounded `engine step` operation for deterministic processing and embedding. Step performs reconciliation and admits at most its stated attempt budget, subject to ordinary ownership and deadlines. Its default call budget is 60 seconds, separately from the 30-second default for ordinary calls and individual actions. Do not admit a step action unless its full configured deadline plus one second for result handling fits in the remaining call budget. Return a budget-stopped result with work still due if it does not fit. Step does not wait for future due times or cooldowns: it reports waiting and the next known evaluation time, then releases ownership cleanly. Repeated separate step processes must therefore make progress once durable deadlines pass rather than continually resetting a recovery floor. Results distinguish settled attempts from attempts left recoverably uncertain. Run is exempt from bounded client call deadlines. Neither run nor step creates inboxes, enables routes, or launches recipient agents by itself.
 
-Run and step take a public inspection-executable option, resolved automatically to the running CLI installation for CLI callers and supplied explicitly by programmatic callers. Their instance context supplies the verified manifest path. This defines how compact notices contain a usable retrieval cue without a hidden harness hook. Missing or invalid inspection configuration fails engine startup rather than pretending that a useful notice can be delivered.
+Run and step accept an optional absolute inspection executable. The CLI defaults to its own installed path. Programmatic callers supply it for command routes. The verified context supplies the manifest path. An absent or inaccessible executable gates only command routes, including ones enabled later. The CLI runs commands and HTTP actions. An instance needing registered handlers must give ownership to an embedding host.
 
 Stopping the engine ends its execution, not notification eligibility. Graceful stop stops new admissions, allows bounded active invocations to settle, and leaves unsettled attempts recoverably uncertain. Forced termination has the same recovery contract. Service installation, automatic boot startup, and an operating-system process-control API are not required. A consumer can supervise the foreground command with its chosen environment.
 

@@ -14,6 +14,10 @@ export function getNotificationStatus(state, input, now = Date.now()) {
   const engineObservation = getEngineStatus(state, now);
   const gateReasons = new Set(routeEvaluation.gateReasons);
 
+  const skippedRoute = engineObservation.status === "running"
+    ? engineObservation.skippedRoutes.find((entry) => entry.inboxId === input.inboxId) : null;
+
+  if (skippedRoute) gateReasons.add(skippedRoute.reason);
   if (engineObservation.status !== "running") gateReasons.add("engineUnavailable");
 
   const publicRoute = route ? getPublicRoute(state, route, evaluatedAt) : null;
@@ -29,7 +33,7 @@ export function getNotificationStatus(state, input, now = Date.now()) {
     counts: routeEvaluation.counts,
     countsComplete: true,
     gateReasons: [...gateReasons],
-    nextEvaluationAt: routeEvaluation.nextEvaluationAt,
+    nextEvaluationAt: skippedRoute ? null : routeEvaluation.nextEvaluationAt,
     retryNotBefore: route?.progress.retryNotBefore ?? null,
     activeAttempt: route?.progress.activeAttemptId
       ? getPublicAttempt(state.attempts[route.progress.activeAttemptId])
@@ -41,6 +45,7 @@ export function getNotificationStatus(state, input, now = Date.now()) {
 
       messageStatus.gateReasons.push(...routeEvaluation.routeGateReasons);
 
+      if (skippedRoute) messageStatus.gateReasons.push(skippedRoute.reason);
       if (engineObservation.status !== "running") messageStatus.gateReasons.push("engineUnavailable");
 
       return messageStatus;
@@ -67,7 +72,8 @@ export function getEngineStatus(state, now = Date.now()) {
     activeAttemptCount: Object.values(state.attempts).filter((attempt) => attempt.outcome === null).length,
     outgoingActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + (record.recipients ?? []).filter((recipient) => recipient.attemptId).length, 0),
     blockedRouteCount: Object.values(state.routes).filter((route) => route.blocked !== null).length,
-    inspectionExecutableFilePath: engine.inspectionExecutableFilePath,
+    inspectionExecutableFilePath: engine.inspectionExecutableFilePath ?? null,
+    skippedRoutes: (engine.skippedRoutes ?? []).filter((entry) => state.routes[entry.inboxId]?.revision === entry.routeRevision),
     heartbeatStaleAfterMs: 10000,
     clockAnomalyCount: engine.clockAnomalyCount ?? 0,
     lastClockAnomalyAt: engine.lastClockAnomalyAt ?? null,

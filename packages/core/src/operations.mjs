@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 
-import { validateCommandAction } from "./delivery.mjs";
+import { validateDeliveryAction } from "./delivery.mjs";
 import { InboxError } from "./errors.mjs";
 import { canonicalize } from "./json.mjs";
 import { getBody, getMessageKey, getOutgoingMetadata, getSendResult, recordOutgoingMessage } from "./outbox.mjs";
@@ -521,7 +521,7 @@ function configureRoute(state, input, context) {
 
   checkRevision(routeExisting?.revision ?? "0", input.expectedRevision, "route", input.inboxId);
 
-  validateCommandAction(input.action);
+  validateDeliveryAction(input.action);
 
   const scheduleOverrides = structuredClone(input.scheduleOverrides ?? {});
   const includeEffectId = input.includeEffectId ?? false;
@@ -531,7 +531,7 @@ function configureRoute(state, input, context) {
 
   const action = structuredClone(input.action);
 
-  action.environment ??= {};
+  if (action.kind === "command") action.environment ??= {};
 
   const changedFields = {};
   const actionChanged = !routeExisting || canonicalize(routeExisting.action) !== canonicalize(action);
@@ -570,7 +570,7 @@ function configureRoute(state, input, context) {
   };
 
   if (changed) {
-    // Rebinding invalidates the pending claim even if a later edit restores the old command.
+    // Rebinding invalidates the pending claim even if a later edit restores the old action.
     if (actionChanged) route.holdCandidateAttemptId = null;
     if (actionChanged || !includeEffectId) delete route.effectSource;
 
@@ -613,7 +613,7 @@ function retryNotifications(state, input, context) {
 
   checkRevision(route.revision, input.expectedRevision, "route", input.inboxId);
 
-  validateCommandAction(route.action);
+  validateDeliveryAction(route.action);
 
   const changed = route.blocked !== null;
 
@@ -874,6 +874,8 @@ function getPublicInbox(inbox) {
 }
 
 function redactAction(action) {
+  if (action.kind !== "command") return structuredClone(action);
+
   return {
     ...structuredClone(action),
     environment: Object.fromEntries(Object.keys(action.environment ?? {}).map((name) => [name, "[REDACTED]"])),
