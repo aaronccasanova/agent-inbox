@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as sqlite from "node:sqlite";
 import * as test from "node:test";
 import * as timers from "node:timers/promises";
 
@@ -20,7 +21,7 @@ test.test("Idle reconciliation renews the lease without rebuilding settled histo
   requireSuccess(await core.setPlacement(fixture.context, { ...selection, requestId: "archive", placement: "archived" }));
 
   await observeEngine(testContext, fixture, async (engine) => {
-    const startupSnapshots = engine.fullSnapshots;
+    const startupSnapshots = engine.workSnapshots;
     const initialHeartbeat = engine.handle.started.lastHeartbeatAt;
 
     for (let sweep = 0; sweep < 3; sweep += 1) {
@@ -35,7 +36,46 @@ test.test("Idle reconciliation renews the lease without rebuilding settled histo
       assert.ok(status.lastHeartbeatAt > initialHeartbeat);
     }
 
-    assert.equal(engine.fullSnapshots - startupSnapshots, 0, "An unchanged sweep rebuilt retained history");
+    assert.equal(engine.workSnapshots, startupSnapshots, "An unchanged sweep reloaded keyed records");
+  });
+});
+
+test.test("An active notification refreshes changed keys without rescanning archived messages or body sizes", async (testContext) => {
+  const fixture = await createIdleFixture(testContext);
+  const selection = { inboxId, messageIds: [message.messageId] };
+
+  requireSuccess(await core.sendMessage(fixture.context, message));
+  requireSuccess(await core.setReadState(fixture.context, { ...selection, requestId: "read", readState: "read" }));
+  requireSuccess(await core.setPlacement(fixture.context, { ...selection, requestId: "archive", placement: "archived" }));
+
+  await observeEngine(testContext, fixture, async (engine) => {
+    const startupSnapshots = engine.fullSnapshots;
+
+    requireSuccess(await core.sendMessage(fixture.context, { ...message, messageId: "active" }));
+
+    const prepare = testContext.mock.method(sqlite.DatabaseSync.prototype, "prepare");
+
+    await engine.advanceToWake(5000);
+    await engine.advanceToWake(5000);
+    prepare.mock.restore();
+
+    const queries = prepare.mock.calls.map((call) => call.arguments[0]);
+
+    assert.equal(engine.notices.length, 1);
+    assert.equal(engine.notices[0].eligibleCount, 1);
+    assert.equal(engine.fullSnapshots, startupSnapshots);
+    assert.ok(queries.some((query) => query.includes("record_change_events") && query.includes("JOIN main.records")));
+    assert.ok(!queries.some((query) => /FROM (?:main\.)?(?:records|bodies)\s*$/i.test(query)), "Engine rescanned retained rows");
+
+    engine.store.read((state) => {
+      const retained = state.messages[inboxId].retained;
+
+      assert.equal(retained.metadata.placement, "archived");
+      assert.equal(retained.metadata.readState, "read");
+      assert.equal(state.loadBody(retained.bodyRef), message.body);
+      assert.equal(state.sends.retained.recipients[0].status, "accepted");
+      assert.equal(Object.values(state.attempts)[0].outcome, "submitted");
+    });
   });
 });
 
@@ -72,6 +112,25 @@ for (const scenario of [
   });
 }
 
+test.test("R02 A write overlapping idle reconciliation is picked up before the next sleep even without a hint", async (testContext) => {
+  const fixture = await createIdleFixture(testContext);
+  let inject = false;
+  let send;
+
+  await observeEngine(testContext, fixture, async (engine) => {
+    inject = true;
+    await engine.advanceToWake(5000);
+
+    requireSuccess(await send);
+    assert.equal(engine.notices.length, 1);
+    assert.equal(engine.notices[0].createdAt, new Date().toISOString());
+  }, {
+    afterSettingsRead() {
+      if (inject) send ??= core.sendMessage(fixture.context, message);
+    },
+  });
+});
+
 test.test("R02 A postponed notification wakes between unchanged sweeps without a signal", async (testContext) => {
   const fixture = await createIdleFixture(testContext);
   const until = new Date(Date.now() + 12500).toISOString();
@@ -82,13 +141,13 @@ test.test("R02 A postponed notification wakes between unchanged sweeps without a
   }));
 
   await observeEngine(testContext, fixture, async (engine) => {
-    const startupSnapshots = engine.fullSnapshots;
+    const startupSnapshots = engine.workSnapshots;
 
     await engine.advanceToWake(5000);
     await engine.advanceToWake(5000);
 
     assert.equal(engine.notices.length, 0);
-    assert.equal(engine.fullSnapshots, startupSnapshots);
+    assert.equal(engine.workSnapshots, startupSnapshots);
 
     await engine.advanceToWake(2500);
 
@@ -109,13 +168,13 @@ test.test("An unconfigured outgoing destination is checked again at its deadline
   }));
 
   await observeEngine(testContext, fixture, async (engine) => {
-    const startupSnapshots = engine.fullSnapshots;
+    const startupSnapshots = engine.workSnapshots;
     const firstCheckAt = new Date(Date.now() + 12500).toISOString();
 
     await engine.advanceToWake(5000);
     await engine.advanceToWake(5000);
 
-    assert.equal(engine.fullSnapshots, startupSnapshots);
+    assert.equal(engine.workSnapshots, startupSnapshots);
     assert.equal(await getNextAttemptAt(), firstCheckAt);
 
     await engine.advanceToWake(2500);
@@ -162,7 +221,7 @@ test.test("A history limit changed after pruning still applies on the next sweep
     assert.equal(after.items.length, 1);
     assert.equal(after.historyTruncated, true);
   }, {
-    beforeFullRead() {
+    beforeWorkRead() {
       settingsChange ??= core.setInstanceSettings(fixture.context, {
         requestId: "limit", settings: { engine: { attemptHistoryCount: 1 } },
       });
@@ -206,13 +265,15 @@ async function createIdleFixture(testContext, action = { kind: "handler", name: 
   return fixture;
 }
 
-async function observeEngine(testContext, fixture, check, { input = {}, supportsChangeTracking = true, beforeFullRead } = {}) {
+async function observeEngine(testContext, fixture, check, { input = {}, supportsChangeTracking = true, beforeWorkRead, afterSettingsRead } = {}) {
   const scheduleTimeout = testContext.mock.method(globalThis, "setTimeout");
   const store = core.openStore(fixture.context);
   let fullSnapshots = 0;
+  let workSnapshots = 0;
 
   function countSnapshots(callback) {
     return (state, ...parameters) => {
+      if (Object.hasOwn(state, "messages")) workSnapshots += 1;
       if (Object.hasOwn(state, "bodySizes")) fullSnapshots += 1;
 
       if (!supportsChangeTracking) return callback(state);
@@ -225,9 +286,13 @@ async function observeEngine(testContext, fixture, check, { input = {}, supports
     ...store,
     changeSignalFilePath: null,
     read(callback, options) {
-      if (!options.metadataOnly) beforeFullRead?.();
+      if (!options.metadataOnly) beforeWorkRead?.();
 
-      return store.read(countSnapshots(callback), options);
+      const result = store.read(countSnapshots(callback), options);
+
+      if (options.metadataOnly && options.trackChanges) afterSettingsRead?.();
+
+      return result;
     },
     transact(callback, options) {
       return store.transact(countSnapshots(callback), options);
@@ -253,6 +318,7 @@ async function observeEngine(testContext, fixture, check, { input = {}, supports
       notices,
       store,
       get fullSnapshots() { return fullSnapshots; },
+      get workSnapshots() { return workSnapshots; },
       async advanceToWake(milliseconds) {
         scheduleTimeout.mock.resetCalls();
         testContext.mock.timers.tick(milliseconds);

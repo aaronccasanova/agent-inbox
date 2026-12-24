@@ -111,6 +111,7 @@ export async function runEngine(store, input, options = {}) {
     throw buildEngineFailure(runtime, error, "acquisition");
   }
 
+  runtime.workOptions = { engineWork: true };
   const completion = executeEngineLoop(runtime);
 
   return {
@@ -450,6 +451,14 @@ async function executeEngineLoop(runtime) {
         else reconciledSettingsRevision = await reconcileEngine(runtime);
 
         lastReconciliationMonotonic = runtime.monotonic();
+
+        // A writer can commit between the settings read and the idle timestamp
+        // update. Check again before sleeping through another interval.
+        if (idle) {
+          const version = await runtime.store.read((_state, workVersion) => workVersion, { metadataOnly: true, trackChanges: true });
+
+          if (version !== snapshot.workVersion) continue;
+        }
       }
 
       const parallelAttempts = settings.engine.parallelAttempts;
@@ -477,7 +486,7 @@ async function executeEngineLoop(runtime) {
 
         evaluation = await runtime.store.read((state, workVersion) => (
           getInstanceEvaluation(state, runtime.now(), runtime, workVersion)
-        ), { trackChanges: true });
+        ), { ...runtime.workOptions, trackChanges: true });
       }
 
       if (runtime.failure) throw runtime.failure;
@@ -488,7 +497,7 @@ async function executeEngineLoop(runtime) {
         await runtime.store.transact((state) => {
           requireOwnership(state, runtime, "notificationCapabilities");
           state.engine.skippedRoutes = getSkippedRoutes(runtime, state);
-        });
+        }, runtime.workOptions);
 
         if (runtime.stopping) break;
       }
@@ -566,7 +575,7 @@ async function reconcileEngine(runtime, { metadataOnly = false } = {}) {
     if (!metadataOnly) pruneAttempts(state);
 
     return state.instance.revision;
-  }, { metadataOnly, engineMaintenance: metadataOnly });
+  }, { ...runtime.workOptions, metadataOnly, engineMaintenance: metadataOnly });
 }
 
 async function admitAttempt(runtime, remainingBudgetMs) {
@@ -589,7 +598,7 @@ async function admitAttempt(runtime, remainingBudgetMs) {
     }
 
     return candidates;
-  });
+  }, runtime.workOptions);
 
   let budgetStopped = false;
 
@@ -697,7 +706,7 @@ async function admitAttempt(runtime, remainingBudgetMs) {
         outputBytesMax: state.instance.settings.engine.outputBytesMax,
         noticeTooLarge,
       };
-    });
+    }, runtime.workOptions);
 
     if (!admittedAttempt) continue;
 
@@ -786,7 +795,7 @@ async function invokeAttempt(runtime, admittedAttempt, controller) {
       recoveryBlocked: Boolean(state.instance.recoveryBlocked),
       current: Boolean(attempt && route?.enabled && route.revision === attempt.routeRevision && route.progress.activeAttemptId === attempt.attemptId),
     };
-  });
+  }, runtime.workOptions);
 
   if (disposition.recoveryBlocked) {
     return {
@@ -913,7 +922,7 @@ async function settleAttempt(runtime, admittedAttempt, observation) {
 
     applyAttemptOutcome(state, attempt, runtime, now);
     pruneAttempts(state);
-  });
+  }, runtime.workOptions);
 
   runtime.attemptsSettled += 1;
   runtime.options.fault?.("afterResultCommit", admittedAttempt);

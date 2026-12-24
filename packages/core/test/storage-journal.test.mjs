@@ -299,6 +299,74 @@ test.test("Missing clock and sequence overflow reject writes without partially c
   }
 });
 
+test.test("Engine snapshots refresh both sides of notification eligibility and keep the settled outgoing cursor", async (testContext) => {
+  const fixture = await createJournalFixture(testContext);
+  const options = { engineWork: true, maxSnapshotAttempts: 1 };
+  const original = fixture.store.read((state) => state, options);
+
+  assert.deepEqual(Object.keys(original.sends), []);
+  assert.equal(original.messages.receiver.original.metadata.readState, "unread");
+
+  fixture.otherStore.transact((state) => {
+    state.messages.receiver.original.metadata.readState = "read";
+    state.messages.transient["transient-message"].metadata.placement = "archived";
+    state.outgoingCursor = "original/test-instance/receiver";
+  });
+
+  fixture.store.transact((state) => {
+    assert.deepEqual(Object.keys(state.messages.receiver), []);
+    assert.deepEqual(Object.keys(state.messages.transient), []);
+    assert.deepEqual(Object.keys(state.sends), ["original"]);
+    assert.equal(state.sends.original.recipients[0].status, "accepted");
+    state.peers.constructor.marker = "observed";
+  }, options);
+
+  fixture.store.transact((state) => {
+    assert.equal(state.peers.constructor.marker, "observed");
+    assert.equal(state.messages.receiver.original.metadata.readState, "read");
+    state.messages.receiver.original.metadata.readState = "unread";
+    state.messages.transient["transient-message"].metadata.placement = "inbox";
+    state.outgoingCursor = null;
+  });
+
+  const current = fixture.store.read((state) => state, options);
+
+  assert.deepEqual(Object.keys(current.sends), []);
+  assert.deepEqual(Object.keys(current.messages.receiver), ["original"]);
+  assert.deepEqual(Object.keys(current.messages.transient), ["transient-message"]);
+  assert.equal(original.peers.constructor.marker, "initial");
+});
+
+test.test("Engine snapshots rebuild once after journal rollover and fall back when coverage disappears", async (testContext) => {
+  const fixture = await createJournalFixture(testContext);
+  const tracking = observePreparations(testContext);
+  const readWork = () => fixture.store.read((state) => state, { engineWork: true });
+
+  assert.equal(readWork().peers.constructor.marker, "initial");
+  fixture.otherStore.transact((state) => { state.messages.receiver.original.metadata.readState = "read"; });
+  writePeerChanges(fixture.database, 1025);
+
+  const rebuilt = readWork();
+
+  assert.equal(rebuilt.peers.constructor.marker, 1024);
+  assert.deepEqual(Object.keys(rebuilt.messages.receiver), []);
+  assert.equal(tracking.fullCaptures, 2);
+
+  fixture.otherStore.transact((state) => { state.messages.receiver.original.metadata.readState = "unread"; });
+  assert.deepEqual(Object.keys(readWork().messages.receiver), ["original"]);
+  assert.equal(tracking.fullCaptures, 2);
+  assert.equal(tracking.deltaReads, 1);
+
+  fixture.database.exec("DROP TRIGGER record_change_update");
+  writePeerChanges(fixture.database, 1);
+
+  const fallback = readWork();
+
+  assert.equal(fallback.peers.constructor.marker, 0);
+  assert.ok(fallback.bodySizes);
+  assert.equal(tracking.fullCaptures, 3);
+});
+
 async function createJournalFixture(testContext) {
   const fixture = await createFixture(testContext);
 

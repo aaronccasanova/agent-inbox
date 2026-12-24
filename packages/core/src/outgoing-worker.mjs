@@ -119,7 +119,7 @@ export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOw
     }
 
     return null;
-  });
+  }, runtime.workOptions);
 
   return { attempt, budgetStopped };
 }

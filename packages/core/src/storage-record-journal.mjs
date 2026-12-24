@@ -32,8 +32,8 @@ export function initializeRecordJournal(database) {
   for (const sql of recordJournalTriggerSql) database.exec(sql);
 }
 
-// Call only inside the preparation read transaction. The raw image never escapes that preparation.
-export function captureRecordRows(database, preparationRecords) {
+// Read the clock, change keys and raw bytes in the same SQLite snapshot.
+export function captureRecordRows(database, snapshot, includeRecord) {
   const schemaVersion = database.prepare('PRAGMA main.schema_version').get().schema_version;
   const schemaRows = database.prepare(recordJournalSchemaQuery).all(...recordJournalSchemaNames);
   const coverageValid = schemaRows.length === recordJournalDefinitions.length && schemaRows.every((row, index) => (
@@ -46,41 +46,54 @@ export function captureRecordRows(database, preparationRecords) {
     && /^(0|[1-9][0-9]*)$/.test(clock.lastSequence)
     && /^(0|[1-9][0-9]*)$/.test(clock.retainedAfter)
     && BigInt(clock.retainedAfter) <= BigInt(clock.lastSequence);
+  if (includeRecord && !clockValid) {
+    snapshot.rows = null;
+    return null;
+  }
+
   const highSequence = clockValid ? BigInt(clock.lastSequence) : null;
   let reason = null;
 
-  if (!preparationRecords.rows) reason = 'initial';
-  else if (preparationRecords.disabled || !coverageValid || !clockValid) reason = 'coverage';
+  if (!snapshot.rows) reason = 'initial';
+  else if (snapshot.disabled || !coverageValid || !clockValid) reason = 'coverage';
   // Recreated triggers cannot prove that intervening writes were logged.
-  else if (preparationRecords.schemaVersion !== schemaVersion) reason = 'schema';
-  else if (preparationRecords.sequence < BigInt(clock.retainedAfter) || preparationRecords.sequence > highSequence) reason = 'gap';
+  else if (snapshot.schemaVersion !== schemaVersion) reason = 'schema';
+  else if (snapshot.sequence < BigInt(clock.retainedAfter) || snapshot.sequence > highSequence) reason = 'gap';
   else {
-    const expectedCount = highSequence - preparationRecords.sequence;
-    const interval = database.prepare('SELECT CAST(count(*) AS TEXT) AS count, CAST(min(sequence) AS TEXT) AS first, CAST(max(sequence) AS TEXT) AS last FROM main.record_change_events WHERE sequence>? AND sequence<=?').get(preparationRecords.sequence, highSequence);
+    const expectedCount = highSequence - snapshot.sequence;
+    const interval = database.prepare('SELECT CAST(count(*) AS TEXT) AS count, CAST(min(sequence) AS TEXT) AS first, CAST(max(sequence) AS TEXT) AS last FROM main.record_change_events WHERE sequence>? AND sequence<=?').get(snapshot.sequence, highSequence);
 
     if (BigInt(interval.count) !== expectedCount || (expectedCount > 0n && (
-      BigInt(interval.first) !== preparationRecords.sequence + 1n || BigInt(interval.last) !== highSequence
+      BigInt(interval.first) !== snapshot.sequence + 1n || BigInt(interval.last) !== highSequence
     ))) reason = 'continuity';
   }
 
   if (reason) {
-    const rows = database.prepare('SELECT collection, record_key, content FROM main.records').all();
+    const statement = database.prepare('SELECT collection, record_key, content FROM main.records');
+    const rows = includeRecord ? statement.iterate() : statement.all();
+    const captured = new Map();
 
-    preparationRecords.rows = new Map(rows.map((row) => [`${row.collection}\0${row.record_key}`, row]));
-    preparationRecords.disabled = preparationRecords.disabled || reason !== 'initial' || !coverageValid || !clockValid;
-  } else {
-    const rows = database.prepare(recordJournalKeysQuery).all(preparationRecords.sequence, highSequence, preparationRecords.sequence, highSequence);
+    for (const row of rows) {
+      if (!includeRecord || includeRecord(row)) captured.set(`${row.collection}\0${row.record_key}`, row);
+    }
+
+    snapshot.rows = captured;
+    // Ordinary retries stay conservative after a gap. An engine can start a new
+    // interval at the clock captured with its complete rebuild.
+    snapshot.disabled = !includeRecord && (snapshot.disabled || reason !== 'initial' || !coverageValid || !clockValid);
+  } else if (!includeRecord || snapshot.sequence !== highSequence) {
+    const rows = database.prepare(recordJournalKeysQuery).all(snapshot.sequence, highSequence, snapshot.sequence, highSequence);
 
     for (const row of rows) {
       const key = `${row.collection}\0${row.record_key}`;
 
-      if (row.content === null) preparationRecords.rows.delete(key);
-      else preparationRecords.rows.set(key, row);
+      if (row.content === null || (includeRecord && !includeRecord(row))) snapshot.rows.delete(key);
+      else snapshot.rows.set(key, row);
     }
   }
 
-  preparationRecords.sequence = highSequence;
-  preparationRecords.schemaVersion = schemaVersion;
+  snapshot.sequence = highSequence;
+  snapshot.schemaVersion = schemaVersion;
 
-  return preparationRecords.rows.values();
+  return snapshot.rows.values();
 }
