@@ -81,6 +81,8 @@ export function createStore(input, options = {}) {
 
 function connectStore(context, manifest, initializing, options = {}) {
   let database;
+  let observedDataVersion;
+  let workVersion;
   const recordSnapshots = new WeakMap();
   const databaseFilePath = manifest.storage.options.databaseFilePath;
   try {
@@ -119,7 +121,11 @@ function connectStore(context, manifest, initializing, options = {}) {
           applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
           database.exec('BEGIN');
           try {
-            const result = callback(callOptions.metadataOnly ? readMetadata() : readState());
+            // Sample before reading state. An intervening commit can then only
+            // invalidate the observation early, never hide unobserved work.
+            const version = callOptions.trackChanges ? getWorkVersion() : undefined;
+            const state = callOptions.metadataOnly ? readMetadata() : readState();
+            const result = callOptions.trackChanges ? callback(state, version) : callback(state);
             if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage reads must be synchronous.');
             requireBudget(deadlineAtMonotonic);
             database.exec('COMMIT');
@@ -154,6 +160,9 @@ function connectStore(context, manifest, initializing, options = {}) {
           requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
           requireBudget(deadlineAtMonotonic);
+          // SQLite's data_version excludes this connection's own writes.
+          // Invalidate before COMMIT in case its outcome is uncertain.
+          if (!callOptions.metadataOnly || !callOptions.engineMaintenance) workVersion = undefined;
           commitStarted = true;
           database.exec('COMMIT');
           return result;
@@ -196,6 +205,17 @@ function connectStore(context, manifest, initializing, options = {}) {
   } catch (error) {
     database?.close();
     throw getStorageError(error, 'noEffect');
+  }
+
+  function getWorkVersion() {
+    const dataVersion = database.prepare('PRAGMA data_version').get().data_version;
+
+    if (!workVersion || observedDataVersion !== dataVersion) {
+      observedDataVersion = dataVersion;
+      workVersion = Symbol();
+    }
+
+    return workVersion;
   }
 
   function applyBudget(deadlineAtMonotonic, busyTimeoutMs) {

@@ -236,9 +236,8 @@ function getMissingCapability(runtime, route, inspectionAvailable) {
   return null;
 }
 
-function getSkippedRoutes(runtime, state) {
+function getSkippedRoutes(runtime, state, inspectionAvailable = canInspect(runtime.input.inspectionExecutableFilePath)) {
   const skippedRoutes = [];
-  const inspectionAvailable = canInspect(runtime.input.inspectionExecutableFilePath);
 
   for (const route of Object.values(state.routes)) {
     const reason = getMissingCapability(runtime, route, inspectionAvailable);
@@ -387,7 +386,7 @@ function renewOwnership(runtime) {
     state.engine.lastHeartbeatAt = new Date(now).toISOString();
     state.engine.leaseUntil = new Date(now + leaseDurationMs).toISOString();
     return { leaseUntil: now + leaseDurationMs, lastClockObservation: { wall: now, monotonic } };
-  }, { metadataOnly: true }, true).then((ownership) => {
+  }, { metadataOnly: true, engineMaintenance: true }, true).then((ownership) => {
     if (ownership) Object.assign(runtime, ownership);
   }).finally(() => { runtime.renewal = null; });
 
@@ -398,7 +397,10 @@ async function executeEngineLoop(runtime) {
   const heartbeatTimer = startHeartbeat(runtime);
   let watcher;
   let lastReconciliationMonotonic = -Infinity;
+  let reconciledSettingsRevision;
+  let evaluation;
   let eventTimer;
+  let eventPending = false;
 
   try {
     if (runtime.store.changeSignalFilePath) {
@@ -412,6 +414,7 @@ async function executeEngineLoop(runtime) {
 
           eventTimer = setTimeout(() => {
             eventTimer = null;
+            eventPending = true;
             runtime.wake?.();
           }, eventTargetMs);
         } catch (error) {
@@ -428,38 +431,54 @@ async function executeEngineLoop(runtime) {
     }
 
     while (!runtime.stopping) {
-      const settings = await runtime.store.read((state) => state.instance.settings, { metadataOnly: true });
+      eventPending = false;
+      const snapshot = await runtime.store.read((state, workVersion) => ({
+        settings: state.instance.settings, settingsRevision: state.instance.revision, workVersion,
+      }), { metadataOnly: true, trackChanges: true });
+
+      const settings = snapshot.settings;
       const reconcileIntervalMs = settings.schedule.reconcileIntervalMs;
       runtime.eventTargetMs = settings.schedule.eventTargetMs;
 
+      // Settings can change and change back between pruning and evaluation.
+      // A settlement in between may have retained more attempts.
+      const idle = reconciledSettingsRevision === snapshot.settingsRevision
+        && canReuseEvaluation(runtime, snapshot, evaluation);
+
       if (runtime.monotonic() - lastReconciliationMonotonic >= reconcileIntervalMs) {
-        await reconcileEngine(runtime);
+        if (idle) await reconcileEngine(runtime, { metadataOnly: true });
+        else reconciledSettingsRevision = await reconcileEngine(runtime);
+
         lastReconciliationMonotonic = runtime.monotonic();
       }
 
       const parallelAttempts = settings.engine.parallelAttempts;
       const outgoingParallelAttempts = settings.delivery?.parallelAttempts ?? 0;
 
-      for (let admissionCount = 0; admissionCount < outgoingParallelAttempts && !runtime.stopping && runtime.activeOutgoing.size < outgoingParallelAttempts; admissionCount += 1) {
-        const admission = await admitOutgoingAttempt(runtime, Infinity, requireOwnership);
+      if (!idle) {
+        for (let admissionCount = 0; admissionCount < outgoingParallelAttempts && !runtime.stopping && runtime.activeOutgoing.size < outgoingParallelAttempts; admissionCount += 1) {
+          const admission = await admitOutgoingAttempt(runtime, Infinity, requireOwnership);
 
-        if (!admission.attempt) break;
+          if (!admission.attempt) break;
 
-        startOutgoingAttempt(runtime, admission.attempt);
+          startOutgoingAttempt(runtime, admission.attempt);
+        }
+
+        for (let admissionCount = 0; admissionCount < parallelAttempts && !runtime.stopping && runtime.active.size < parallelAttempts; admissionCount += 1) {
+          const admission = await admitAttempt(runtime, Infinity);
+
+          if (!admission.attempt) break;
+
+          startAttempt(runtime, admission.attempt);
+        }
+
+        if (runtime.failure) throw runtime.failure;
+        if (runtime.stopping) break;
+
+        evaluation = await runtime.store.read((state, workVersion) => (
+          getInstanceEvaluation(state, runtime.now(), runtime, workVersion)
+        ), { trackChanges: true });
       }
-
-      for (let admissionCount = 0; admissionCount < parallelAttempts && !runtime.stopping && runtime.active.size < parallelAttempts; admissionCount += 1) {
-        const admission = await admitAttempt(runtime, Infinity);
-
-        if (!admission.attempt) break;
-
-        startAttempt(runtime, admission.attempt);
-      }
-
-      if (runtime.failure) throw runtime.failure;
-      if (runtime.stopping) break;
-
-      const evaluation = await runtime.store.read((state) => getInstanceEvaluation(state, runtime.now(), runtime));
 
       if (runtime.failure) throw runtime.failure;
       if (runtime.stopping) break;
@@ -473,6 +492,9 @@ async function executeEngineLoop(runtime) {
 
         if (runtime.stopping) break;
       }
+
+      // A signal can arrive while the loop is awaiting a storage operation.
+      if (eventPending) continue;
 
       const untilReconciliationMs = reconcileIntervalMs - (runtime.monotonic() - lastReconciliationMonotonic);
       const untilNotificationMs = runtime.active.size < parallelAttempts && evaluation.notificationEvaluationAt
@@ -524,13 +546,27 @@ async function executeEngineLoop(runtime) {
   }
 }
 
-async function reconcileEngine(runtime) {
-  await runtime.store.transact((state) => {
+function canReuseEvaluation(runtime, snapshot, evaluation) {
+  if (!snapshot.workVersion || evaluation?.workVersion !== snapshot.workVersion) return false;
+  if (runtime.active.size || runtime.activeOutgoing.size || evaluation.capabilitiesChanged) return false;
+
+  const now = runtime.now();
+
+  if (now < evaluation.evaluatedAt || (evaluation.nextEvaluationAt && now >= Date.parse(evaluation.nextEvaluationAt))) return false;
+
+  return evaluation.inspectionAvailable === canInspect(runtime.input.inspectionExecutableFilePath);
+}
+
+async function reconcileEngine(runtime, { metadataOnly = false } = {}) {
+  return runtime.store.transact((state) => {
     requireOwnership(state, runtime, "reconciliation");
     state.engine.lastReconciliationAt = new Date(runtime.now()).toISOString();
     state.engine.lastReconciliationOwnerEpoch = runtime.ownerEpoch;
-    pruneAttempts(state);
-  });
+
+    if (!metadataOnly) pruneAttempts(state);
+
+    return state.instance.revision;
+  }, { metadataOnly, engineMaintenance: metadataOnly });
 }
 
 async function admitAttempt(runtime, remainingBudgetMs) {
@@ -1006,11 +1042,12 @@ function getFairRoutes(state) {
   return [...later, ...earlier].map((inbox) => inbox.inboxId);
 }
 
-function getInstanceEvaluation(state, now, runtime) {
+function getInstanceEvaluation(state, now, runtime, workVersion) {
   let remainingDue = false;
   let nextEvaluationAt = null;
 
-  const skippedRoutes = getSkippedRoutes(runtime, state);
+  const inspectionAvailable = canInspect(runtime.input.inspectionExecutableFilePath);
+  const skippedRoutes = getSkippedRoutes(runtime, state, inspectionAvailable);
   const skippedInboxIds = new Set(skippedRoutes.map((route) => route.inboxId));
 
   for (const inbox of Object.values(state.inboxes)) {
@@ -1023,6 +1060,9 @@ function getInstanceEvaluation(state, now, runtime) {
     const monotonicDelayMs = admissionMonotonic ? Math.max(0, admissionMonotonic.notBefore - runtime.monotonic()) : 0;
     const routeEvaluationAt = evaluation.nextEvaluationAt
       ? new Date(Math.max(Date.parse(evaluation.nextEvaluationAt), now + monotonicDelayMs)).toISOString() : null;
+
+    // A monotonic pacing floor projected onto wall time can move after a clock adjustment.
+    if (routeEvaluationAt !== evaluation.nextEvaluationAt) workVersion = undefined;
 
     if (routeEvaluationAt && (!nextEvaluationAt || routeEvaluationAt < nextEvaluationAt)) {
       nextEvaluationAt = routeEvaluationAt;
@@ -1037,6 +1077,9 @@ function getInstanceEvaluation(state, now, runtime) {
   }
 
   return {
+    workVersion,
+    evaluatedAt: now,
+    inspectionAvailable,
     capabilitiesChanged: !util.isDeepStrictEqual(skippedRoutes, state.engine.skippedRoutes),
     remainingDue: remainingDue || outgoingEvaluation.remainingDue,
     nextEvaluationAt,
