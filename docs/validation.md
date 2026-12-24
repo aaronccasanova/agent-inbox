@@ -1,5 +1,46 @@
 # Validation report
 
+## Active notification cost
+
+On December 24, 2026, the build and all 447 tests passed at `c82abcdd2fd1c1d1141f515b88bc0d5810391757` on Node 22.23.2 using the [commands below](#idle-reconciliation). All 30 idle engine and storage journal tests also passed on Node 26.15.0. Neither run had any skips or cancellations.
+
+The [active notification benchmark](../scripts/measure-active-notifications.mjs) compares checkout roots in order. To measure one revision, omit both paths.
+
+```sh
+node scripts/measure-active-notifications.mjs 1500 /path/to/previous-checkout .
+```
+
+The benchmark starts both engines in fresh processes from the same seeded SQLite image with 1,500 archived, read messages. After a 2.5-second warmup, a separate process sends one message in each of four eight-second windows. The handler returns `submitted`. The benchmark checks that each attempt settled and covered exactly the new message. CPU time covers the foreground process, excluding startup, the sender, and shutdown.
+
+| Source | Engine CPU per window (ms) | Median (ms) | Full snapshots per window |
+| --- | --- | ---: | --- |
+| `49f561e` | 230.835, 219.054, 288.084, 247.542 | 239.2 | 8, 8, 11, 8 |
+| `c82abcd` | 37.076, 26.481, 33.735, 62.909 | 35.4 | 0, 0, 0, 0 |
+
+The paired run used an Apple M1 Max on macOS arm64, Node 26.15.0, and SQLite 3.54.1. The revised engine still made eight calls per window that needed keyed records. Full snapshots here include the body-size index. The [engine tests](../tests/engine-idle.test.mjs) also check the actual SQL for record and body-size scans after warmup. The [journal tests](../packages/core/test/storage-journal.test.mjs) cover rollover, missing triggers, changed eligibility, and a completed send at the rotation cursor. A [journal rebuild](storage.md#active-notifications) can still scan all records. These samples do not measure the cost of sending or a large unread backlog.
+
+With change hints disabled, a send committed after the settings read on an idle pass waited for another sweep on `49f561e`. The revised engine observes that write before returning to sleep. A commit after the last version check can still wait for reconciliation.
+
+## Idle reconciliation
+
+On December 24, 2026, the build and all 443 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No failures, skips, or cancellations. The implementation and tests are in `92759673ebece7e1eb61f664c26bcc1dc7550dd5`.
+
+```sh
+node scripts/build.mjs
+node --test --test-concurrency=4 packages/core/test/*.test.mjs packages/cli/test/*.test.mjs tests/*.test.mjs
+```
+
+The [idle tests](../tests/engine-idle.test.mjs) count full snapshots after startup. Three unchanged five-second sweeps loaded retained history 12 times on `44b62f0` and zero times on the revised engine. They also exercise missed signals, timer expiry, settings changes between pruning and evaluation, and recovery when the inspection executable becomes available.
+
+For [#19](https://github.com/aaronccasanova/agent-inbox/issues/19), a separate process seeded 1,500 archived, read local messages with completed sends and retained acceptance records. Both engines measured the same idle instance in fresh processes with no configured routes, listeners, or status polling. These two consecutive 20-second samples followed a 2.5-second warmup on an Apple M1 Max with Node 26.15.0 and SQLite 3.54.1. CPU is process time as a percentage of one core.
+
+| Source | CPU | Resident memory |
+| --- | --- | --- |
+| `44b62f0` | 1.898%, 2.334% | 165, 171 MiB |
+| `9275967` | 0.043%, 0.191% | 132, 82 MiB |
+
+The measurement excludes seeding and startup CPU. Resident memory still includes startup allocations and depends on garbage collection. These samples do not establish a memory bound or active delivery throughput. See [idle reconciliation](storage.md#idle-reconciliation).
+
 ## Revision 9 notification delivery
 
 On December 23, 2026, the build and all 435 tests passed on macOS arm64 with Node.js 22.23.2 and SQLite 3.51.3. No tests failed, skipped, or were canceled. The implementation and test sources are in `0f39725b75fa2d62911f6384b50e662105e716a1`. The [assertion map](acceptance-coverage.md#notification-delivery-actions) distinguishes the main suite from separate probes.

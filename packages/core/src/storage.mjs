@@ -81,7 +81,10 @@ export function createStore(input, options = {}) {
 
 function connectStore(context, manifest, initializing, options = {}) {
   let database;
+  let observedDataVersion;
+  let workVersion;
   const recordSnapshots = new WeakMap();
+  const engineRecords = {};
   const databaseFilePath = manifest.storage.options.databaseFilePath;
   try {
     database = new sqlite.DatabaseSync(databaseFilePath, { open: true, readOnly: options.readOnly ?? false, enableForeignKeyConstraints: true });
@@ -119,7 +122,11 @@ function connectStore(context, manifest, initializing, options = {}) {
           applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
           database.exec('BEGIN');
           try {
-            const result = callback(callOptions.metadataOnly ? readMetadata() : readState());
+            // Sample before reading state. An intervening commit can then only
+            // invalidate the observation early, never hide unobserved work.
+            const version = callOptions.trackChanges ? getWorkVersion() : undefined;
+            const state = callOptions.metadataOnly ? readMetadata() : readState(null, callOptions.engineWork);
+            const result = callOptions.trackChanges ? callback(state, version) : callback(state);
             if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage reads must be synchronous.');
             requireBudget(deadlineAtMonotonic);
             database.exec('COMMIT');
@@ -154,6 +161,9 @@ function connectStore(context, manifest, initializing, options = {}) {
           requireBudget(deadlineAtMonotonic);
           database.prepare('UPDATE state SET content = ? WHERE id = 1').run(stateContent);
           requireBudget(deadlineAtMonotonic);
+          // SQLite's data_version excludes this connection's own writes.
+          // Invalidate before COMMIT in case its outcome is uncertain.
+          if (!callOptions.metadataOnly || !callOptions.engineMaintenance) workVersion = undefined;
           commitStarted = true;
           database.exec('COMMIT');
           return result;
@@ -198,6 +208,17 @@ function connectStore(context, manifest, initializing, options = {}) {
     throw getStorageError(error, 'noEffect');
   }
 
+  function getWorkVersion() {
+    const dataVersion = database.prepare('PRAGMA data_version').get().data_version;
+
+    if (!workVersion || observedDataVersion !== dataVersion) {
+      observedDataVersion = dataVersion;
+      workVersion = Symbol();
+    }
+
+    return workVersion;
+  }
+
   function applyBudget(deadlineAtMonotonic, busyTimeoutMs) {
     requireBudget(deadlineAtMonotonic);
     const remainingMs = Number.isFinite(deadlineAtMonotonic) ? deadlineAtMonotonic - performanceHooks.performance.now() : context.deadlineMs ?? 30000;
@@ -222,7 +243,7 @@ function connectStore(context, manifest, initializing, options = {}) {
 
       database.exec('BEGIN');
 
-      const state = readState(preparationRecords);
+      const state = readState(preparationRecords, callOptions.engineWork);
 
       requireBudget(deadlineAtMonotonic);
       database.exec('COMMIT');
@@ -248,14 +269,28 @@ function connectStore(context, manifest, initializing, options = {}) {
     return JSON.parse(row.content);
   }
 
-  function readState(preparationRecords = null) {
+  function readState(preparationRecords, engineWork) {
     const state = readMetadata();
     const recordSnapshot = new Map();
 
     for (const collectionName of collectionNames) state[collectionName] = Object.create(null);
-    const rawRecords = preparationRecords ? captureRecordRows(database, preparationRecords) : database.prepare('SELECT collection, record_key, content FROM records').iterate();
+    const workRows = engineWork ? captureRecordRows(database, engineRecords, isEngineRecord) : null;
+    const rawRecords = workRows ?? (preparationRecords ? captureRecordRows(database, preparationRecords) : database.prepare('SELECT collection, record_key, content FROM records').iterate());
 
-    for (const record of rawRecords) {
+    for (const record of rawRecords) loadRecord(record);
+
+    // A completed send can still anchor the fair rotation of unresolved recipients.
+    if (workRows && state.outgoingCursor) {
+      const [messageId] = state.outgoingCursor.split('/');
+
+      if (!Object.hasOwn(state.sends, messageId)) {
+        const cursor = database.prepare("SELECT collection, record_key, content FROM records WHERE collection='sends' AND record_key=?").get(messageId);
+
+        if (cursor) loadRecord(cursor);
+      }
+    }
+
+    function loadRecord(record) {
       let records = state[record.collection];
       let recordKey = record.record_key;
 
@@ -288,11 +323,13 @@ function connectStore(context, manifest, initializing, options = {}) {
     }
     for (const inboxId of Object.keys(state.inboxes)) state.messages[inboxId] ??= Object.create(null);
     state.bodies = Object.create(null);
-    state.bodySizes = Object.create(null);
-    state.bodyBytesTotal = 0;
-    for (const bodyRow of database.prepare('SELECT body_ref, byte_count FROM bodies').iterate()) {
-      state.bodySizes[bodyRow.body_ref] = bodyRow.byte_count;
-      state.bodyBytesTotal += bodyRow.byte_count;
+    if (!workRows) {
+      state.bodySizes = Object.create(null);
+      state.bodyBytesTotal = 0;
+      for (const bodyRow of database.prepare('SELECT body_ref, byte_count FROM bodies').iterate()) {
+        state.bodySizes[bodyRow.body_ref] = bodyRow.byte_count;
+        state.bodyBytesTotal += bodyRow.byte_count;
+      }
     }
     recordSnapshots.set(state, recordSnapshot);
     Object.defineProperty(state, 'loadBody', {
@@ -457,6 +494,20 @@ function validateManifest(manifest) {
   if (manifest.storage?.driver !== 'sqlite') fail('STORAGE_UNSUPPORTED', 'This release supports the sqlite driver.');
   if (!manifest.storage.options || typeof manifest.storage.options.databaseFilePath !== 'string' || !path.isAbsolute(manifest.storage.options.databaseFilePath) || manifest.storage.options.databaseFilePath.includes('\0')) fail('CONFIG_INVALID', 'SQLite requires an absolute databaseFilePath.');
   if (Object.keys(manifest).some((key) => !['version', 'instanceId', 'storage'].includes(key)) || Object.keys(manifest.storage).some((key) => !['driver', 'options'].includes(key)) || Object.keys(manifest.storage.options).some((key) => key !== 'databaseFilePath')) fail('CONFIG_INVALID', 'Unknown manifest or storage option.');
+}
+
+function isEngineRecord(row) {
+  if (row.collection === 'messages') {
+    const item = JSON.parse(row.content);
+
+    return !item.deleted && item.metadata.readState === 'unread' && item.metadata.placement === 'inbox';
+  }
+
+  if (row.collection === 'sends') {
+    return JSON.parse(row.content).recipients?.some((recipient) => recipient.status === 'unresolved' || recipient.attemptId);
+  }
+
+  return row.collection === 'inboxes' || row.collection === 'routes' || row.collection === 'attempts' || row.collection === 'peers';
 }
 
 function validateState(state, manifest) {
