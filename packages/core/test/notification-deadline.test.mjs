@@ -12,7 +12,7 @@ import { openStore } from "../src/storage.mjs";
 const inspection = { inspectionExecutableFilePath: process.execPath };
 
 async function createFixture(testContext, actionDeadlineMs = 100) {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-notification-deadline-"));
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-notification-deadline-"));
   const markerFilePath = path.join(fixtureDirPath, "invoked");
   const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json") };
   let now = Date.parse("2030-01-01T00:00:00.000Z");
@@ -20,7 +20,7 @@ async function createFixture(testContext, actionDeadlineMs = 100) {
 
   const creation = await execute("createInstance", {
     instanceId: "deadline-test", manifestFilePath: context.instanceManifestFilePath,
-    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "inbox.sqlite") } },
+    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "mailbox.sqlite") } },
     settings: { schedule: { actionDeadlineMs } },
   });
   assert.equal(creation.ok, true, JSON.stringify(creation.error));
@@ -32,16 +32,16 @@ async function createFixture(testContext, actionDeadlineMs = 100) {
   });
 
   for (const [operation, input] of [
-    ["createInbox", { inboxId: "receiver" }],
+    ["createMailbox", { mailboxId: "receiver" }],
     ["configureRoute", {
-      requestId: "configure", inboxId: "receiver",
+      requestId: "configure", mailboxId: "receiver",
       action: {
         kind: "command", executableFilePath: process.execPath, workingDirPath: fixtureDirPath,
         arguments: ["-e", "require('node:fs').writeFileSync(process.argv[1], 'invoked')", markerFilePath],
       },
     }],
-    ["setRouteEnabled", { requestId: "enable", inboxId: "receiver", enabled: true }],
-    ["sendMessage", { messageId: "message", senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: "retained work" }],
+    ["setRouteEnabled", { requestId: "enable", mailboxId: "receiver", enabled: true }],
+    ["sendMessage", { messageId: "message", senderMailboxId: "receiver", recipientAddresses: [{ instanceId: "deadline-test", mailboxId: "receiver" }], body: "retained work" }],
   ]) {
     const result = await execute(operation, input, store, { clock: () => now });
     assert.equal(result.ok, true, JSON.stringify(result.error));

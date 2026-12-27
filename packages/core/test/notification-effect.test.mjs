@@ -24,14 +24,14 @@ for (const optIn of [false, true]) {
     await fixture.step();
 
     const notices = fixture.readNotices();
-    const history = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+    const history = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
     validateSchema(history, getSchema({ operation: "listNotificationAttempts" }).operations.listNotificationAttempts.result.properties.data);
     assert.equal(new Set(notices.map((notice) => notice.noticeId)).size, 4);
-    assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.includeEffectId, optIn);
+    assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.includeEffectId, optIn);
     assert.deepEqual(history.items.map((attempt) => attempt.attemptId), notices.map((notice) => notice.noticeId));
     assert.deepEqual(history.items.map((attempt) => attempt.outcome), ["uncertain", "submitted", "submitted", "submitted"]);
-    assert.equal((await fixture.call("listMessages", { inboxId: "receiver" })).items.length, 1);
+    assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver" })).items.length, 1);
     assert.equal(fixture.countEffects(), optIn ? 3 : 4);
 
     for (const [index, notice] of notices.entries()) {
@@ -55,7 +55,7 @@ test.test("An interrupted command retains its effect through takeover and histor
   });
 
   assert.equal(crashed.signal, "SIGKILL", crashed.stderr);
-  const status = await fixture.call("getNotificationStatus", { inboxId: "receiver" });
+  const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver" });
   assert.ok(status.activeAttempt.effectId);
   assert.equal(status.activeAttempt.effectId, fixture.readNotices()[0].effectId);
   fixture.advance(11000);
@@ -83,7 +83,7 @@ test.test("Changed coverage starts a new effect and a former batch cannot resume
   await fixture.send("B");
   fixture.advance(5000);
   await fixture.step({ deliver: () => ({ outcome: "uncertain" }) });
-  await fixture.call("setReadState", { requestId: "read-B", inboxId: "receiver", messageIds: ["B"], readState: "read" });
+  await fixture.call("setReadState", { requestId: "read-B", mailboxId: "receiver", messageIds: ["B"], readState: "read" });
   fixture.advance(15000);
   await fixture.step();
 
@@ -91,7 +91,7 @@ test.test("Changed coverage starts a new effect and a former batch cannot resume
   const memberships = [];
 
   for (const attempt of history) {
-    const page = await fixture.call("listMessages", { inboxId: "receiver", noticeId: attempt.attemptId });
+    const page = await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: attempt.attemptId });
     memberships.push(page.items.map((item) => item.messageId));
   }
 
@@ -106,7 +106,7 @@ for (const edit of ["pause", "timing", "replace", "replaceAndRestore", "optOutAn
     await fixture.step({ deliver: async () => {
       if (edit === "pause" || edit === "staleSuccess") {
         for (const enabled of [false, true]) {
-          await fixture.call("setRouteEnabled", { requestId: `enabled-${enabled}`, inboxId: "receiver", enabled });
+          await fixture.call("setRouteEnabled", { requestId: `enabled-${enabled}`, mailboxId: "receiver", enabled });
         }
       }
 
@@ -119,7 +119,7 @@ for (const edit of ["pause", "timing", "replace", "replaceAndRestore", "optOutAn
       if (edit === "rearm") await fixture.rearm();
       if (edit === "focus") {
         for (const enabled of [true, false]) {
-          await fixture.call("setFocus", { requestId: `focus-${enabled}`, inboxId: "receiver", enabled });
+          await fixture.call("setFocus", { requestId: `focus-${enabled}`, mailboxId: "receiver", enabled });
         }
       }
 
@@ -153,10 +153,10 @@ test.test("A hold still requires resolution and a canceled retry preserves the b
   await fixture.step();
   fixture.advance(3600000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
   await fixture.call("resolveNotificationHold", {
-    inboxId: "receiver", requestId: "resolve", expectedRevision: route.revision,
+    mailboxId: "receiver", requestId: "resolve", expectedRevision: route.revision,
     attemptId: route.uncertainHold.attemptId, routeRevision: route.uncertainHold.routeRevision,
   });
   await fixture.step({ deliver: () => ({ outcome: "canceledBeforeInvocation" }) });
@@ -178,7 +178,7 @@ test.test("Repairing a blocked retry keeps the key of an earlier uncertain effec
   await fixture.step({ deliver: () => ({ outcome: "blocked", code: "ACTION_BLOCKED" }) });
   fixture.advance(5000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  await fixture.call("retryNotifications", { requestId: "repaired", inboxId: "receiver" });
+  await fixture.call("retryNotifications", { requestId: "repaired", mailboxId: "receiver" });
   await fixture.step();
 
   const history = await fixture.history();
@@ -198,7 +198,7 @@ for (const boundary of ["interveningAdmission", "recoveryGeneration"]) {
     try {
       // Simulate a writer that did not maintain the pointer or a new recovery identity.
       store.transact((state) => {
-        if (boundary === "interveningAdmission") state.inboxes.receiver.attemptPosition = "2";
+        if (boundary === "interveningAdmission") state.mailboxes.receiver.attemptPosition = "2";
         else state.instance.recoveryGeneration = "replacement";
       });
     } finally {
@@ -211,14 +211,26 @@ for (const boundary of ["interveningAdmission", "recoveryGeneration"]) {
   });
 }
 
-test.test("Explicit false and omission preserve the original configure intent", async (testContext) => {
+test.test("Omitted and explicit route defaults replay the same receipt", async (testContext) => {
   const fixture = await createEffectFixture(testContext, {});
-  const input = { requestId: "configure", inboxId: "receiver", action: fixture.action, includeEffectId: false };
-  const replay = await execute("configureRoute", input, fixture.context);
+  const input = { requestId: "configure", mailboxId: "receiver", action: fixture.action };
+  const explicit = { ...input, includeEffectId: false, uncertainOutcomePolicy: "retry" };
+  const replay = await execute("configureRoute", explicit, fixture.context);
+  const { route } = await fixture.call("getRoute", { mailboxId: "receiver" });
 
+  assert.equal(replay.ok, true);
   assert.equal(replay.replayed, true);
-  assert.equal(Object.hasOwn(normalizeInput("configureRoute", input), "includeEffectId"), false);
-  assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.includeEffectId, false);
+  assert.deepEqual(normalizeInput("configureRoute", input), normalizeInput("configureRoute", explicit));
+  assert.equal(route.includeEffectId, false);
+  assert.equal(route.uncertainOutcomePolicy, "retry");
+  assert.equal(route.uncertainHold, null);
+
+  for (const override of [{ includeEffectId: true }, { uncertainOutcomePolicy: "hold" }]) {
+    const conflict = await execute("configureRoute", { ...input, ...override }, fixture.context);
+
+    assert.equal(conflict.error.code, "INTENT_CONFLICT");
+  }
+
   assert.equal((await execute("configureRoute", { ...input, includeEffectId: "yes" }, fixture.context)).error.code, "INVALID_INPUT");
 });
 
@@ -254,24 +266,24 @@ async function createEffectFixture(testContext, routeOptions, settings) {
       process.stdout.write(JSON.stringify({ version: 1, outcome: first ? "uncertain" : "submitted" }));
     `],
   };
-  const configure = (requestId, overrides) => call("configureRoute", { requestId, inboxId: "receiver", action, ...routeOptions, ...overrides });
-  const send = (messageId) => call("sendMessage", { messageId, senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: messageId });
+  const configure = (requestId, overrides) => call("configureRoute", { requestId, mailboxId: "receiver", action, ...routeOptions, ...overrides });
+  const send = (messageId) => call("sendMessage", { messageId, senderMailboxId: "receiver", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: messageId });
 
-  await call("createInbox", { inboxId: "receiver" });
+  await call("createMailbox", { mailboxId: "receiver" });
   await configure("configure");
-  await call("setRouteEnabled", { requestId: "enable", inboxId: "receiver", enabled: true });
+  await call("setRouteEnabled", { requestId: "enable", mailboxId: "receiver", enabled: true });
   await send("A");
 
   return {
     context: fixture.context, action, call, clock, configure, send,
     advance(milliseconds) { now += milliseconds; },
     step: (options) => call("stepEngine", inspection, options),
-    history: async () => (await call("listNotificationAttempts", { inboxId: "receiver" })).items,
+    history: async () => (await call("listNotificationAttempts", { mailboxId: "receiver" })).items,
     readNotices: () => fs.readFileSync(noticesFilePath, "utf8").trim().split("\n").map(JSON.parse),
     countEffects: () => fs.readdirSync(fixture.directoryPath).filter((fileName) => fileName.startsWith("effect-")).length,
     async rearm() {
       for (const readState of ["read", "unread"]) {
-        await call("setReadState", { requestId: `A-${readState}`, inboxId: "receiver", messageIds: ["A"], readState });
+        await call("setReadState", { requestId: `A-${readState}`, mailboxId: "receiver", messageIds: ["A"], readState });
       }
     },
   };

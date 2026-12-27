@@ -1,3 +1,5 @@
+import { fail } from './errors.mjs';
+
 const recordJournalClockSql = "CREATE TABLE record_change_clock (singleton INTEGER PRIMARY KEY CHECK(singleton=1), format_version INTEGER NOT NULL CHECK(format_version=1), last_sequence INTEGER NOT NULL CHECK(typeof(last_sequence)='integer' AND last_sequence>=0), retained_after INTEGER NOT NULL CHECK(typeof(retained_after)='integer' AND retained_after>=0 AND retained_after<=last_sequence))";
 const recordJournalEventsSql = "CREATE TABLE record_change_events (sequence INTEGER PRIMARY KEY CHECK(typeof(sequence)='integer' AND sequence>0), collection TEXT NOT NULL, record_key TEXT NOT NULL, previous_collection TEXT, previous_record_key TEXT)";
 const recordJournalTriggerNames = ['record_change_insert', 'record_change_update', 'record_change_delete'];
@@ -32,33 +34,36 @@ export function initializeRecordJournal(database) {
   for (const sql of recordJournalTriggerSql) database.exec(sql);
 }
 
-// Read the clock, change keys and raw bytes in the same SQLite snapshot.
-export function captureRecordRows(database, snapshot, includeRecord) {
-  const schemaVersion = database.prepare('PRAGMA main.schema_version').get().schema_version;
+export function validateRecordJournal(database) {
   const schemaRows = database.prepare(recordJournalSchemaQuery).all(...recordJournalSchemaNames);
-  const coverageValid = schemaRows.length === recordJournalDefinitions.length && schemaRows.every((row, index) => (
+  const valid = schemaRows.length === recordJournalDefinitions.length && schemaRows.every((row, index) => (
     row.name === recordJournalDefinitions[index].name && row.sql === recordJournalDefinitions[index].sql
   ));
 
-  // An absent or unfamiliar optional journal must not prepare queries against its tables.
-  const clock = coverageValid ? database.prepare('SELECT format_version AS formatVersion, CAST(last_sequence AS TEXT) AS lastSequence, CAST(retained_after AS TEXT) AS retainedAfter FROM main.record_change_clock WHERE singleton=1').get() : null;
-  const clockValid = clock?.formatVersion === 1
-    && /^(0|[1-9][0-9]*)$/.test(clock.lastSequence)
-    && /^(0|[1-9][0-9]*)$/.test(clock.retainedAfter)
-    && BigInt(clock.retainedAfter) <= BigInt(clock.lastSequence);
-  if (includeRecord && !clockValid) {
-    snapshot.rows = null;
-    return null;
+  if (!valid) fail('SCHEMA_UNSUPPORTED', 'The Agent Mail record change journal is missing or has an unexpected definition.');
+}
+
+export function readRecordJournalClock(database) {
+  const clock = database.prepare('SELECT format_version AS formatVersion, CAST(last_sequence AS TEXT) AS lastSequence, CAST(retained_after AS TEXT) AS retainedAfter FROM main.record_change_clock WHERE singleton=1').get();
+
+  if (clock?.formatVersion !== 1 || !/^(0|[1-9][0-9]*)$/.test(clock.lastSequence)
+    || !/^(0|[1-9][0-9]*)$/.test(clock.retainedAfter) || BigInt(clock.retainedAfter) > BigInt(clock.lastSequence)) {
+    fail('SCHEMA_UNSUPPORTED', 'The Agent Mail record change clock is missing or invalid.');
   }
 
-  const highSequence = clockValid ? BigInt(clock.lastSequence) : null;
+  return { lastSequence: BigInt(clock.lastSequence), retainedAfter: BigInt(clock.retainedAfter) };
+}
+
+// The clock, change keys, and raw bytes all belong to the same SQLite snapshot.
+export function captureRecordRows(database, snapshot, clock, schemaVersion, includeRecord) {
+  const highSequence = clock.lastSequence;
   let reason = null;
 
   if (!snapshot.rows) reason = 'initial';
-  else if (snapshot.disabled || !coverageValid || !clockValid) reason = 'coverage';
+  else if (snapshot.disabled) reason = 'coverage';
   // Recreated triggers cannot prove that intervening writes were logged.
   else if (snapshot.schemaVersion !== schemaVersion) reason = 'schema';
-  else if (snapshot.sequence < BigInt(clock.retainedAfter) || snapshot.sequence > highSequence) reason = 'gap';
+  else if (snapshot.sequence < clock.retainedAfter || snapshot.sequence > highSequence) reason = 'gap';
   else {
     const expectedCount = highSequence - snapshot.sequence;
     const interval = database.prepare('SELECT CAST(count(*) AS TEXT) AS count, CAST(min(sequence) AS TEXT) AS first, CAST(max(sequence) AS TEXT) AS last FROM main.record_change_events WHERE sequence>? AND sequence<=?').get(snapshot.sequence, highSequence);
@@ -80,7 +85,7 @@ export function captureRecordRows(database, snapshot, includeRecord) {
     snapshot.rows = captured;
     // Ordinary retries stay conservative after a gap. An engine can start a new
     // interval at the clock captured with its complete rebuild.
-    snapshot.disabled = !includeRecord && (snapshot.disabled || reason !== 'initial' || !coverageValid || !clockValid);
+    snapshot.disabled = !includeRecord && (snapshot.disabled || reason !== 'initial');
   } else if (!includeRecord || snapshot.sequence !== highSequence) {
     const rows = database.prepare(recordJournalKeysQuery).all(snapshot.sequence, highSequence, snapshot.sequence, highSequence);
 

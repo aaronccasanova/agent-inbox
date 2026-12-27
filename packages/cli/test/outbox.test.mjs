@@ -10,27 +10,26 @@ import * as core from "../../core/dist/index.mjs";
 
 const repositoryDirPath = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
 const executableFilePath = path.join(repositoryDirPath, "packages/cli/dist/index.mjs");
-const baseEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_INBOX_")));
+const baseEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_MAIL_")));
 
 await test.test("Durable CLI sends retain unresolved responsibility, query without dispatch, and preserve cancellation through pruning and replay", async (testContext) => {
   const fixture = await createFixture(testContext, "origin");
   const body = { text: "Unicode 雪\n$(literal)", values: [3, 1, 2] };
-  const sent = fixture.run(["message", "send", "--message-id", "remote", "--to", "destination/recipient", "--body-json", JSON.stringify(body)]);
+  const sent = fixture.run(["send", "--message-id", "remote", "--to", "destination/recipient", "--body-json", JSON.stringify(body)]);
 
   assert.equal(sent.status, 4, sent.stdout);
-  assert.equal(sent.result.data.outgoingRecorded, true);
   assert.equal(sent.result.data.overall, "unresolved");
   assert.equal(sent.result.data.dispatchState, "blocked");
   assert.equal(sent.result.version, 2);
 
   const retained = fixture.run(["outbox", "get", "--message-id", "remote"]);
-  const status = fixture.run(["message", "status", "--message-id", "remote"]);
+  const status = fixture.run(["send", "status", "--message-id", "remote"]);
   const list = fixture.run(["outbox", "list", "--destination", "destination/recipient", "--outcome", "unresolved", "--dispatch-state", "blocked"]);
 
   assert.equal(retained.status, 0, retained.stdout);
   assert.deepEqual(retained.result.data.body, body);
-  assert.deepEqual(retained.result.data.metadata.senderAddress, { instanceId: "origin", inboxId: "sender" });
-  assert.deepEqual(retained.result.data.metadata.recipientAddresses, [{ instanceId: "destination", inboxId: "recipient" }]);
+  assert.deepEqual(retained.result.data.metadata.senderAddress, { instanceId: "origin", mailboxId: "sender" });
+  assert.deepEqual(retained.result.data.metadata.recipientAddresses, [{ instanceId: "destination", mailboxId: "recipient" }]);
   assert.deepEqual(status.result.data.sendResult, sent.result.data);
   assert.deepEqual(list.result.data.items.map((item) => item.messageId), ["remote"]);
   assert.ok(list.result.data.items.every((item) => !Object.hasOwn(item, "body")));
@@ -40,13 +39,13 @@ await test.test("Durable CLI sends retain unresolved responsibility, query witho
   const wrongRevision = fixture.run(["outbox", "cancel", "--request-id", "cancel-wrong", "--message-id", "remote", "--expected-revision", "999"]);
 
   assert.equal(activePrune.status, 2, activePrune.stdout);
-  assert.equal(activePrune.result.error.code, "OUTGOING_ACTIVE");
+  assert.equal(activePrune.result.error.code, "OUTBOX_MESSAGE_ACTIVE");
   assert.equal(wrongRevision.status, 2, wrongRevision.stdout);
   assert.equal(wrongRevision.result.error.code, "REVISION_CONFLICT");
 
   const cancelled = fixture.run(["outbox", "cancel", "--request-id", "cancel", "--message-id", "remote", "--expected-revision", retained.result.data.metadata.revision]);
   const cancelledReplay = fixture.run(["outbox", "cancel", "--request-id", "cancel", "--message-id", "remote", "--expected-revision", retained.result.data.metadata.revision]);
-  const pruned = fixture.run(["outbox", "prune", "--input", "-"], { requestId: "prune", inboxId: "sender", messageId: "remote" });
+  const pruned = fixture.run(["outbox", "prune", "--input", "-"], { requestId: "prune", mailboxId: "sender", messageId: "remote" });
 
   assert.equal(cancelled.status, 0, cancelled.stdout);
   assert.equal(cancelledReplay.status, 0, cancelledReplay.stdout);
@@ -55,7 +54,7 @@ await test.test("Durable CLI sends retain unresolved responsibility, query witho
   assert.equal(pruned.status, 0, pruned.stdout);
 
   const afterPrune = fixture.run(["outbox", "get", "--message-id", "remote"]);
-  const replayedSend = fixture.run(["message", "send", "--input", "-"], { messageId: "remote", recipientAddresses: [{ instanceId: "destination", inboxId: "recipient" }], body });
+  const replayedSend = fixture.run(["send", "--input", "-"], { messageId: "remote", recipientAddresses: [{ instanceId: "destination", mailboxId: "recipient" }], body });
 
   assert.equal(afterPrune.result.data.contentAvailable, false);
   assert.equal(afterPrune.result.data.body, null);
@@ -77,12 +76,12 @@ await test.test("Durable CLI sends retain unresolved responsibility, query witho
 await test.test("Outbox traversal preserves empty filtered pages, caps, cursor continuation, and API parity", async (testContext) => {
   const fixture = await createFixture(testContext, "origin");
 
-  assert.equal(fixture.run(["message", "send", "--message-id", "local", "--to", "recipient", "--text", "local"]).status, 0);
-  assert.equal(fixture.run(["message", "send", "--message-id", "remote", "--to", "destination/recipient", "--text", "remote"]).status, 4);
+  assert.equal(fixture.run(["send", "--message-id", "local", "--to", "recipient", "--text", "local"]).status, 0);
+  assert.equal(fixture.run(["send", "--message-id", "remote", "--to", "destination/recipient", "--text", "remote"]).status, 4);
 
   const single = fixture.run(["outbox", "list", "--outcome", "unresolved", "--limit", "1"]);
   const allPages = fixture.run(["outbox", "list", "--outcome", "unresolved", "--limit", "1", "--pages", "all"]);
-  const capped = fixture.run(["outbox", "list", "--pages", "1", "--input", "-"], { inboxId: "sender", outcome: "unresolved", limit: 1 });
+  const capped = fixture.run(["outbox", "list", "--pages", "1", "--input", "-"], { mailboxId: "sender", outcome: "unresolved", limit: 1 });
 
   assert.equal(single.status, 0, single.stdout);
   assert.deepEqual(single.result.data.items, []);
@@ -94,7 +93,7 @@ await test.test("Outbox traversal preserves empty filtered pages, caps, cursor c
   assert.ok(capped.result.data.nextCursor);
 
   const resumed = fixture.run(["outbox", "list", "--pages=all", "--cursor", capped.result.data.nextCursor]);
-  const api = await core.execute("listOutgoingMessages", { inboxId: "sender", cursor: capped.result.data.nextCursor }, fixture.context);
+  const api = await core.execute("listOutboxMessages", { mailboxId: "sender", cursor: capped.result.data.nextCursor }, fixture.context);
 
   assert.equal(resumed.status, 0, resumed.stdout);
   assert.deepEqual(resumed.result.data.items, JSON.parse(JSON.stringify(api.data.items)));
@@ -117,18 +116,17 @@ await test.test("CLI peer configuration and foreground transport deliver qualifi
   assert.equal(sender.run(["peer", "get", "--peer-instance", "destination"]).result.data.peer.instanceId, "destination");
   assert.equal(configured.stdout.includes("bounded-test-credential-0123456789abcdef"), false);
 
-  const sent = sender.run(["message", "send", "--message-id", "qualified", "--to", "destination/recipient", "--reply-to", "origin/sender", "--in-reply-to", "earlier", "--in-reply-to-origin", "destination", "--text", "remote body"]);
+  const sent = sender.run(["send", "--message-id", "qualified", "--to", "destination/recipient", "--reply-to", "origin/sender", "--in-reply-to", "earlier", "--in-reply-to-origin", "destination", "--text", "remote body"]);
 
   assert.equal(sent.status, 4, sent.stdout);
-  assert.equal(sent.result.data.outgoingRecorded, true);
 
   const step = sender.run(["engine", "step"]);
 
   assert.equal(step.status, 0, step.stdout);
-  assert.equal(sender.run(["message", "status", "--message-id", "qualified"]).result.data.sendResult.overall, "accepted");
-  assert.equal(recipient.run(["message", "get", "--inbox", "recipient", "--message-id", "qualified"]).status, 2);
+  assert.equal(sender.run(["send", "status", "--message-id", "qualified"]).result.data.sendResult.overall, "accepted");
+  assert.equal(recipient.run(["inbox", "get", "--mailbox", "recipient", "--message-id", "qualified"]).status, 2);
 
-  const received = recipient.run(["message", "get", "--inbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified"]);
+  const received = recipient.run(["inbox", "get", "--mailbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified"]);
 
   assert.equal(received.status, 0, received.stdout);
   assert.equal(received.result.data.body, "remote body");
@@ -136,16 +134,16 @@ await test.test("CLI peer configuration and foreground transport deliver qualifi
   assert.equal(received.result.data.metadata.replyInstanceId, "origin");
   assert.equal(received.result.data.metadata.inReplyToOriginInstanceId, "destination");
 
-  const marked = recipient.run(["message", "mark-read", "--inbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified", "--request-id", "read-qualified"]);
-  const suppressed = recipient.run(["notification", "suppress", "--inbox", "recipient", "--scope", "messages", "--origin-instance", "origin", "--message-id", "qualified", "--request-id", "suppress-qualified"]);
-  const status = recipient.run(["notification", "status", "--inbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified"]);
+  const marked = recipient.run(["inbox", "mark-read", "--mailbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified", "--request-id", "read-qualified"]);
+  const muted = recipient.run(["notification", "mute", "--mailbox", "recipient", "--scope", "messages", "--origin-instance", "origin", "--message-id", "qualified", "--request-id", "mute-qualified"]);
+  const status = recipient.run(["notification", "status", "--mailbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified"]);
 
   assert.equal(marked.status, 0, marked.stdout);
-  assert.equal(suppressed.status, 0, suppressed.stdout);
+  assert.equal(muted.status, 0, muted.stdout);
   assert.equal(status.status, 0, status.stdout);
-  assert.equal(status.result.data.messages[0].configuredMode.mode, "suppressed");
-  assert.equal(recipient.run(["message", "list", "--inbox", "recipient", "--origin-instance", "origin", "--read-state", "read"]).result.data.items.length, 1);
-  assert.equal(recipient.run(["notification", "attempts", "--inbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified", "--pages", "all"]).status, 0);
+  assert.equal(status.result.data.messages[0].configuredMode.mode, "muted");
+  assert.equal(recipient.run(["inbox", "list", "--mailbox", "recipient", "--origin-instance", "origin", "--read-state", "read"]).result.data.items.length, 1);
+  assert.equal(recipient.run(["notification", "attempts", "--mailbox", "recipient", "--origin-instance", "origin", "--message-id", "qualified", "--pages", "all"]).status, 0);
   assert.equal(recipient.run(["transport", "serve", "--deadline-ms", "1000", "--input", "-"], { port: 0, authorizedOrigins: [] }).status, 2);
 
   server.processHandle.kill("SIGTERM");
@@ -154,48 +152,69 @@ await test.test("CLI peer configuration and foreground transport deliver qualifi
   assert.equal(stopped.status, 0, stopped.stderr);
   assert.deepEqual(stopped.results.map((result) => result.data.event), ["started", "stopped"]);
   assert.equal(stopped.results[1].data.reason, "signal");
-  assert.ok(stopped.results.every((result) => result.version === 2 && result.operation === "serveTransport"));
+  assert.ok(stopped.results.every((result) => result.version === 2 && result.operation === "startTransportServer"));
 });
 
 await test.test("Offline CLI restoration bypasses ambient instance opening and quarantines a new copy", async (testContext) => {
   const fixture = await createFixture(testContext, "origin");
   const input = { sourceManifestFilePath: fixture.context.instanceManifestFilePath, targetManifestFilePath: path.join(fixture.tempDirPath, "restored.json"), targetDatabaseFilePath: path.join(fixture.tempDirPath, "restored.sqlite") };
 
-  assert.equal(fixture.run(["message", "send", "--message-id", "pending", "--to", "destination/recipient", "--text", "retained"]).status, 4);
+  assert.equal(fixture.run(["send", "--message-id", "pending", "--to", "destination/recipient", "--text", "retained"]).status, 4);
 
   const source = await core.execute("getInstance", {}, fixture.context);
-  const restored = runCli(["instance", "restore", "--input", "-"], input, { AGENT_INBOX_INSTANCE: path.join(fixture.tempDirPath, "unopenable-legacy.json") });
+  const restored = runCli(["instance", "restore", "--input", "-"], input, { AGENT_MAIL_INSTANCE: path.join(fixture.tempDirPath, "unopenable.json") });
 
   assert.equal(restored.status, 0, restored.stdout);
-  assert.equal(restored.result.data.sourceSchemaVersion, 4);
+  assert.equal(restored.result.data.instance.schemaVersion, 1);
   assert.equal(restored.result.data.quarantined, true);
   assert.notEqual(restored.result.data.instance.recoveryGeneration, source.data.recoveryGeneration);
 
-  const retained = runCli(["outbox", "get", "--instance", input.targetManifestFilePath, "--inbox", "sender", "--message-id", "pending"]);
+  const retained = runCli(["outbox", "get", "--instance", input.targetManifestFilePath, "--mailbox", "sender", "--message-id", "pending"]);
 
   assert.equal(retained.status, 0, retained.stdout);
   assert.equal(retained.result.data.body, "retained");
   assert.equal(retained.result.data.metadata.dispatchState, "blocked");
   assert.deepEqual((await core.execute("getInstance", {}, fixture.context)).data, source.data);
   assert.equal(runCli(["instance", "restore", "--input", "-"], input).status, 2);
+});
 
-  const invalidMigration = runCli(["instance", "migrate", "--input", "-"], { ...input, targetManifestFilePath: path.join(fixture.tempDirPath, "migrated.json"), targetDatabaseFilePath: path.join(fixture.tempDirPath, "migrated.sqlite") });
+await test.test("Lookups distinguish the mailbox, its inbox, and its outbox messages", async (testContext) => {
+  const fixture = await createFixture(testContext, "origin");
+  const sent = fixture.run(["send", "--message-id", "review", "--to", "recipient", "--text", "Ready"]);
 
-  assert.equal(invalidMigration.status, 2, invalidMigration.stdout);
-  assert.equal(invalidMigration.result.error.code, "SCHEMA_UNSUPPORTED");
+  assert.equal(sent.status, 0, sent.stdout);
+  assert.equal(fixture.run(["outbox", "get", "--message-id", "review"]).status, 0);
+  assert.equal(fixture.run(["inbox", "get", "--mailbox", "recipient", "--message-id", "review"]).status, 0);
+
+  const missingCopy = fixture.run(["inbox", "get", "--message-id", "review"]).result.error;
+  assert.equal(missingCopy.code, "MESSAGE_NOT_FOUND");
+  assert.equal(missingCopy.message, "Message is not retained in this inbox.");
+
+  for (const action of ["get", "cancel", "prune"]) {
+    const request = action === "get" ? [] : ["--request-id", action];
+    const missing = fixture.run(["outbox", action, "--mailbox", "recipient", "--message-id", "review", ...request]).result.error;
+
+    assert.equal(missing.code, "OUTBOX_MESSAGE_NOT_FOUND");
+    assert.deepEqual(missing.details, { mailboxId: "recipient", messageId: "review" });
+  }
+
+  const missingSend = fixture.run(["outbox", "get", "--message-id", "absent"]).result.error;
+  assert.equal(missingSend.code, "OUTBOX_MESSAGE_NOT_FOUND");
+  const missingMailbox = fixture.run(["outbox", "get", "--mailbox", "absent", "--message-id", "review"]).result.error;
+  assert.equal(missingMailbox.code, "MAILBOX_NOT_FOUND");
 });
 
 async function createFixture(testContext, instanceId) {
-  const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-cli-outbox-"));
-  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultInboxId: "sender" };
+  const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-cli-outbox-"));
+  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultMailboxId: "sender" };
   const created = await core.execute("createInstance", { instanceId, manifestFilePath: context.instanceManifestFilePath, storage: { driver: "sqlite", options: { databaseFilePath: path.join(tempDirPath, "data.sqlite") } } });
 
   assert.equal(created.ok, true, JSON.stringify(created));
   testContext.after(() => fs.rmSync(tempDirPath, { recursive: true, force: true }));
 
-  for (const inboxId of ["sender", "recipient"]) assert.equal((await core.execute("createInbox", { inboxId }, context)).ok, true);
+  for (const mailboxId of ["sender", "recipient"]) assert.equal((await core.execute("createMailbox", { mailboxId }, context)).ok, true);
 
-  return { tempDirPath, context, run: (arguments_, input) => runCli(arguments_, input, { AGENT_INBOX_INSTANCE: context.instanceManifestFilePath, AGENT_INBOX_INBOX: "sender" }) };
+  return { tempDirPath, context, run: (arguments_, input) => runCli(arguments_, input, { AGENT_MAIL_INSTANCE: context.instanceManifestFilePath, AGENT_MAIL_MAILBOX: "sender" }) };
 }
 
 function runCli(arguments_, input, environment = {}) {

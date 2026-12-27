@@ -5,15 +5,15 @@ import { getError } from "./errors.mjs";
 import { parseJson } from "./json.mjs";
 import { openStore } from "./storage.mjs";
 
-const lifecycleOperations = new Set(["runEngine", "serveTransport"]);
-const offlineOperations = new Set(["migrateInstance", "restoreInstance"]);
-const selectorNames = ["instanceManifestFilePath", "defaultInboxId", "clientConfigFilePath", "format", "deadlineMs"];
+const lifecycleOperations = new Set(["startEngine", "startTransportServer"]);
+const offlineOperations = new Set(["restoreInstance"]);
+const selectorNames = ["instanceManifestFilePath", "defaultMailboxId", "clientConfigFilePath", "format", "deadlineMs"];
 const environmentNames = {
-  instanceManifestFilePath: "AGENT_INBOX_INSTANCE",
-  defaultInboxId: "AGENT_INBOX_INBOX",
-  clientConfigFilePath: "AGENT_INBOX_CONFIG",
-  format: "AGENT_INBOX_FORMAT",
-  deadlineMs: "AGENT_INBOX_DEADLINE_MS",
+  instanceManifestFilePath: "AGENT_MAIL_INSTANCE",
+  defaultMailboxId: "AGENT_MAIL_MAILBOX",
+  clientConfigFilePath: "AGENT_MAIL_CONFIG",
+  format: "AGENT_MAIL_FORMAT",
+  deadlineMs: "AGENT_MAIL_DEADLINE_MS",
 };
 
 export function resolveContext(selectors = {}, options = {}) {
@@ -59,7 +59,7 @@ export function resolveContext(selectors = {}, options = {}) {
   const resolvesInstance = !offlineOperations.has(options.operation);
 
   if (resolvesInstance && selected.instanceManifestFilePath === null) {
-    diagnostics.push({ code: "INSTANCE_REQUIRED", message: "Select an instance with --instance, AGENT_INBOX_INSTANCE, or an explicitly selected client configuration." });
+    diagnostics.push({ code: "INSTANCE_REQUIRED", message: "Select an instance with --instance, AGENT_MAIL_INSTANCE, or an explicitly selected client configuration." });
   } else if (resolvesInstance && typeof selected.instanceManifestFilePath === "string" && path.isAbsolute(selected.instanceManifestFilePath)) {
     try {
       const store = openStore({ instanceManifestFilePath: selected.instanceManifestFilePath, deadlineMs: selected.deadlineMs ?? 30000 }, { readOnly: true });
@@ -77,7 +77,7 @@ export function resolveContext(selectors = {}, options = {}) {
   return {
     instanceManifestFilePath: selected.instanceManifestFilePath,
     instanceId,
-    defaultInboxId: selected.defaultInboxId,
+    defaultMailboxId: selected.defaultMailboxId,
     format: selected.format,
     deadlineMs: lifecycleOperations.has(options.operation) ? null : selected.deadlineMs,
     origins,
@@ -107,7 +107,7 @@ function loadClientConfig(clientConfigFilePath, diagnostics) {
 
     if (!clientConfig || typeof clientConfig !== "object" || Array.isArray(clientConfig)) throw new Error("Client configuration must be an object.");
     if (clientConfig.version !== 1) throw new Error("Client configuration version must be 1.");
-    if (Object.keys(clientConfig).some((field) => !["version", "instanceManifestFilePath", "defaultInboxId", "format", "deadlineMs"].includes(field))) throw new Error("Client configuration contains an unknown field.");
+    if (Object.keys(clientConfig).some((field) => !["version", "instanceManifestFilePath", "defaultMailboxId", "format", "deadlineMs"].includes(field))) throw new Error("Client configuration contains an unknown field.");
 
     if (Object.values(clientConfig).some((value) => value === null)) throw new Error("Client configuration fields cannot be null.");
 
@@ -129,8 +129,8 @@ function validateSelection(selected, selectors, options, diagnostics, partial = 
     diagnostics.push({ code: "INVALID_INPUT", message: "Instance manifest path must be absolute." });
   }
 
-  if ((!partial || Object.hasOwn(selected, "defaultInboxId")) && selected.defaultInboxId !== null && (typeof selected.defaultInboxId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(selected.defaultInboxId))) {
-    diagnostics.push({ code: "INVALID_INPUT", message: "Default inbox ID must be a valid ID." });
+  if ((!partial || Object.hasOwn(selected, "defaultMailboxId")) && selected.defaultMailboxId !== null && (typeof selected.defaultMailboxId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(selected.defaultMailboxId))) {
+    diagnostics.push({ code: "INVALID_INPUT", message: "Default mailbox ID must be a valid ID." });
   }
 
   if ((!partial || Object.hasOwn(selected, "format")) && !["json", "text"].includes(selected.format)) {

@@ -4,7 +4,7 @@ import * as test from "node:test";
 
 import { createFixture } from "../../../tests/helpers.mjs";
 
-import { recordOutgoingMessage } from "../src/outbox.mjs";
+import { recordOutboxMessage } from "../src/outbox.mjs";
 import { openStore } from "../src/storage.mjs";
 
 test.test("Journal retries refresh concurrent changes before one callback and preserve independent snapshots", async (testContext) => {
@@ -21,13 +21,13 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
         state.peers.constructor.marker = "concurrent-" + concurrentCommits;
         state.messages.receiver.original.metadata.readState = "read";
         if (concurrentCommits === 1) {
-          delete state.inboxes.transient;
+          delete state.mailboxes.transient;
           delete state.messages.transient;
           return;
         }
         delete state.peers.move;
         state.peers.__proto__ = { marker: "own property" };
-        recordOutgoingMessage(state, { messageId: "new-message", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: { fresh: true } }, fixture.operationContext);
+        recordOutboxMessage(state, { messageId: "new-message", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: { fresh: true } }, fixture.operationContext);
       });
     },
   });
@@ -39,7 +39,7 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
     assert.equal(state.engine.clockAnomalyCount, 2);
     assert.equal(state.peers.constructor.marker, "concurrent-2");
     assert.equal(Object.hasOwn(state.peers, "move"), false);
-    assert.equal(Object.hasOwn(state.inboxes, "transient"), false);
+    assert.equal(Object.hasOwn(state.mailboxes, "transient"), false);
     assert.equal(Object.hasOwn(state.messages, "transient"), false);
     assert.equal(state.messages.receiver.original.metadata.readState, "read");
     assert.equal(state.messages.receiver["new-message"].metadata.messageId, "new-message");
@@ -53,7 +53,7 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
   assert.equal(tracking.deltaReads, 2);
   assert.equal(escaped.peers.constructor.marker, "initial");
   assert.equal(escaped.messages.receiver.original.metadata.readState, "unread");
-  assert.equal(Object.hasOwn(escaped.inboxes, "transient"), true);
+  assert.equal(Object.hasOwn(escaped.mailboxes, "transient"), true);
   escaped.peers.constructor.marker = "escaped mutation";
   assert.equal(fixture.otherStore.read((state) => state.peers.constructor.marker), "committed");
 });
@@ -145,43 +145,41 @@ test.test("A missing journal event forces a full capture before the callback", a
   assert.equal(tracking.deltaReads, 0);
 });
 
-test.test("Missing or modified journal schema and trigger recreation force authoritative full capture", async (testContext) => {
-  for (const change of ["missing tables", "missing trigger", "modified trigger", "recreated trigger", "initially modified trigger"]) {
+test.test("A changed journal trigger prevents stale writer callbacks until the required definition is restored", async (testContext) => {
+  for (const change of ["missing trigger", "modified trigger", "recreated trigger"]) {
     await testContext.test(change, async (caseContext) => {
       const fixture = await createJournalFixture(caseContext);
       const triggerSql = fixture.database.prepare("SELECT sql FROM sqlite_schema WHERE name='record_change_update'").get().sql;
-      const replaceWithNoop = () => fixture.database.exec("DROP TRIGGER record_change_update; CREATE TRIGGER record_change_update AFTER UPDATE ON records BEGIN SELECT 1; END");
-
-      if (change === "initially modified trigger") replaceWithNoop();
-
       let changed = false;
       let callbackCount = 0;
       const tracking = observePreparations(caseContext, {
         beforeWriterBegin() {
           if (changed) return;
           changed = true;
-          if (change === "missing tables") {
-            fixture.database.exec("DROP TRIGGER record_change_insert; DROP TRIGGER record_change_update; DROP TRIGGER record_change_delete; DROP TABLE record_change_events; DROP TABLE record_change_clock");
-          } else if (change === "modified trigger") {
-            replaceWithNoop();
-          } else if (change !== "initially modified trigger") {
-            fixture.database.exec("DROP TRIGGER record_change_update");
-          }
+          fixture.database.exec("DROP TRIGGER record_change_update");
           fixture.database.prepare("UPDATE records SET content=? WHERE collection='peers' AND record_key='constructor'").run(JSON.stringify({ marker: "unlogged" }));
+
+          if (change === "modified trigger") fixture.database.exec("CREATE TRIGGER record_change_update AFTER UPDATE ON records BEGIN SELECT 1; END");
           if (change === "recreated trigger") fixture.database.exec(triggerSql);
         },
       });
 
-      fixture.store.transact((state) => {
+      const transact = () => fixture.store.transact((state) => {
         callbackCount += 1;
         assert.equal(state.peers.constructor.marker, "unlogged");
         state.engine.clockAnomalyCount = 1;
       });
 
-      assert.equal(callbackCount, 1);
-      assert.equal(tracking.fullCaptures, 2);
+      if (change === "recreated trigger") {
+        transact();
+        assert.equal(callbackCount, 1);
+        assert.equal(tracking.fullCaptures, 2);
+        assert.equal(fixture.otherStore.read((state) => state.peers.constructor.marker), "unlogged");
+      } else {
+        assert.throws(transact, { code: "SCHEMA_UNSUPPORTED", outcome: "noEffect" });
+        assert.equal(callbackCount, 0);
+      }
       assert.equal(tracking.deltaReads, 0);
-      assert.equal(fixture.otherStore.read((state) => state.peers.constructor.marker), "unlogged");
     });
   }
 });
@@ -291,15 +289,15 @@ test.test("Missing clock and sequence overflow reject writes without partially c
       assert.throws(() => fixture.store.transact((state) => {
         callbackCount += 1;
         state.peers.constructor.marker = "must roll back";
-      }), { code: "STORAGE_UNAVAILABLE", outcome: "noEffect" });
+      }), { code: failure === "missing clock" ? "SCHEMA_UNSUPPORTED" : "STORAGE_UNAVAILABLE", outcome: "noEffect" });
 
-      assert.equal(callbackCount, 1);
+      assert.equal(callbackCount, failure === "missing clock" ? 0 : 1);
       assert.deepEqual(captureDurableRows(fixture.database), before);
     });
   }
 });
 
-test.test("Engine snapshots refresh both sides of notification eligibility and keep the settled outgoing cursor", async (testContext) => {
+test.test("Engine snapshots refresh both sides of notification eligibility and keep the settled outbox cursor", async (testContext) => {
   const fixture = await createJournalFixture(testContext);
   const options = { engineWork: true, maxSnapshotAttempts: 1 };
   const original = fixture.store.read((state) => state, options);
@@ -310,7 +308,7 @@ test.test("Engine snapshots refresh both sides of notification eligibility and k
   fixture.otherStore.transact((state) => {
     state.messages.receiver.original.metadata.readState = "read";
     state.messages.transient["transient-message"].metadata.placement = "archived";
-    state.outgoingCursor = "original/test-instance/receiver";
+    state.outboxCursor = "original/test-instance/receiver";
   });
 
   fixture.store.transact((state) => {
@@ -326,7 +324,7 @@ test.test("Engine snapshots refresh both sides of notification eligibility and k
     assert.equal(state.messages.receiver.original.metadata.readState, "read");
     state.messages.receiver.original.metadata.readState = "unread";
     state.messages.transient["transient-message"].metadata.placement = "inbox";
-    state.outgoingCursor = null;
+    state.outboxCursor = null;
   });
 
   const current = fixture.store.read((state) => state, options);
@@ -337,7 +335,7 @@ test.test("Engine snapshots refresh both sides of notification eligibility and k
   assert.equal(original.peers.constructor.marker, "initial");
 });
 
-test.test("Engine snapshots rebuild once after journal rollover and fall back when coverage disappears", async (testContext) => {
+test.test("Engine snapshots rebuild once after journal rollover and reject a missing trigger", async (testContext) => {
   const fixture = await createJournalFixture(testContext);
   const tracking = observePreparations(testContext);
   const readWork = () => fixture.store.read((state) => state, { engineWork: true });
@@ -360,21 +358,19 @@ test.test("Engine snapshots rebuild once after journal rollover and fall back wh
   fixture.database.exec("DROP TRIGGER record_change_update");
   writePeerChanges(fixture.database, 1);
 
-  const fallback = readWork();
-
-  assert.equal(fallback.peers.constructor.marker, 0);
-  assert.ok(fallback.bodySizes);
-  assert.equal(tracking.fullCaptures, 3);
+  assert.throws(readWork, { code: "SCHEMA_UNSUPPORTED", outcome: "noEffect" });
+  assert.equal(tracking.fullCaptures, 2);
+  assert.equal(tracking.deltaReads, 1);
 });
 
 async function createJournalFixture(testContext) {
   const fixture = await createFixture(testContext);
 
-  for (const inboxId of ["sender", "receiver", "transient"]) {
-    assert.equal((await fixture.call("createInbox", { inboxId })).ok, true);
+  for (const mailboxId of ["sender", "receiver", "transient"]) {
+    assert.equal((await fixture.call("createMailbox", { mailboxId })).ok, true);
   }
-  for (const [messageId, inboxId] of [["original", "receiver"], ["transient-message", "transient"]]) {
-    assert.equal((await fixture.call("sendMessage", { messageId, senderInboxId: "sender", recipientInboxIds: [inboxId], body: messageId })).ok, true);
+  for (const [messageId, mailboxId] of [["original", "receiver"], ["transient-message", "transient"]]) {
+    assert.equal((await fixture.call("sendMessage", { messageId, senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: messageId })).ok, true);
   }
 
   const store = openStore(fixture.context);

@@ -11,15 +11,15 @@ import * as core from "../src/index.mjs";
 import { normalizeInput, validateSchema } from "../src/schema.mjs";
 
 const notice = {
-  version: 1, instanceId: "local", inboxId: "builds", noticeId: "n1",
+  version: 1, instanceId: "local", mailboxId: "builds", noticeId: "n1",
   createdAt: "2030-11-15T03:04:05.000Z", deadlineAt: "2030-11-15T03:04:35.000Z",
   eligibleCount: 2, focusBypass: false, text: "Inspect the covered messages.",
 };
 const inspectionCommand = {
   executable: process.execPath,
   arguments: [
-    "message", "list", "--instance", path.resolve("manifest.json"),
-    "--inbox", notice.inboxId, "--notice-id", notice.noticeId,
+    "inbox", "list", "--instance", path.resolve("manifest.json"),
+    "--mailbox", notice.mailboxId, "--notice-id", notice.noticeId,
     "--read-state", "unread", "--placement", "inbox",
   ],
 };
@@ -47,7 +47,7 @@ test.test("Notice schemas separate portable cues from local commands and validat
 
     // JSON Schema expresses the tuple shape. The runtime additionally compares sibling IDs.
     assert.throws(() => core.validateCommandNotice({ ...commandNotice, noticeId: "other" }), { code: "INVALID_INPUT" });
-    assert.throws(() => core.validateCommandNotice({ ...commandNotice, inboxId: "other" }), { code: "INVALID_INPUT" });
+    assert.throws(() => core.validateCommandNotice({ ...commandNotice, mailboxId: "other" }), { code: "INVALID_INPUT" });
   }
 });
 
@@ -82,7 +82,7 @@ test.test("Structured results accept only receiver outcomes, prescribed versions
 });
 
 test.test("Route configuration keeps action fields separate and enforces the canonical input byte limit", () => {
-  const input = { inboxId: "builds", requestId: "configure" };
+  const input = { mailboxId: "builds", requestId: "configure" };
   const schema = core.getSchemaDocument({ operation: "configureRoute" }).operations.configureRoute.input;
   const httpAction = { kind: "http", url: "https://receiver.example/notices", credentialRef: "endpoint" };
   const handlerAction = { kind: "handler", name: "publish" };
@@ -116,7 +116,7 @@ test.test("Route configuration keeps action fields separate and enforces the can
     assert.throws(() => normalizeInput("configureRoute", { ...input, action }), { code: "INVALID_INPUT" });
   }
 
-  for (const operation of ["runEngine", "stepEngine"]) {
+  for (const operation of ["startEngine", "stepEngine"]) {
     normalizeInput(operation, {});
     assert.throws(() => normalizeInput(operation, { inspectionExecutableFilePath: "relative" }), { code: "INVALID_INPUT" });
     assert.throws(() => normalizeInput(operation, { handlers: {} }), { code: "INVALID_INPUT" });
@@ -125,11 +125,11 @@ test.test("Route configuration keeps action fields separate and enforces the can
 
 test.test("Route receipts and observations describe the same action and owner capability as their schemas", async (testContext) => {
   const fixture = await createFixture(testContext);
-  const inboxId = "builds";
-  const configuration = { requestId: "configure", inboxId, action: { kind: "handler", name: "publish" } };
+  const mailboxId = "builds";
+  const configuration = { requestId: "configure", mailboxId, action: { kind: "handler", name: "publish" } };
   const operations = core.getSchemaDocument().operations;
 
-  await core.createInbox(fixture.context, { inboxId });
+  await core.createMailbox(fixture.context, { mailboxId });
   const receipt = await core.configureRoute(fixture.context, configuration);
   const mutation = await core.getMutationStatus(fixture.context, { requestId: configuration.requestId });
 
@@ -141,11 +141,11 @@ test.test("Route receipts and observations describe the same action and owner ca
   receipt.data.resources[0].changedFields.action = { kind: "unknown" };
   assert.throws(() => validateSchema(receipt, operations.configureRoute.result), { code: "INVALID_INPUT" });
 
-  await core.setRouteEnabled(fixture.context, { requestId: "enable", inboxId, enabled: true });
+  await core.setRouteEnabled(fixture.context, { requestId: "enable", mailboxId, enabled: true });
   const step = await core.stepEngine(fixture.context);
 
   assert.equal(step.ok, true);
-  assert.deepEqual(step.data.engineObservation.skippedRoutes, [{ inboxId, routeRevision: "2", reason: "missingHandler" }]);
+  assert.deepEqual(step.data.engineObservation.skippedRoutes, [{ mailboxId, routeRevision: "2", reason: "missingHandler" }]);
   validateSchema(step, operations.stepEngine.result);
 
   step.data.engineObservation.skippedRoutes[0].reason = "unknown";
@@ -157,10 +157,10 @@ test.test("Discovery returns independent schemas, including through a packaged C
   assert.equal(schemaResult.ok, true);
   assert.deepEqual(schemaResult.data.notifications, notifications);
 
-  const snapshotParentDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-contracts-"));
+  const snapshotParentDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "mailbox-contracts-"));
   testContext.after(() => fs.rmSync(snapshotParentDirPath, { recursive: true, force: true }));
   const snapshotDirPath = await packageSnapshot({ outputDirPath: snapshotParentDirPath });
-  const schemaCommand = childProcess.spawnSync(process.execPath, [path.join(snapshotDirPath, "bin/agent-inbox"), "schema", "get"], {
+  const schemaCommand = childProcess.spawnSync(process.execPath, [path.join(snapshotDirPath, "bin/agent-mail"), "schema", "get"], {
     encoding: "utf8", timeout: 10000,
   });
 

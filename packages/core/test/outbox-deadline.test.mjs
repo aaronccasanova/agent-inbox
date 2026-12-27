@@ -12,7 +12,7 @@ import { openStore } from "../src/storage.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
 
-async function createOutgoingFixture(testContext, { remote = false, evidence = "notAccepted" } = {}) {
+async function createOutboxFixture(testContext, { remote = false, evidence = "notAccepted" } = {}) {
   const fixture = await createFixture(testContext, {
     delivery: { attemptDeadlineMs: 1000, retryBaseMs: 100, retryMaximumMs: 400 },
   });
@@ -29,8 +29,8 @@ async function createOutgoingFixture(testContext, { remote = false, evidence = "
     return result.data;
   }
 
-  await call("createInbox", { inboxId: "sender" });
-  await call("createInbox", { inboxId: "receiver" });
+  await call("createMailbox", { mailboxId: "sender" });
+  await call("createMailbox", { mailboxId: "receiver" });
 
   if (remote) {
     const recoveryGeneration = "39d543de-e02b-4dc5-9ba1-564d5febee59";
@@ -38,7 +38,7 @@ async function createOutgoingFixture(testContext, { remote = false, evidence = "
       remoteRequests += 1;
       request.resume();
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ protocolVersion: 1, ok: true, instanceId: "remote-instance", recoveryGeneration, receipt: null }));
+      response.end(JSON.stringify({ protocolVersion: 2, ok: true, instanceId: "remote-instance", recoveryGeneration, receipt: null }));
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     testContext.after(() => new Promise((resolve) => server.close(resolve)));
@@ -51,8 +51,8 @@ async function createOutgoingFixture(testContext, { remote = false, evidence = "
   }
 
   const sendResult = await call("sendMessage", {
-    messageId: "pending", senderInboxId: "sender", body: "retained until acceptance",
-    recipientAddresses: [{ instanceId: remote ? "remote-instance" : "test-instance", inboxId: "receiver" }],
+    messageId: "pending", senderMailboxId: "sender", body: "retained until acceptance",
+    recipientAddresses: [{ instanceId: remote ? "remote-instance" : "test-instance", mailboxId: "receiver" }],
   }, { recipientAvailability: () => ({ code: "STORAGE_UNAVAILABLE", evidence }) });
   assert.equal(sendResult.overall, "unresolved");
 
@@ -66,10 +66,10 @@ async function createOutgoingFixture(testContext, { remote = false, evidence = "
   };
 }
 
-test.test("Outgoing local acceptance checks elapsed time after synchronous state loading", async (testContext) => {
+test.test("Outbox local acceptance checks elapsed time after synchronous state loading", async (testContext) => {
   for (const evidence of ["notAccepted", "unknown"]) {
     await testContext.test(evidence, async (subtestContext) => {
-      const fixture = await createOutgoingFixture(subtestContext, { evidence });
+      const fixture = await createOutboxFixture(subtestContext, { evidence });
       let delayLocalAcceptance = false;
       const delayedStore = {
         ...fixture.store,
@@ -84,10 +84,10 @@ test.test("Outgoing local acceptance checks elapsed time after synchronous state
         },
       };
       const result = await fixture.step(delayedStore, {
-        fault(phase) { if (phase === "beforeOutgoingInvocation") delayLocalAcceptance = true; },
+        fault(phase) { if (phase === "beforeOutboxInvocation") delayLocalAcceptance = true; },
       });
 
-      assert.equal(result.outgoingAttemptsSettled, 1);
+      assert.equal(result.outboxAttemptsSettled, 1);
       const state = fixture.store.read((current) => current);
       assert.equal(Object.keys(state.messages.receiver).length, 0);
       assert.equal(Object.keys(state.acceptances).length, 0);
@@ -101,10 +101,10 @@ test.test("Outgoing local acceptance checks elapsed time after synchronous state
   }
 });
 
-test.test("Outgoing deadlines include admission commit time before local or remote invocation", async (testContext) => {
+test.test("Outbox deadlines include admission commit time before local or remote invocation", async (testContext) => {
   for (const remote of [false, true]) {
     await testContext.test(remote ? "remote" : "local", async (subtestContext) => {
-      const fixture = await createOutgoingFixture(subtestContext, { remote });
+      const fixture = await createOutboxFixture(subtestContext, { remote });
       let invocations = 0;
       const delayedStore = {
         ...fixture.store,
@@ -115,12 +115,12 @@ test.test("Outgoing deadlines include admission commit time before local or remo
         },
       };
       const result = await fixture.step(delayedStore, {
-        deliverOutgoing() { invocations += 1; return { kind: "unknown", code: "INJECTED_UNCERTAINTY" }; },
+        deliverOutbox() { invocations += 1; return { kind: "unknown", code: "INJECTED_UNCERTAINTY" }; },
       });
 
       assert.equal(invocations, 0);
       assert.equal(fixture.getRemoteRequestCount(), 0);
-      assert.equal(result.outgoingAttemptsSettled, 1);
+      assert.equal(result.outboxAttemptsSettled, 1);
       const state = fixture.store.read((current) => current);
       assert.equal(Object.keys(state.messages.receiver).length, 0);
       assert.equal(Object.keys(state.acceptances).length, 0);
@@ -130,8 +130,8 @@ test.test("Outgoing deadlines include admission commit time before local or remo
   }
 });
 
-test.test("A delayed outgoing dispatch does not start remote transport after its deadline", async (testContext) => {
-  const fixture = await createOutgoingFixture(testContext, { remote: true });
+test.test("A delayed outbox dispatch does not start remote transport after its deadline", async (testContext) => {
+  const fixture = await createOutboxFixture(testContext, { remote: true });
   let delayDispatchRead = false;
   let invocations = 0;
   const delayedStore = {
@@ -147,8 +147,8 @@ test.test("A delayed outgoing dispatch does not start remote transport after its
     },
   };
   await fixture.step(delayedStore, {
-    fault(phase) { if (phase === "beforeOutgoingInvocation") delayDispatchRead = true; },
-    deliverOutgoing() { invocations += 1; return { kind: "unknown" }; },
+    fault(phase) { if (phase === "beforeOutboxInvocation") delayDispatchRead = true; },
+    deliverOutbox() { invocations += 1; return { kind: "unknown" }; },
   });
 
   assert.equal(invocations, 0);
@@ -159,14 +159,14 @@ test.test("A delayed outgoing dispatch does not start remote transport after its
   assert.equal(recipient.attemptId, null);
 });
 
-test.test("An expired outgoing attempt skips receipt lookup and preserves prior uncertainty", async (testContext) => {
-  const fixture = await createOutgoingFixture(testContext, { remote: true });
-  await fixture.step(fixture.store, { deliverOutgoing: async () => ({ kind: "unknown", code: "RESPONSE_LOST" }) });
+test.test("An expired outbox attempt skips receipt lookup and preserves prior uncertainty", async (testContext) => {
+  const fixture = await createOutboxFixture(testContext, { remote: true });
+  await fixture.step(fixture.store, { deliverOutbox: async () => ({ kind: "unknown", code: "RESPONSE_LOST" }) });
   fixture.advance(100);
   let invocations = 0;
   await fixture.step(fixture.store, {
-    fault(phase) { if (phase === "beforeOutgoingInvocation") fixture.advance(1500); },
-    deliverOutgoing() { invocations += 1; return { kind: "unknown" }; },
+    fault(phase) { if (phase === "beforeOutboxInvocation") fixture.advance(1500); },
+    deliverOutbox() { invocations += 1; return { kind: "unknown" }; },
   });
 
   assert.equal(fixture.getRemoteRequestCount(), 0);
@@ -178,8 +178,8 @@ test.test("An expired outgoing attempt skips receipt lookup and preserves prior 
   assert.equal(recipient.attemptId, null);
 });
 
-test.test("A delayed outgoing invocation uses the remaining admission timeout without changing its public deadline", async (testContext) => {
-  const fixture = await createOutgoingFixture(testContext, { remote: true });
+test.test("A delayed outbox invocation uses the remaining admission timeout without changing its public deadline", async (testContext) => {
+  const fixture = await createOutboxFixture(testContext, { remote: true });
   let receivedDeadlineMs;
   let receivedSignal;
   let publicDeadlineMs;
@@ -195,13 +195,13 @@ test.test("A delayed outgoing invocation uses the remaining admission timeout wi
   };
   const result = await fixture.step(delayedStore, {
     fault(phase) {
-      if (phase !== "afterOutgoingAdmissionCommit") return;
+      if (phase !== "afterOutboxAdmissionCommit") return;
       publicDeadlineMs = fixture.store.read((state) => {
         const recipient = state.sends.pending.recipients[0];
         return Date.parse(recipient.deadlineAt) - Date.parse(recipient.lastAttemptAt);
       });
     },
-    deliverOutgoing(_peer, _envelope, options) {
+    deliverOutbox(_peer, _envelope, options) {
       receivedDeadlineMs = options.deadlineMs;
       receivedSignal = options.signal;
       invokedAt = performance.now();
@@ -214,7 +214,7 @@ test.test("A delayed outgoing invocation uses the remaining admission timeout wi
   assert.equal(publicDeadlineMs, 1000);
   assert.equal(receivedSignal.aborted, true);
   assert.ok(abortedAt - invokedAt < 750);
-  assert.equal(result.outgoingAttemptsSettled, 1);
+  assert.equal(result.outboxAttemptsSettled, 1);
   const state = fixture.store.read((current) => current);
   assert.equal(state.instance.settings.delivery.attemptDeadlineMs, 1000);
   assert.equal(state.sends.pending.recipients[0].status, "unresolved");
@@ -222,8 +222,8 @@ test.test("A delayed outgoing invocation uses the remaining admission timeout wi
   assert.equal(state.sends.pending.recipients[0].code, "TRANSPORT_TIMEOUT");
 });
 
-test.test("Expired outgoing ownership still fences local acceptance before deadline settlement", async (testContext) => {
-  const fixture = await createOutgoingFixture(testContext);
+test.test("Expired outbox ownership still fences local acceptance before deadline settlement", async (testContext) => {
+  const fixture = await createOutboxFixture(testContext);
   let expireLocalOwnership = false;
   const delayedStore = {
     ...fixture.store,
@@ -239,12 +239,12 @@ test.test("Expired outgoing ownership still fences local acceptance before deadl
   };
 
   await assert.rejects(fixture.step(delayedStore, {
-    fault(phase) { if (phase === "beforeOutgoingInvocation") expireLocalOwnership = true; },
+    fault(phase) { if (phase === "beforeOutboxInvocation") expireLocalOwnership = true; },
   }), (error) => {
     assert.equal(error.code, "ENGINE_BUSY");
     assert.equal(error.outcome, "unknown");
     assert.equal(error.details.reason, "ownLeaseExpired");
-    assert.equal(error.details.phase, "outgoingLocalAcceptance");
+    assert.equal(error.details.phase, "outboxLocalAcceptance");
     return true;
   });
 

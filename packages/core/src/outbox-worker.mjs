@@ -1,13 +1,11 @@
 import * as crypto from "node:crypto";
 
-import { InboxError } from "./errors.mjs";
-import { acceptIncomingMessage, getIncomingReceipt, getOutgoingEnvelope } from "./outbox.mjs";
+import { AgentMailError } from "./errors.mjs";
+import { acceptIncomingMessage, getIncomingReceipt, getOutboxEnvelope } from "./outbox.mjs";
 import { deliverRemoteMessage, requestRemoteReceipt, validateIncomingReceipt } from "./transport.mjs";
 
-export function recoverOutgoingClaims(state, runtime, now) {
+export function recoverOutboxClaims(state, runtime, now) {
   for (const record of Object.values(state.sends)) {
-    if (!record.recipients) continue;
-
     for (const recipient of record.recipients) {
       if (recipient.status !== "unresolved" || !recipient.attemptId) continue;
 
@@ -22,33 +20,32 @@ export function recoverOutgoingClaims(state, runtime, now) {
   }
 }
 
-export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOwnership) {
+export async function admitOutboxAttempt(runtime, remainingBudgetMs, requireOwnership) {
   let budgetStopped = false;
 
   const attempt = await runtime.store.transact((state) => {
     if (runtime.stopping || runtime.failure) return null;
 
-    requireOwnership(state, runtime, "outgoingAdmission");
+    requireOwnership(state, runtime, "outboxAdmission");
 
     if (state.instance.recoveryBlocked) return null;
 
     const settings = state.instance.settings.delivery;
-    if (!settings) return null;
 
     const now = runtime.now();
-    const activeCount = Object.values(state.sends).flatMap((record) => record.recipients ?? [])
+    const activeCount = Object.values(state.sends).flatMap((record) => record.recipients)
       .filter((recipient) => recipient.attemptId).length;
 
     if (activeCount >= settings.parallelAttempts) return null;
 
-    const candidates = Object.values(state.sends).filter((record) => record.recipients)
+    const candidates = Object.values(state.sends)
       .sort((first, second) => first.createdAt.localeCompare(second.createdAt) || first.messageId.localeCompare(second.messageId))
       .flatMap((record) => record.recipients.map((recipient) => ({
         record,
         recipient,
-        key: `${record.messageId}/${recipient.instanceId}/${recipient.inboxId}`,
+        key: `${record.messageId}/${recipient.instanceId}/${recipient.mailboxId}`,
       })));
-    const cursorIndex = candidates.findIndex((candidate) => candidate.key === state.outgoingCursor);
+    const cursorIndex = candidates.findIndex((candidate) => candidate.key === state.outboxCursor);
     const orderedCandidates = [...candidates.slice(cursorIndex + 1), ...candidates.slice(0, cursorIndex + 1)];
 
     for (const candidate of orderedCandidates) {
@@ -85,7 +82,7 @@ export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOw
       const attemptId = crypto.randomUUID();
       const receiptOnly = Boolean(record.cancelledAt);
       const invocationDeadlineMonotonic = runtime.monotonic() + settings.attemptDeadlineMs;
-      const envelope = receiptOnly ? null : getOutgoingEnvelope(state, record, recipient);
+      const envelope = receiptOnly ? null : getOutboxEnvelope(state, record, recipient);
 
       const previousEvidence = recipient.evidence;
 
@@ -97,8 +94,8 @@ export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOw
       recipient.lastAttemptAt = new Date(now).toISOString();
       recipient.attemptCount += 1;
       recipient.dispatchState = receiptOnly ? "cancelled" : "inFlight";
-      state.outgoingCursor = candidate.key;
-      state.engineLastWorkKind = "outgoing";
+      state.outboxCursor = candidate.key;
+      state.engineLastWorkKind = "outbox";
       advanceRevision(record);
 
       return {
@@ -106,7 +103,7 @@ export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOw
         messageId: record.messageId,
         originInstanceId: record.originInstanceId,
         digest: record.digest,
-        destination: { instanceId: recipient.instanceId, inboxId: recipient.inboxId },
+        destination: { instanceId: recipient.instanceId, mailboxId: recipient.mailboxId },
         expectedRecoveryGeneration: recipient.expectedRecoveryGeneration,
         previousEvidence,
         receiptOnly,
@@ -124,18 +121,18 @@ export async function admitOutgoingAttempt(runtime, remainingBudgetMs, requireOw
   return { attempt, budgetStopped };
 }
 
-export async function invokeOutgoingAttempt(runtime, attempt, controller, requireOwnership) {
-  runtime.options.fault?.("afterOutgoingAdmissionCommit", attempt);
+export async function invokeOutboxAttempt(runtime, attempt, controller, requireOwnership) {
+  runtime.options.fault?.("afterOutboxAdmissionCommit", attempt);
   const invocationDeadlineMonotonic = Math.min(attempt.invocationDeadlineMonotonic, runtime.stepDeadlineMonotonic ?? Infinity);
 
   function getPreInvocationFailure(deadlineMs = invocationDeadlineMonotonic - runtime.monotonic()) {
-    if (controller.signal.aborted) return { kind: "unknown", code: "TRANSPORT_ABORTED", diagnostic: "The outgoing invocation was aborted before dispatch." };
-    if (deadlineMs <= 0) return { kind: "temporaryFailure", outcome: "noEffect", code: "TRANSPORT_DEADLINE_EXCEEDED", diagnostic: "The outgoing admission deadline elapsed before invocation." };
+    if (controller.signal.aborted) return { kind: "unknown", code: "TRANSPORT_ABORTED", diagnostic: "The outbox invocation was aborted before dispatch." };
+    if (deadlineMs <= 0) return { kind: "temporaryFailure", outcome: "noEffect", code: "TRANSPORT_DEADLINE_EXCEEDED", diagnostic: "The outbox admission deadline elapsed before invocation." };
     return null;
   }
 
   const disposition = await runtime.store.read((state) => {
-    requireOwnership(state, runtime, "outgoingInvocation");
+    requireOwnership(state, runtime, "outboxInvocation");
     const record = state.sends[attempt.messageId];
     const recipient = findRecipient(record, attempt);
 
@@ -148,7 +145,7 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
   if (disposition.cancelled && attempt.previousEvidence !== "unknown") return { kind: "cancelledBeforeInvocation" };
 
   const receiptOnly = attempt.receiptOnly || disposition.cancelled;
-  runtime.options.fault?.("beforeOutgoingInvocation", attempt);
+  runtime.options.fault?.("beforeOutboxInvocation", attempt);
   const preInvocationFailure = getPreInvocationFailure();
 
   if (preInvocationFailure) return preInvocationFailure;
@@ -158,7 +155,7 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
 
     try {
       observation = await runtime.store.transact((state) => {
-        requireOwnership(state, runtime, "outgoingLocalAcceptance");
+        requireOwnership(state, runtime, "outboxLocalAcceptance");
         const record = state.sends[attempt.messageId];
         const recipient = findRecipient(record, attempt);
 
@@ -169,7 +166,7 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
         if (preInvocationFailure) return preInvocationFailure;
 
         if (record.cancelledAt || receiptOnly) {
-          return { kind: "receipt", receipt: getIncomingReceipt(state, { originInstanceId: attempt.originInstanceId, messageId: attempt.messageId, inboxId: attempt.destination.inboxId, digest: attempt.digest }) };
+          return { kind: "receipt", receipt: getIncomingReceipt(state, { originInstanceId: attempt.originInstanceId, messageId: attempt.messageId, mailboxId: attempt.destination.mailboxId, digest: attempt.digest }) };
         }
 
         return { kind: "receipt", receipt: acceptIncomingMessage(state, attempt.envelope, { now: new Date(runtime.now()).toISOString(), authenticatedOriginInstanceId: attempt.originInstanceId }) };
@@ -185,13 +182,13 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
       throw error;
     }
 
-    runtime.options.fault?.("afterOutgoingInvocation", attempt);
+    runtime.options.fault?.("afterOutboxInvocation", attempt);
     return observation;
   }
 
   const requestOptions = { signal: controller.signal };
   const receiptRequest = {
-    protocolVersion: 1,
+    protocolVersion: 2,
     originInstanceId: attempt.originInstanceId,
     messageId: attempt.messageId,
     digest: attempt.digest,
@@ -211,14 +208,14 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
     observation = await requestRemoteReceipt(attempt.peer, receiptRequest, requestOptions);
 
     if (observation.kind !== "receipt" || observation.receipt || receiptOnly) {
-      runtime.options.fault?.("afterOutgoingInvocation", attempt);
+      runtime.options.fault?.("afterOutboxInvocation", attempt);
       return observation;
     }
   }
 
   // Cancellation can arrive while the read-only query is in flight.
   const cancelled = await runtime.store.read((state) => {
-    requireOwnership(state, runtime, "outgoingDispatch");
+    requireOwnership(state, runtime, "outboxDispatch");
     const record = state.sends[attempt.messageId];
 
     requireClaim(findRecipient(record, attempt), attempt, runtime);
@@ -234,24 +231,24 @@ export async function invokeOutgoingAttempt(runtime, attempt, controller, requir
     if (preInvocationFailure) return preInvocationFailure;
 
     requestOptions.deadlineMs = deadlineMs;
-    return (runtime.options.deliverOutgoing ?? deliverRemoteMessage)(attempt.peer, attempt.envelope, requestOptions);
+    return (runtime.options.deliverOutbox ?? deliverRemoteMessage)(attempt.peer, attempt.envelope, requestOptions);
   })
-    .catch(() => ({ kind: "unknown", code: "DELIVERY_RESULT_LOST", diagnostic: "The outgoing transport returned no reliable receipt." }));
-  runtime.options.fault?.("afterOutgoingInvocation", attempt);
+    .catch(() => ({ kind: "unknown", code: "DELIVERY_RESULT_LOST", diagnostic: "The outbox transport returned no reliable receipt." }));
+  runtime.options.fault?.("afterOutboxInvocation", attempt);
 
   return observation;
 }
 
-export async function settleOutgoingAttempt(runtime, attempt, observation, requireOwnership) {
+export async function settleOutboxAttempt(runtime, attempt, observation, requireOwnership) {
   try {
     if (!observation || !["receipt", "blocked", "temporaryFailure", "unknown", "cancelledBeforeInvocation"].includes(observation.kind)) throw new Error("Invalid observation");
     if (observation.kind === "receipt" && observation.receipt !== null) validateIncomingReceipt(observation.receipt, attempt);
   } catch {
-    observation = { kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The outgoing transport returned no valid receipt." };
+    observation = { kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The outbox transport returned no valid receipt." };
   }
 
   await runtime.store.transact((state) => {
-    requireOwnership(state, runtime, "outgoingSettlement");
+    requireOwnership(state, runtime, "outboxSettlement");
     const record = state.sends[attempt.messageId];
     const recipient = findRecipient(record, attempt);
 
@@ -263,8 +260,8 @@ export async function settleOutgoingAttempt(runtime, attempt, observation, requi
     if (observation.kind === "receipt" && observation.receipt) {
       const receipt = observation.receipt;
 
-      if (receipt.digest !== record.digest || receipt.instanceId !== recipient.instanceId || receipt.inboxId !== recipient.inboxId || !["accepted", "rejected"].includes(receipt.status)) {
-        throw new InboxError("PROTOCOL_MISMATCH", "A delivery result did not match the claimed outgoing message.");
+      if (receipt.digest !== record.digest || receipt.instanceId !== recipient.instanceId || receipt.mailboxId !== recipient.mailboxId || !["accepted", "rejected"].includes(receipt.status)) {
+        throw new AgentMailError("PROTOCOL_MISMATCH", "A delivery result did not match the claimed outbox message.");
       }
 
       recipient.status = receipt.status;
@@ -296,17 +293,17 @@ export async function settleOutgoingAttempt(runtime, attempt, observation, requi
     advanceRevision(record);
   });
 
-  runtime.options.fault?.("afterOutgoingResultCommit", attempt);
+  runtime.options.fault?.("afterOutboxResultCommit", attempt);
 }
 
-export function getOutgoingEvaluation(state, now) {
+export function getOutboxEvaluation(state, now) {
   if (state.instance.recoveryBlocked) return { remainingDue: false, nextEvaluationAt: null };
 
   let remainingDue = false;
   let nextEvaluationAt = null;
 
   for (const record of Object.values(state.sends)) {
-    for (const recipient of record.recipients ?? []) {
+    for (const recipient of record.recipients) {
       if (recipient.status !== "unresolved" || recipient.attemptId || (record.cancelledAt && recipient.evidence !== "unknown")) continue;
 
       const dueAt = recipient.nextAttemptAt ?? record.createdAt;
@@ -326,15 +323,15 @@ function isEligible(record, recipient, now) {
 }
 
 function findRecipient(record, attempt) {
-  return record?.recipients.find((recipient) => recipient.instanceId === attempt.destination.instanceId && recipient.inboxId === attempt.destination.inboxId);
+  return record?.recipients.find((recipient) => recipient.instanceId === attempt.destination.instanceId && recipient.mailboxId === attempt.destination.mailboxId);
 }
 
 function requireClaim(recipient, attempt, runtime) {
   if (recipient?.attemptId === attempt.attemptId && recipient.ownerId === runtime.ownerId && recipient.ownerEpoch === runtime.ownerEpoch && recipient.status === "unresolved") return;
 
-  throw new InboxError("ENGINE_BUSY", "The outgoing attempt no longer belongs to this engine.", {
+  throw new AgentMailError("ENGINE_BUSY", "The outbox attempt no longer belongs to this engine.", {
     reason: "attemptChanged",
-    phase: "outgoingClaim",
+    phase: "outboxClaim",
     observedAt: new Date(runtime.now()).toISOString(),
     attemptId: attempt.attemptId,
   });

@@ -1,11 +1,11 @@
 # Receive notices over HTTP
 
-Configure an inbox route with an operator-controlled destination. This is an outbound notification. It doesn't use the transport for sending messages between instances or require an Inbox listener.
+Configure a mailbox route with an operator-controlled destination. The engine posts notifications to this endpoint independently of peer transport. No inbound Agent Mail listener is required.
 
 ```json
 {
   "requestId": "configure-builds",
-  "inboxId": "builds",
+  "mailboxId": "builds",
   "action": {
     "kind": "http",
     "url": "https://receiver.example/notices",
@@ -28,7 +28,7 @@ Omit `credentialRef` for an unauthenticated POST. Otherwise, start the CLI engin
 
 To rotate the token, write its replacement to a new file with restrictive permissions in the same directory. Close the new file, then atomically rename it over the current one so the engine can't read a partial token.
 
-If an attempt finds the configured file empty or missing, the engine blocks the route with `HTTP_CREDENTIAL_INVALID`. Restoring the file alone won't clear the block. Once the file is valid again, run `agent-inbox notification retry --inbox builds --request-id retry-builds-001` with a fresh request ID.
+If an attempt finds the configured file empty or missing, the engine blocks the route with `HTTP_CREDENTIAL_INVALID`. Restoring the file alone won't clear the block. Once the file is valid again, run `agent-mail notification retry --mailbox builds --request-id retry-builds-001` with a fresh request ID.
 
 An embedding host supplies the corresponding function under `credentialProviders` in the options to `startEngine` or `stepEngine`.
 
@@ -46,7 +46,7 @@ Return a bearer token of 1-4,096 characters using letters, digits, `-`, `.`, `_`
 
 ## Acknowledge one notice
 
-The action sends one JSON POST with `Content-Type: application/json` and the compact [notice](spec/interface.md#42-notice-payload). Authenticate the request, enforce your inbox allowlist, and validate the body using `parseJson` and `validateNotice`. Decide what your receiver promises before responding. For durable acceptance, commit the notice before returning `submitted`. For live-only delivery, return `busy` only when you know you declined the notice before submission.
+The action sends one JSON POST with `Content-Type: application/json` and the compact [notice](spec/interface.md#42-notice-payload). Authenticate the request, enforce your mailbox allowlist, and validate the body using `parseJson` and `validateNotice`. Use the notice's `instanceId`, `mailboxId`, and `noticeId` to [inspect its exact membership](api.md#validate-and-inspect-a-notice). Decide what your receiver promises before responding. For durable acceptance, commit the notice before returning `submitted`. For live-only delivery, return `busy` only when you know you declined the notice before submission.
 
 Return HTTP 200 with a complete, uncompressed UTF-8 JSON acknowledgment of at most 8,192 bytes. The HTTP parser also limits response headers to 8,192 bytes. The acknowledgment must match the request's `noticeId`. For example, this response confirms submission of `notice-123`.
 

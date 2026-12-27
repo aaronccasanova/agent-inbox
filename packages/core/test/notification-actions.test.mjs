@@ -10,7 +10,7 @@ import { createFixture } from "../../../tests/helpers.mjs";
 
 import * as core from "../src/index.mjs";
 
-const inboxId = "builds";
+const mailboxId = "builds";
 const binding = { kind: "handler", name: "publish", input: { channel: "main", tags: ["ci"] } };
 
 for (const kind of ["command", "http", "handler"]) {
@@ -46,14 +46,14 @@ for (const kind of ["command", "http", "handler"]) {
       if (kind === "command") core.validateCommandNotice(notice);
       else core.validateNotice(notice);
 
-      const coverage = await fixture.call("listMessages", { inboxId, noticeId: notice.noticeId });
+      const coverage = await fixture.call("listInboxMessages", { mailboxId, noticeId: notice.noticeId });
 
       assert.deepEqual(coverage.items.map((item) => item.messageId), ["first", "second"]);
       assert.equal((await fixture.status()).counts.unreadInbox, 3);
       assert.equal((await fixture.step()).attemptsStarted, 0);
 
       if (outcome === "busy") {
-        const signal = { inboxId, attemptId: attempt.attemptId, requestId: "reconnect" };
+        const signal = { mailboxId, attemptId: attempt.attemptId, requestId: "reconnect" };
 
         await fixture.call("signalNotificationReady", signal);
         const duplicate = await fixture.execute("signalNotificationReady", { ...signal, requestId: "duplicate" });
@@ -72,7 +72,7 @@ for (const kind of ["command", "http", "handler"]) {
 
         assert.equal(route.uncertainHold.attemptId, notice.noticeId);
         await fixture.call("resolveNotificationHold", {
-          requestId: "resolve", inboxId, attemptId: notice.noticeId,
+          requestId: "resolve", mailboxId, attemptId: notice.noticeId,
           routeRevision: route.uncertainHold.routeRevision, expectedRevision: route.revision,
         });
         continue;
@@ -81,7 +81,7 @@ for (const kind of ["command", "http", "handler"]) {
       if (outcome === "blocked") {
         fixture.advance(60000);
         assert.equal((await fixture.step()).attemptsStarted, 0);
-        assert.equal((await fixture.call("retryNotifications", { requestId: "repair", inboxId })).changed, true);
+        assert.equal((await fixture.call("retryNotifications", { requestId: "repair", mailboxId })).changed, true);
         continue;
       }
 
@@ -220,7 +220,7 @@ test.test("Handler inputs are snapshots and restoring an obsolete binding cannot
   assert.equal(status.route.uncertainHold.attemptId, held.attemptId);
   assert.equal((await fixture.step()).attemptsStarted, 0);
   await fixture.call("resolveNotificationHold", {
-    requestId: "resolve", inboxId, attemptId: held.attemptId,
+    requestId: "resolve", mailboxId, attemptId: held.attemptId,
     routeRevision: held.routeRevision, expectedRevision: status.route.revision,
   });
   fixture.advance(1000);
@@ -257,7 +257,7 @@ test.test("A reconnect racing live-only refusal can signal once, then fall back 
   await fixture.step({
     handlers: {
       async publish(notice) {
-        signal = { requestId: "ready", inboxId, attemptId: notice.noticeId };
+        signal = { requestId: "ready", mailboxId, attemptId: notice.noticeId };
         pending = await fixture.execute("signalNotificationReady", signal);
         return { outcome: "busy" };
       },
@@ -331,17 +331,17 @@ async function createReceiver(testContext, kind, uncertainOutcomePolicy = "retry
     advance(milliseconds) { now += milliseconds; },
     configure(action, overrides) {
       return receiver.call("configureRoute", {
-        requestId: `route-${++request}`, inboxId, action, includeEffectId: true, uncertainOutcomePolicy, ...overrides,
+        requestId: `route-${++request}`, mailboxId, action, includeEffectId: true, uncertainOutcomePolicy, ...overrides,
       });
     },
     send(messageId, quiet = false) {
-      return receiver.call("sendMessage", { messageId, senderInboxId: inboxId, recipientInboxIds: [inboxId], body: "private", quiet });
+      return receiver.call("sendMessage", { messageId, senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: "private", quiet });
     },
     step(options) {
       return receiver.call("stepEngine", kind === "command" ? { inspectionExecutableFilePath: process.execPath } : {}, { handlers: { publish }, ...options });
     },
-    status() { return receiver.call("getNotificationStatus", { inboxId }); },
-    async history() { return (await receiver.call("listNotificationAttempts", { inboxId })).items; },
+    status() { return receiver.call("getNotificationStatus", { mailboxId }); },
+    async history() { return (await receiver.call("listNotificationAttempts", { mailboxId })).items; },
     setOutcome(outcome) { fs.writeFileSync(resultFilePath, JSON.stringify({ version: 1, outcome })); },
     getNotices() {
       if (!fs.existsSync(noticesFilePath)) return [];
@@ -349,9 +349,9 @@ async function createReceiver(testContext, kind, uncertainOutcomePolicy = "retry
     },
   };
 
-  await receiver.call("createInbox", { inboxId });
+  await receiver.call("createMailbox", { mailboxId });
   await receiver.configure(action);
-  await receiver.call("setRouteEnabled", { requestId: "enable", inboxId, enabled: true });
+  await receiver.call("setRouteEnabled", { requestId: "enable", mailboxId, enabled: true });
   receiver.setOutcome("submitted");
   return receiver;
 }

@@ -1,5 +1,5 @@
 {
-  "name": "@agent-inbox/cli",
+  "name": "@agent-mail/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,9 +11,9 @@
     "dist"
   ],
   "bin": {
-    "agent-inbox": "./dist/index.mjs"
+    "agent-mail": "./dist/index.mjs"
   },
   "dependencies": {
-    "@agent-inbox/core": "workspace:*"
+    "@agent-mail/core": "workspace:*"
   }
 }

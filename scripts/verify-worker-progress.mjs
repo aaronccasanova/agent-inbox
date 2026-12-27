@@ -21,7 +21,7 @@ const clientOperationCount = 60;
 const workloadDeadlineMs = 60000;
 
 export async function verifyWorkerProgress() {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-inbox-worker-progress-'));
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-mail-worker-progress-'));
   const databaseFilePath = path.join(fixtureDirPath, 'state.sqlite');
   const context = { instanceManifestFilePath: path.join(fixtureDirPath, 'instance.json') };
   const children = [];
@@ -46,7 +46,7 @@ export async function verifyWorkerProgress() {
       storage: { driver: 'sqlite', options: { databaseFilePath } },
     }));
 
-    for (const inboxId of ['sender', 'recipient']) requireSuccess(await execute('createInbox', { inboxId }, context));
+    for (const mailboxId of ['sender', 'recipient']) requireSuccess(await execute('createMailbox', { mailboxId }, context));
 
     report.seed = seedHistory(context);
 
@@ -131,7 +131,7 @@ export async function verifyWorkerProgress() {
             && recipient.receipt.position === item.metadata.position
             && recipient.receipt.acceptedAt === item.metadata.acceptedAt
             && recipient.receipt.instanceId === state.instance.instanceId
-            && recipient.receipt.inboxId === 'recipient'),
+            && recipient.receipt.mailboxId === 'recipient'),
           bodyMatches: Boolean(item && JSON.stringify(state.loadBody(item.bodyRef)) === JSON.stringify(`pending-body-${messageId}`)),
         };
       }));
@@ -158,7 +158,7 @@ function seedHistory(context) {
       for (let index = 0; index < historyCount; index += 1) {
         const prefix = `history-${index}:`;
         const input = normalizeInput('sendMessage', {
-          messageId: `history-${index}`, senderInboxId: 'sender', recipientInboxIds: ['recipient'],
+          messageId: `history-${index}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'worker-progress', mailboxId: 'recipient' }],
           body: prefix + 'x'.repeat(bodyBytes - Buffer.byteLength(prefix) - 2), quiet: true,
         });
 
@@ -181,7 +181,7 @@ function seedHistory(context) {
 function spawnWorker(request) {
   const processHandle = childProcess.spawn(process.execPath, ['--no-warnings', scriptFilePath], {
     cwd: projectDirPath,
-    env: { ...process.env, AGENT_INBOX_PROGRESS_WORKER: JSON.stringify(request) },
+    env: { ...process.env, AGENT_MAIL_PROGRESS_WORKER: JSON.stringify(request) },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   const worker = { process: processHandle, finished: false };
@@ -292,15 +292,15 @@ async function runWorker(request) {
 
       if (request.kind === 'sender') {
         result = await execute('sendMessage', {
-          messageId: pendingMessageIds[index], senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: `pending-body-${pendingMessageIds[index]}`, quiet: true,
+          messageId: pendingMessageIds[index], senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'worker-progress', mailboxId: 'recipient' }], body: `pending-body-${pendingMessageIds[index]}`, quiet: true,
         }, store, { recipientAvailability: () => ({ code: 'STORAGE_UNAVAILABLE', evidence: 'notAccepted' }) });
-        if (result.data?.overall !== 'unresolved' || !result.data?.outgoingRecorded) throw new Error(`Expected durable pending commitment: ${JSON.stringify(result)}`);
+        if (result.data?.overall !== 'unresolved') throw new Error(`Expected durable pending commitment: ${JSON.stringify(result)}`);
       }
-      if (request.kind === 'send') result = await execute('sendMessage', { messageId: `load-${index}`, senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: `load-${index}` + 'y'.repeat(1000), quiet: true }, store);
-      if (request.kind === 'readState') result = await execute('setReadState', { requestId: `read-${index}`, inboxId: 'recipient', messageIds: ['history-0'], readState: index % 2 ? 'read' : 'unread' }, store);
+      if (request.kind === 'send') result = await execute('sendMessage', { messageId: `load-${index}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'worker-progress', mailboxId: 'recipient' }], body: `load-${index}` + 'y'.repeat(1000), quiet: true }, store);
+      if (request.kind === 'readState') result = await execute('setReadState', { requestId: `read-${index}`, mailboxId: 'recipient', messageIds: ['history-0'], readState: index % 2 ? 'read' : 'unread' }, store);
       if (request.kind === 'page') {
-        result = await execute('listOutgoingMessages', { inboxId: 'sender', limit: 100 }, store);
-        if (result.data?.items.length !== 100) throw new Error('Expected 100 outgoing page candidates.');
+        result = await execute('listOutboxMessages', { mailboxId: 'sender', limit: 100 }, store);
+        if (result.data?.items.length !== 100) throw new Error('Expected 100 outbox page candidates.');
       }
 
       requireSuccess(result);
@@ -327,9 +327,9 @@ function getSourceDigest() {
   return hash.digest('hex');
 }
 
-if (process.env.AGENT_INBOX_PROGRESS_WORKER) {
+if (process.env.AGENT_MAIL_PROGRESS_WORKER) {
   try {
-    const result = await runWorker(JSON.parse(process.env.AGENT_INBOX_PROGRESS_WORKER));
+    const result = await runWorker(JSON.parse(process.env.AGENT_MAIL_PROGRESS_WORKER));
     await new Promise((resolve) => process.send({ event: 'result', result }, resolve));
   } catch (error) {
     process.stderr.write(`${error.stack}\n`);

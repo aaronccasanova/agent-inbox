@@ -22,11 +22,11 @@ async function installSnapshot() {
     const snapshotDirPath = options.snapshotDirPath ?? await packageSnapshot();
     const snapshot = JSON.parse(await fs.readFile(path.join(snapshotDirPath, "snapshot.json"), "utf8"));
 
-    if (snapshot.version !== 1 || snapshot.distribution !== "local-source-snapshot") throw new Error("Unsupported snapshot format.");
+    if (snapshot.product !== "agent-mail" || snapshot.version !== 1 || snapshot.distribution !== "local-source-snapshot") throw new Error("Unsupported snapshot format.");
 
     await fs.mkdir(path.dirname(options.destinationDirPath), { recursive: true });
     await fs.cp(snapshotDirPath, options.destinationDirPath, { recursive: true, dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
-    process.stdout.write(`${path.join(options.destinationDirPath, "bin/agent-inbox")}\n`);
+    process.stdout.write(`${path.join(options.destinationDirPath, "bin/agent-mail")}\n`);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;

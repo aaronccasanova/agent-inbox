@@ -8,8 +8,8 @@ import { stepEngine } from '../src/engine.mjs';
 import { execute } from '../src/index.mjs';
 import { openStore } from '../src/storage.mjs';
 
-test.test('O19: bounded storage work outlasting one lease settles all admitted outgoing messages under the same renewed owner', async (testContext) => {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-inbox-worker-scheduling-'));
+test.test('O19: bounded storage work outlasting one lease settles all admitted outbox messages under the same renewed owner', async (testContext) => {
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-mail-worker-scheduling-'));
   const context = { instanceManifestFilePath: path.join(fixtureDirPath, 'instance.json') };
   const startedAt = Date.parse('2030-01-01T00:00:00.000Z');
   let elapsedMs = 0;
@@ -28,11 +28,11 @@ test.test('O19: bounded storage work outlasting one lease settles all admitted o
 
   store = openStore(context);
 
-  for (const inboxId of ['sender', 'recipient']) assert.equal((await execute('createInbox', { inboxId }, store)).ok, true);
+  for (const mailboxId of ['sender', 'recipient']) assert.equal((await execute('createMailbox', { mailboxId }, store)).ok, true);
 
   for (let index = 0; index < 8; index += 1) {
     const result = await execute('sendMessage', {
-      messageId: `pending-${index}`, senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: `body-${index}`, quiet: true,
+      messageId: `pending-${index}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'worker-scheduling', mailboxId: 'recipient' }], body: `body-${index}`, quiet: true,
     }, store, { clock, recipientAvailability: () => ({ code: 'STORAGE_UNAVAILABLE', evidence: 'notAccepted' }) });
 
     assert.equal(result.ok, true, JSON.stringify(result.error));
@@ -61,8 +61,8 @@ test.test('O19: bounded storage work outlasting one lease settles all admitted o
   const result = await stepEngine(boundedStore, { inspectionExecutableFilePath: process.execPath, maxAttempts: 8 }, { clock });
 
   assert.ok(elapsedMs > 10000, 'The bounded operations must collectively outlast the ownership lease.');
-  assert.equal(result.outgoingAttemptsStarted, 8);
-  assert.equal(result.outgoingAttemptsSettled, 8);
+  assert.equal(result.outboxAttemptsStarted, 8);
+  assert.equal(result.outboxAttemptsSettled, 8);
   assert.equal(result.engineObservation.status, 'stopped');
   assert.equal(result.engineObservation.ownerEpoch, '1');
   assert.deepEqual(result.uncertainAttemptIds, []);

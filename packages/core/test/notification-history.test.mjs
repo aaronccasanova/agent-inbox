@@ -11,38 +11,38 @@ import { openStore } from "../src/storage.mjs";
 
 const submitted = { outcome: "submitted", code: null, diagnostic: null, diagnosticTruncated: false };
 const mutationOperations = new Set([
-  "configureRoute", "setRouteEnabled", "setReadState", "setPlacement", "deleteMessages", "setInstanceSettings", "setNotificationMode",
+  "configureRoute", "setRouteEnabled", "setReadState", "setPlacement", "deleteInboxMessages", "setInstanceSettings", "setNotificationMode",
 ]);
 
 test.test("Message history uses exact admission membership and excludes a later arrival", async (testContext) => {
   const fixture = await createFixture(testContext);
 
-  await fixture.call("sendMessage", { messageId: "target", recipientInboxIds: ["receiver"], body: "Target message" });
-  await fixture.call("sendMessage", { messageId: "companion", recipientInboxIds: ["receiver"], body: "Covered together" });
+  await fixture.call("sendMessage", { messageId: "target", recipientAddresses: [{ instanceId: "history-test", mailboxId: "receiver" }], body: "Target message" });
+  await fixture.call("sendMessage", { messageId: "companion", recipientAddresses: [{ instanceId: "history-test", mailboxId: "receiver" }], body: "Covered together" });
 
   let firstAttemptId;
 
   await fixture.step(async (_action, notice) => {
     firstAttemptId = notice.noticeId;
 
-    const activePage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+    const activePage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
     assert.deepEqual(activePage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
     assert.equal(activePage.items[0].outcome, null);
     assert.equal(activePage.items[0].coveredCount, 2);
 
-    await fixture.call("sendMessage", { messageId: "later", recipientInboxIds: ["receiver"], body: "Arrived after admission" });
+    await fixture.call("sendMessage", { messageId: "later", recipientAddresses: [{ instanceId: "history-test", mailboxId: "receiver" }], body: "Arrived after admission" });
 
-    const laterPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "later" });
+    const laterPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "later" });
 
     assert.deepEqual(laterPage.items, []);
     return { outcome: "temporaryFailure", code: "ENDPOINT_UNAVAILABLE", diagnostic: "Endpoint unavailable" };
   });
 
-  const unfilteredPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+  const unfilteredPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
   for (const messageId of ["target", "companion"]) {
-    const settledPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId });
+    const settledPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId });
 
     assert.deepEqual(settledPage.items, unfilteredPage.items);
     assert.equal(Object.hasOwn(settledPage.items[0], "body"), false);
@@ -54,12 +54,12 @@ test.test("Message history uses exact admission membership and excludes a later 
     assert.equal(settledPage.items[0].coveredCount, 2);
   }
 
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target", "companion"], readState: "read" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["target", "companion"], readState: "read" });
   fixture.advance(5000);
   await fixture.step();
 
-  const targetPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
-  const laterPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "later" });
+  const targetPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
+  const laterPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "later" });
 
   assert.deepEqual(targetPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
   assert.equal(targetPage.items[0].outcome, "temporaryFailure");
@@ -76,20 +76,20 @@ test.test("Message history uses exact admission membership and excludes a later 
 test.test("Filtered history retains active and settled attempts across generations, route replacement, deletion, and reopen", async (testContext) => {
   const fixture = await createFixture(testContext);
 
-  await fixture.call("sendMessage", { messageId: "target", recipientInboxIds: ["receiver"], body: "Retain this history" });
+  await fixture.call("sendMessage", { messageId: "target", recipientAddresses: [{ instanceId: "history-test", mailboxId: "receiver" }], body: "Retain this history" });
 
   let originalRouteRevision;
 
   await fixture.step(async () => {
-    const originalPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+    const originalPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
     originalRouteRevision = originalPage.items[0].routeRevision;
     assert.equal(originalPage.items[0].outcome, null);
 
-    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target"], readState: "read" });
-    await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["target"], placement: "archived" });
+    await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["target"], readState: "read" });
+    await fixture.call("setPlacement", { mailboxId: "receiver", messageIds: ["target"], placement: "archived" });
     await fixture.call("configureRoute", {
-      inboxId: "receiver",
+      mailboxId: "receiver",
       action: {
         kind: "command",
         executableFilePath: process.execPath,
@@ -99,14 +99,14 @@ test.test("Filtered history retains active and settled attempts across generatio
       scheduleOverrides: { minimumIntervalMs: 5000 },
     });
 
-    const reboundPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+    const reboundPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
     assert.deepEqual(reboundPage.items, originalPage.items);
 
-    await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["target"], placement: "inbox" });
-    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["target"], readState: "unread" });
+    await fixture.call("setPlacement", { mailboxId: "receiver", messageIds: ["target"], placement: "inbox" });
+    await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["target"], readState: "unread" });
 
-    const notificationStatus = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["target"] });
+    const notificationStatus = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["target"] });
 
     assert.equal(notificationStatus.messages[0].generation, "2");
     return submitted;
@@ -115,7 +115,7 @@ test.test("Filtered history retains active and settled attempts across generatio
   fixture.advance(5000);
 
   await fixture.step(async () => {
-    const activePage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+    const activePage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
     assert.equal(activePage.items.length, 2);
     assert.equal(activePage.items[0].routeRevision, originalRouteRevision);
@@ -126,27 +126,27 @@ test.test("Filtered history retains active and settled attempts across generatio
     return submitted;
   });
 
-  const settledPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+  const settledPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
   assert.deepEqual(settledPage.items.map((attempt) => attempt.outcome), ["submitted", "submitted"]);
 
   await fixture.call("setNotificationMode", {
-    scope: { kind: "messages", inboxId: "receiver", messageIds: ["target"] },
-    notificationMode: { mode: "suppressed" },
+    scope: { kind: "messages", mailboxId: "receiver", messageIds: ["target"] },
+    notificationMode: { mode: "muted" },
   });
 
-  const suppressedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+  const mutedPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
-  assert.deepEqual(suppressedPage.items, settledPage.items);
+  assert.deepEqual(mutedPage.items, settledPage.items);
 
   for (const [operation, input] of [
     ["setReadState", { readState: "read" }],
     ["setPlacement", { placement: "archived" }],
-    ["deleteMessages", {}],
+    ["deleteInboxMessages", {}],
   ]) {
-    await fixture.call(operation, { inboxId: "receiver", messageIds: ["target"], ...input });
+    await fixture.call(operation, { mailboxId: "receiver", messageIds: ["target"], ...input });
 
-    const retainedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+    const retainedPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
     assert.deepEqual(retainedPage.items, settledPage.items);
   }
@@ -154,7 +154,7 @@ test.test("Filtered history retains active and settled attempts across generatio
   const reopenedStore = openStore(fixture.context);
 
   try {
-    const reopenedResult = await execute("listNotificationAttempts", { inboxId: "receiver", messageId: "target" }, reopenedStore);
+    const reopenedResult = await execute("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" }, reopenedStore);
 
     assert.equal(reopenedResult.ok, true, JSON.stringify(reopenedResult.error));
     assert.deepEqual(reopenedResult.data.items, settledPage.items);
@@ -163,25 +163,25 @@ test.test("Filtered history retains active and settled attempts across generatio
   }
 });
 
-test.test("Unknown message IDs and IDs without coverage in the selected inbox return ordinary empty history", async (testContext) => {
+test.test("Unknown message IDs and IDs without coverage in the selected mailbox return ordinary empty history", async (testContext) => {
   const fixture = await createFixture(testContext);
   const attemptId = await createSettledAttempt(fixture, "target");
 
-  await fixture.call("createInbox", { inboxId: "other-inbox" });
+  await fixture.call("createMailbox", { mailboxId: "other-mailbox" });
 
-  const unknownPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "unknown-message" });
-  const otherInboxPage = await fixture.call("listNotificationAttempts", { inboxId: "other-inbox", messageId: "target" });
-  const unfilteredPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+  const unknownPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "unknown-message" });
+  const otherMailboxPage = await fixture.call("listNotificationAttempts", { mailboxId: "other-mailbox", messageId: "target" });
+  const unfilteredPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
   assert.deepEqual(unknownPage.items, []);
   assert.equal(unknownPage.nextCursor, null);
   assert.equal(unknownPage.upperPosition, "1");
   assert.equal(unknownPage.earliestRetainedPosition, "1");
   assert.equal(unknownPage.historyTruncated, false);
-  assert.deepEqual(otherInboxPage.items, []);
-  assert.equal(otherInboxPage.upperPosition, "0");
-  assert.equal(otherInboxPage.earliestRetainedPosition, null);
-  assert.equal(otherInboxPage.historyTruncated, false);
+  assert.deepEqual(otherMailboxPage.items, []);
+  assert.equal(otherMailboxPage.upperPosition, "0");
+  assert.equal(otherMailboxPage.earliestRetainedPosition, null);
+  assert.equal(otherMailboxPage.historyTruncated, false);
   assert.deepEqual(unfilteredPage.items.map((attempt) => attempt.attemptId), [attemptId]);
 });
 
@@ -192,15 +192,15 @@ test.test("Filtered cursors inherit message ID, reject changes, preserve empty s
   await createSettledAttempt(fixture, "other");
 
   const thirdAttemptId = await createSettledAttempt(fixture, "target");
-  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1 });
+  const firstPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target", limit: 1 });
 
   assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
   assert.equal(firstPage.upperPosition, "3");
   assert.ok(firstPage.nextCursor);
 
   const newestAttemptId = await createSettledAttempt(fixture, "target");
-  const inheritedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
-  const explicitPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1, cursor: firstPage.nextCursor });
+  const inheritedPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", cursor: firstPage.nextCursor });
+  const explicitPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target", limit: 1, cursor: firstPage.nextCursor });
 
   assert.deepEqual(inheritedPage.items, []);
   assert.ok(inheritedPage.nextCursor);
@@ -208,14 +208,14 @@ test.test("Filtered cursors inherit message ID, reject changes, preserve empty s
   assert.equal(inheritedPage.upperPosition, "3");
 
   const changedFilter = await execute("listNotificationAttempts", {
-    inboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor,
+    mailboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor,
   }, fixture.store);
 
   assert.equal(changedFilter.ok, false);
   assert.equal(changedFilter.error.code, "CURSOR_INVALID");
 
-  const lastPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: inheritedPage.nextCursor });
-  const freshPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target" });
+  const lastPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", cursor: inheritedPage.nextCursor });
+  const freshPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target" });
 
   assert.deepEqual(lastPage.items.map((attempt) => attempt.attemptId), [thirdAttemptId]);
   assert.equal(lastPage.nextCursor, null);
@@ -224,31 +224,31 @@ test.test("Filtered cursors inherit message ID, reject changes, preserve empty s
   assert.equal(freshPage.upperPosition, "4");
 });
 
-test.test("Unfiltered cursors retain their legacy empty-filter shape and reject adding a message filter", async (testContext) => {
+test.test("Unfiltered cursors have empty filters and reject adding a message filter", async (testContext) => {
   const fixture = await createFixture(testContext);
 
   await createSettledAttempt(fixture, "target");
 
   const secondAttemptId = await createSettledAttempt(fixture, "other");
-  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", limit: 1 });
+  const firstPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", limit: 1 });
   const cursorPayload = JSON.parse(Buffer.from(firstPage.nextCursor.split(".")[0], "base64url").toString("utf8"));
 
   assert.deepEqual(cursorPayload.filters, {});
 
-  const continuedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
+  const continuedPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", cursor: firstPage.nextCursor });
 
   assert.deepEqual(continuedPage.items.map((attempt) => attempt.attemptId), [secondAttemptId]);
   assert.equal(continuedPage.nextCursor, null);
 
   const addedFilter = await execute("listNotificationAttempts", {
-    inboxId: "receiver", messageId: "target", cursor: firstPage.nextCursor,
+    mailboxId: "receiver", messageId: "target", cursor: firstPage.nextCursor,
   }, fixture.store);
 
   assert.equal(addedFilter.ok, false);
   assert.equal(addedFilter.error.code, "CURSOR_INVALID");
 });
 
-test.test("Filtered history reports inbox-wide retention boundaries even for empty pages and pruning between pages", async (testContext) => {
+test.test("Filtered history reports mailbox-wide retention boundaries even for empty pages and pruning between pages", async (testContext) => {
   const fixture = await createFixture(testContext, { engine: { attemptHistoryCount: 3 } });
 
   await createSettledAttempt(fixture, "other");
@@ -257,8 +257,8 @@ test.test("Filtered history reports inbox-wide retention boundaries even for emp
 
   await createSettledAttempt(fixture, "other");
 
-  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 2 });
-  const unknownPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "unknown-message" });
+  const firstPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target", limit: 2 });
+  const unknownPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "unknown-message" });
 
   assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [targetAttemptId]);
   assert.equal(firstPage.items[0].position, "2");
@@ -272,7 +272,7 @@ test.test("Filtered history reports inbox-wide retention boundaries even for emp
   await fixture.call("setInstanceSettings", { settings: { engine: { attemptHistoryCount: 1 } } });
   await createSettledAttempt(fixture, "other");
 
-  const continuedPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", cursor: firstPage.nextCursor });
+  const continuedPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", cursor: firstPage.nextCursor });
 
   assert.deepEqual(continuedPage.items, []);
   assert.equal(continuedPage.nextCursor, null);
@@ -281,7 +281,7 @@ test.test("Filtered history reports inbox-wide retention boundaries even for emp
   assert.equal(continuedPage.historyTruncated, true);
 
   for (const messageId of ["target", "unknown-message"]) {
-    const emptyPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId });
+    const emptyPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId });
 
     assert.deepEqual(emptyPage.items, []);
     assert.equal(emptyPage.nextCursor, null);
@@ -315,7 +315,7 @@ test.test("Message membership checks are limited to the current attempt scan pag
     return state;
   }
 
-  const firstPage = listNotificationAttempts(readObservedState(), { inboxId: "receiver", messageId: "target", limit: 1 });
+  const firstPage = listNotificationAttempts(readObservedState(), { mailboxId: "receiver", messageId: "target", limit: 1 });
 
   assert.deepEqual(coverageAccesses, [firstAttemptId]);
   assert.deepEqual(firstPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
@@ -328,7 +328,7 @@ test.test("Message membership checks are limited to the current attempt scan pag
   assert.ok(stateWithNewAttempt.attempts[newestAttemptId]);
   coverageAccesses.length = 0;
 
-  const continuedPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: firstPage.nextCursor });
+  const continuedPage = listNotificationAttempts(stateWithNewAttempt, { mailboxId: "receiver", cursor: firstPage.nextCursor });
 
   assert.deepEqual(coverageAccesses, [secondAttemptId]);
   assert.deepEqual(continuedPage.items, []);
@@ -336,7 +336,7 @@ test.test("Message membership checks are limited to the current attempt scan pag
   assert.ok(continuedPage.nextCursor);
   coverageAccesses.length = 0;
 
-  const terminalPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: continuedPage.nextCursor });
+  const terminalPage = listNotificationAttempts(stateWithNewAttempt, { mailboxId: "receiver", cursor: continuedPage.nextCursor });
 
   assert.deepEqual(coverageAccesses, [thirdAttemptId]);
   assert.deepEqual(terminalPage.items.map((attempt) => attempt.attemptId), [thirdAttemptId]);
@@ -344,34 +344,34 @@ test.test("Message membership checks are limited to the current attempt scan pag
   assert.equal(terminalPage.nextCursor, null);
   coverageAccesses.length = 0;
 
-  const unfilteredPage = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", limit: 1 });
-  const unfilteredContinuation = listNotificationAttempts(stateWithNewAttempt, { inboxId: "receiver", cursor: unfilteredPage.nextCursor });
+  const unfilteredPage = listNotificationAttempts(stateWithNewAttempt, { mailboxId: "receiver", limit: 1 });
+  const unfilteredContinuation = listNotificationAttempts(stateWithNewAttempt, { mailboxId: "receiver", cursor: unfilteredPage.nextCursor });
 
   assert.deepEqual(coverageAccesses, []);
   assert.deepEqual(unfilteredPage.items.map((attempt) => attempt.attemptId), [firstAttemptId]);
   assert.deepEqual(unfilteredContinuation.items.map((attempt) => attempt.attemptId), [secondAttemptId]);
 });
 
-test.test("History errors preserve inbox lookup precedence while invalid cursors remain authoritative", async (testContext) => {
+test.test("History errors preserve mailbox lookup precedence while invalid cursors remain authoritative", async (testContext) => {
   const fixture = await createFixture(testContext, { limits: { pageSize: 1, pageSizeMax: 2 } });
 
   await createSettledAttempt(fixture, "target");
   await createSettledAttempt(fixture, "other");
 
-  const firstPage = await fixture.call("listNotificationAttempts", { inboxId: "receiver", messageId: "target", limit: 1 });
+  const firstPage = await fixture.call("listNotificationAttempts", { mailboxId: "receiver", messageId: "target", limit: 1 });
 
   assert.ok(firstPage.nextCursor);
 
   for (const expectation of [
-    { input: { inboxId: "missing", limit: 3 }, code: "INBOX_NOT_FOUND" },
-    { input: { inboxId: "missing", messageId: "target", limit: 3 }, code: "INBOX_NOT_FOUND" },
-    { input: { inboxId: "receiver", limit: 3 }, code: "LIMIT_EXCEEDED" },
-    { input: { inboxId: "receiver", messageId: "target", limit: 3 }, code: "LIMIT_EXCEEDED" },
-    { input: { inboxId: "missing", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
-    { input: { inboxId: "missing", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
-    { input: { inboxId: "receiver", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
-    { input: { inboxId: "receiver", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
-    { input: { inboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+    { input: { mailboxId: "missing", limit: 3 }, code: "MAILBOX_NOT_FOUND" },
+    { input: { mailboxId: "missing", messageId: "target", limit: 3 }, code: "MAILBOX_NOT_FOUND" },
+    { input: { mailboxId: "receiver", limit: 3 }, code: "LIMIT_EXCEEDED" },
+    { input: { mailboxId: "receiver", messageId: "target", limit: 3 }, code: "LIMIT_EXCEEDED" },
+    { input: { mailboxId: "missing", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
+    { input: { mailboxId: "missing", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+    { input: { mailboxId: "receiver", limit: 3, cursor: "malformed-cursor" }, code: "CURSOR_INVALID" },
+    { input: { mailboxId: "receiver", limit: 3, cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
+    { input: { mailboxId: "receiver", messageId: "other", cursor: firstPage.nextCursor }, code: "CURSOR_INVALID" },
   ]) {
     const result = await execute("listNotificationAttempts", expectation.input, fixture.store);
 
@@ -381,15 +381,15 @@ test.test("History errors preserve inbox lookup precedence while invalid cursors
 });
 
 async function createFixture(testContext, settings = {}) {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-history-"));
-  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json"), defaultInboxId: "receiver" };
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-history-"));
+  const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json"), defaultMailboxId: "receiver" };
   let now = Date.parse("2030-01-01T00:00:00.000Z");
   let requestNumber = 0;
 
   const creation = await execute("createInstance", {
     instanceId: "history-test",
     manifestFilePath: context.instanceManifestFilePath,
-    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "inbox.sqlite") } },
+    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "mailbox.sqlite") } },
     settings,
   });
 
@@ -429,9 +429,9 @@ async function createFixture(testContext, settings = {}) {
     },
   };
 
-  await fixture.call("createInbox", { inboxId: "receiver" });
+  await fixture.call("createMailbox", { mailboxId: "receiver" });
   await fixture.call("configureRoute", {
-    inboxId: "receiver",
+    mailboxId: "receiver",
     action: {
       kind: "command",
       executableFilePath: process.execPath,
@@ -439,14 +439,14 @@ async function createFixture(testContext, settings = {}) {
       workingDirPath: fixtureDirPath,
     },
   });
-  await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: true });
+  await fixture.call("setRouteEnabled", { mailboxId: "receiver", enabled: true });
 
   return fixture;
 }
 
 async function createSettledAttempt(fixture, messageId) {
-  await fixture.call("sendMessage", { messageId, recipientInboxIds: ["receiver"], body: "History fixture message" });
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: [messageId], readState: "unread" });
+  await fixture.call("sendMessage", { messageId, recipientAddresses: [{ instanceId: "history-test", mailboxId: "receiver" }], body: "History fixture message" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: [messageId], readState: "unread" });
   fixture.advance(5000);
 
   let attemptId;
@@ -455,7 +455,7 @@ async function createSettledAttempt(fixture, messageId) {
     attemptId = notice.noticeId;
     return submitted;
   });
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: [messageId], readState: "read" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: [messageId], readState: "read" });
 
   return attemptId;
 }

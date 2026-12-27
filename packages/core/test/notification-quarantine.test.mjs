@@ -12,7 +12,7 @@ import { openStore } from "../src/storage.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
 
-test.test("Quarantine blocks restored notification and outgoing steps after pacing expires and routes are re-enabled", async (testContext) => {
+test.test("Quarantine blocks restored notification and outbox steps after pacing expires and routes are re-enabled", async (testContext) => {
   const fixture = await createNotificationFixture(testContext);
   const submitted = await execute("stepEngine", inspection, fixture.context, { clock: fixture.clock });
 
@@ -21,45 +21,45 @@ test.test("Quarantine blocks restored notification and outgoing steps after paci
   assert.equal(fs.readFileSync(fixture.markerFilePath, "utf8"), "notification\n");
   fs.unlinkSync(fixture.markerFilePath);
 
-  await addPendingOutgoing(fixture);
+  await addPendingOutbox(fixture);
   const backupManifestFilePath = createBackup(fixture);
 
-  assert.equal((await fixture.call("setReadState", { requestId: "later-read", inboxId: "receiver", messageIds: ["notice"], readState: "read" })).ok, true);
-  assert.equal((await fixture.call("setRouteEnabled", { requestId: "later-disable", inboxId: "receiver", enabled: false })).ok, true);
-  assert.equal((await fixture.call("cancelOutgoingMessage", { requestId: "later-cancel", inboxId: "sender", messageId: "pending" })).ok, true);
+  assert.equal((await fixture.call("setReadState", { requestId: "later-read", mailboxId: "receiver", messageIds: ["notice"], readState: "read" })).ok, true);
+  assert.equal((await fixture.call("setRouteEnabled", { requestId: "later-disable", mailboxId: "receiver", enabled: false })).ok, true);
+  assert.equal((await fixture.call("cancelOutboxMessage", { requestId: "later-cancel", mailboxId: "sender", messageId: "pending" })).ok, true);
 
   fixture.advance(60000);
   const context = await restoreFixture(fixture, backupManifestFilePath, "step");
   const store = openStore(context);
   const before = store.read((state) => ({ item: state.messages.receiver.notice, routeProgress: state.routes.receiver.progress, attempts: state.attempts }));
   store.close();
-  let outgoingInvocations = 0;
-  const options = { clock: fixture.clock, deliverOutgoing() { outgoingInvocations += 1; throw new Error("Quarantined outgoing invocation"); } };
+  let outboxInvocations = 0;
+  const options = { clock: fixture.clock, deliverOutbox() { outboxInvocations += 1; throw new Error("Quarantined outbox invocation"); } };
 
   const step = await execute("stepEngine", { ...inspection, maxAttempts: 2 }, context, options);
 
   assert.equal(step.ok, true, JSON.stringify(step));
   assert.equal(step.data.attemptsStarted, 0);
-  assert.equal(step.data.outgoingAttemptsStarted, 0);
+  assert.equal(step.data.outboxAttemptsStarted, 0);
   assert.equal(step.data.nextEvaluationAt, null);
   assert.equal(fs.existsSync(fixture.markerFilePath), false);
-  assert.equal(outgoingInvocations, 0);
+  assert.equal(outboxInvocations, 0);
 
-  const status = await execute("getNotificationStatus", { inboxId: "receiver", messageIds: ["notice"] }, context, options);
+  const status = await execute("getNotificationStatus", { mailboxId: "receiver", messageIds: ["notice"] }, context, options);
 
   assert.equal(status.data.counts.due, 1);
   assert.equal(status.data.messages[0].eligible, true);
   assert.ok(status.data.gateReasons.includes("recoveryBlocked"));
   assert.ok(status.data.messages[0].gateReasons.includes("recoveryBlocked"));
   assert.equal(status.data.nextEvaluationAt, null);
-  assert.equal((await execute("getMessage", { inboxId: "receiver", messageId: "notice" }, context)).data.body, "retained notification body");
-  assert.equal((await execute("getOutgoingMessage", { inboxId: "sender", messageId: "pending" }, context)).data.body, "retained outgoing body");
+  assert.equal((await execute("getInboxMessage", { mailboxId: "receiver", messageId: "notice" }, context)).data.body, "retained notification body");
+  assert.equal((await execute("getOutboxMessage", { mailboxId: "sender", messageId: "pending" }, context)).data.body, "retained outbox body");
 
   for (const enabled of [false, true]) {
-    assert.equal((await execute("setRouteEnabled", { requestId: `restore-enable-${enabled}`, inboxId: "receiver", enabled }, context)).ok, true);
+    assert.equal((await execute("setRouteEnabled", { requestId: `restore-enable-${enabled}`, mailboxId: "receiver", enabled }, context)).ok, true);
   }
 
-  assert.equal((await execute("retryNotifications", { requestId: "restore-retry", inboxId: "receiver" }, context)).ok, true);
+  assert.equal((await execute("retryNotifications", { requestId: "restore-retry", mailboxId: "receiver" }, context)).ok, true);
   fixture.advance(3600000);
   const repeated = await execute("stepEngine", { ...inspection, maxAttempts: 2 }, context, options);
 
@@ -67,7 +67,7 @@ test.test("Quarantine blocks restored notification and outgoing steps after paci
   assert.equal(repeated.data.attemptsStarted, 0);
   assert.equal(repeated.data.nextEvaluationAt, null);
   assert.equal(fs.existsSync(fixture.markerFilePath), false);
-  assert.equal(outgoingInvocations, 0);
+  assert.equal(outboxInvocations, 0);
 
   const reopened = openStore(context);
   assert.deepEqual(reopened.read((state) => state.messages.receiver.notice), before.item);
@@ -78,25 +78,25 @@ test.test("Quarantine blocks restored notification and outgoing steps after paci
 
 test.test("Quarantine blocks both actions throughout a restored foreground engine run", async (testContext) => {
   const fixture = await createNotificationFixture(testContext);
-  await addPendingOutgoing(fixture);
+  await addPendingOutbox(fixture);
   fixture.advance(60000);
   const context = await restoreFixture(fixture, createBackup(fixture), "run");
-  let outgoingInvocations = 0;
+  let outboxInvocations = 0;
   const handle = await startEngine(context, inspection, {
     clock: fixture.clock,
-    deliverOutgoing() { outgoingInvocations += 1; throw new Error("Quarantined outgoing invocation"); },
+    deliverOutbox() { outboxInvocations += 1; throw new Error("Quarantined outbox invocation"); },
   });
 
   try {
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.equal(fs.existsSync(fixture.markerFilePath), false);
-    assert.equal(outgoingInvocations, 0);
-    const attempts = await execute("listNotificationAttempts", { inboxId: "receiver" }, context);
+    assert.equal(outboxInvocations, 0);
+    const attempts = await execute("listNotificationAttempts", { mailboxId: "receiver" }, context);
     assert.deepEqual(attempts.data.items, []);
     const pending = await execute("getSendStatus", { messageId: "pending" }, context);
     assert.equal(pending.data.sendResult.recipients[0].attemptCount, 0);
     assert.equal(pending.data.sendResult.recipients[0].dispatchState, "blocked");
-    const status = await execute("getNotificationStatus", { inboxId: "receiver" }, context, { clock: fixture.clock });
+    const status = await execute("getNotificationStatus", { mailboxId: "receiver" }, context, { clock: fixture.clock });
     assert.equal(status.data.engineObservation.status, "running");
     assert.ok(status.data.gateReasons.includes("recoveryBlocked"));
     assert.equal(status.data.nextEvaluationAt, null);
@@ -127,7 +127,7 @@ test.test("Quarantined active notice history remains inspectable without expired
 
     assert.ok(attemptId);
     assert.equal(before.attempts[attemptId].outcome, null);
-    const signal = await execute("signalNotificationReady", { requestId: "historical", inboxId: "receiver", attemptId }, store);
+    const signal = await execute("signalNotificationReady", { requestId: "historical", mailboxId: "receiver", attemptId }, store);
 
     assert.equal(signal.error.code, "NOTIFICATION_READINESS_CONFLICT");
     assert.equal(signal.error.retryable, false);
@@ -148,10 +148,10 @@ test.test("Quarantined active notice history remains inspectable without expired
     assert.deepEqual(store.read((state) => state.attempts), before.attempts);
     assert.deepEqual(store.read((state) => state.routes.receiver), before.route);
     assert.deepEqual(store.read((state) => state.messages.receiver.notice), before.item);
-    const history = await execute("listNotificationAttempts", { inboxId: "receiver" }, store);
+    const history = await execute("listNotificationAttempts", { mailboxId: "receiver" }, store);
     assert.equal(history.data.items[0].attemptId, attemptId);
     assert.equal(history.data.items[0].outcome, null);
-    const membership = await execute("listMessages", { inboxId: "receiver", noticeId: attemptId }, store);
+    const membership = await execute("listInboxMessages", { mailboxId: "receiver", noticeId: attemptId }, store);
     assert.deepEqual(membership.data.items.map((item) => item.messageId), ["notice"]);
   } finally {
     if (handle) await handle.stop();
@@ -208,22 +208,22 @@ test.test("Quarantined history survives inspector SIGKILL, lease reacquisition, 
 
   assert.equal(interrupted.ok, false);
   assert.equal(interrupted.error.outcome, "unknown");
-  await addPendingOutgoing(fixture);
+  await addPendingOutbox(fixture);
   const context = await restoreFixture(fixture, createBackup(fixture), "inspector-crash");
   const store = openStore(context);
   let inspector;
 
   try {
-    const before = store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends }));
+    const before = store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, mailboxes: state.mailboxes, sends: state.sends }));
     const activeAttemptId = before.routes.receiver.progress.activeAttemptId;
-    const historyBefore = await execute("listNotificationAttempts", { inboxId: "receiver" }, store, { clock: fixture.clock });
+    const historyBefore = await execute("listNotificationAttempts", { mailboxId: "receiver" }, store, { clock: fixture.clock });
     const membershipsBefore = new Map();
 
     assert.equal(Object.keys(before.attempts).length, 3);
     assert.equal(before.attempts[activeAttemptId].outcome, null);
 
     for (const attemptId of Object.keys(before.attempts)) {
-      const membership = await execute("listMessages", { inboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
+      const membership = await execute("listInboxMessages", { mailboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
       assert.equal(membership.ok, true, JSON.stringify(membership));
       membershipsBefore.set(attemptId, membership.data.items);
     }
@@ -256,25 +256,25 @@ test.test("Quarantined history survives inspector SIGKILL, lease reacquisition, 
 
     assert.equal(reacquired.ok, true, JSON.stringify(reacquired));
     assert.equal(reacquired.data.attemptsStarted, 0);
-    assert.equal(reacquired.data.outgoingAttemptsStarted, 0);
+    assert.equal(reacquired.data.outboxAttemptsStarted, 0);
     assert.equal(reacquired.data.nextEvaluationAt, null);
     assert.ok(BigInt(reacquired.data.engineObservation.ownerEpoch) > BigInt(inspectorStarted.ownerEpoch));
     assert.equal(reacquired.data.engineObservation.ownerId, null);
-    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends })), before);
+    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, mailboxes: state.mailboxes, sends: state.sends })), before);
 
     const lowered = await execute("setInstanceSettings", { requestId: "restored-retention", settings: { engine: { attemptHistoryCount: 1 } } }, store, { clock: fixture.clock });
     assert.equal(lowered.ok, true, JSON.stringify(lowered));
     const reconciled = await execute("stepEngine", inspection, store, { clock: fixture.clock });
     assert.equal(reconciled.ok, true, JSON.stringify(reconciled));
     assert.equal(reconciled.data.attemptsStarted, 0);
-    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, inboxes: state.inboxes, sends: state.sends })), before);
-    const historyAfter = await execute("listNotificationAttempts", { inboxId: "receiver" }, store, { clock: fixture.clock });
+    assert.deepEqual(store.read((state) => ({ attempts: state.attempts, routes: state.routes, messages: state.messages, mailboxes: state.mailboxes, sends: state.sends })), before);
+    const historyAfter = await execute("listNotificationAttempts", { mailboxId: "receiver" }, store, { clock: fixture.clock });
     assert.deepEqual(historyAfter.data.items, historyBefore.data.items);
     assert.equal(historyAfter.data.historyTruncated, historyBefore.data.historyTruncated);
     assert.equal(historyAfter.data.earliestRetainedPosition, historyBefore.data.earliestRetainedPosition);
 
     for (const [attemptId, items] of membershipsBefore) {
-      const membership = await execute("listMessages", { inboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
+      const membership = await execute("listInboxMessages", { mailboxId: "receiver", noticeId: attemptId }, store, { clock: fixture.clock });
       assert.deepEqual(membership.data.items, items);
     }
 
@@ -292,7 +292,7 @@ async function createNotificationFixture(testContext) {
   const fixture = await createFixture(testContext, { schedule: { actionDeadlineMs: 1000 } });
   const markerFilePath = path.join(fixture.directoryPath, "notification-actions.txt");
 
-  for (const inboxId of ["sender", "receiver"]) assert.equal((await fixture.call("createInbox", { inboxId })).ok, true);
+  for (const mailboxId of ["sender", "receiver"]) assert.equal((await fixture.call("createMailbox", { mailboxId })).ok, true);
 
   const action = {
     kind: "command", executableFilePath: process.execPath,
@@ -300,19 +300,19 @@ async function createNotificationFixture(testContext) {
     workingDirPath: fixture.directoryPath,
   };
 
-  assert.equal((await fixture.call("configureRoute", { requestId: "route", inboxId: "receiver", action })).ok, true);
-  assert.equal((await fixture.call("setRouteEnabled", { requestId: "enable", inboxId: "receiver", enabled: true })).ok, true);
-  assert.equal((await fixture.call("sendMessage", { messageId: "notice", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: "retained notification body" })).data.overall, "accepted");
+  assert.equal((await fixture.call("configureRoute", { requestId: "route", mailboxId: "receiver", action })).ok, true);
+  assert.equal((await fixture.call("setRouteEnabled", { requestId: "enable", mailboxId: "receiver", enabled: true })).ok, true);
+  assert.equal((await fixture.call("sendMessage", { messageId: "notice", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: "retained notification body" })).data.overall, "accepted");
   let now = Date.now();
 
   return { ...fixture, markerFilePath, clock: () => now, advance(milliseconds) { now += milliseconds; } };
 }
 
-async function addPendingOutgoing(fixture) {
+async function addPendingOutbox(fixture) {
   const credentialFilePath = path.join(fixture.directoryPath, "credential.txt");
   fs.writeFileSync(credentialFilePath, "a".repeat(64), { mode: 0o600 });
   assert.equal((await fixture.call("configurePeer", { requestId: "peer", instanceId: "remote", recoveryGeneration: "generation-one", endpointUrl: "http://127.0.0.1:9", credentialFilePath })).ok, true);
-  const pending = await fixture.call("sendMessage", { messageId: "pending", senderInboxId: "sender", recipientAddresses: [{ instanceId: "remote", inboxId: "remote-inbox" }], body: "retained outgoing body" });
+  const pending = await fixture.call("sendMessage", { messageId: "pending", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "remote", mailboxId: "remote-mailbox" }], body: "retained outbox body" });
 
   assert.equal(pending.data.dispatchState, "scheduled");
 }

@@ -10,33 +10,33 @@ import { cliFilePath, createFixture } from "../../../tests/helpers.mjs";
 import { execute, iteratePages } from "../src/index.mjs";
 
 const listCases = [
-  { operation: "listInboxes", command: ["inbox", "list"], input: {} },
-  { operation: "listMessages", command: ["message", "list"], input: { inboxId: "participant" } },
-  { operation: "listOutgoingMessages", command: ["outbox", "list"], input: { inboxId: "participant" } },
-  { operation: "listNotificationAttempts", command: ["notification", "attempts"], input: { inboxId: "participant" } },
+  { operation: "listMailboxes", command: ["mailbox", "list"], input: {} },
+  { operation: "listInboxMessages", command: ["inbox", "list"], input: { mailboxId: "participant" } },
+  { operation: "listOutboxMessages", command: ["outbox", "list"], input: { mailboxId: "participant" } },
+  { operation: "listNotificationAttempts", command: ["notification", "attempts"], input: { mailboxId: "participant" } },
 ];
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_INBOX_")));
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_MAIL_")));
 
 test.test("All list cursors survive ordinary reopen but reject restored recovery generations through API and CLI", async (testContext) => {
   const fixture = await createFixture(testContext, { schedule: { minimumIntervalMs: 100, repeatDelaysMs: [1000], jitterMinimumRatio: 1 } });
   let now = Date.now();
   const options = { clock: () => now, random: () => 1, deliver: async () => ({ outcome: "submitted" }) };
 
-  requireSuccess(await fixture.call("createInbox", { inboxId: "participant" }));
+  requireSuccess(await fixture.call("createMailbox", { mailboxId: "participant" }));
   requireSuccess(await fixture.call("configureRoute", {
-    requestId: "configure-route", inboxId: "participant",
+    requestId: "configure-route", mailboxId: "participant",
     action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixture.directoryPath },
   }));
-  requireSuccess(await fixture.call("setRouteEnabled", { requestId: "enable-route", inboxId: "participant", enabled: true }));
-  requireSuccess(await fixture.call("sendMessage", { messageId: "first", recipientInboxIds: ["participant"], body: "before backup" }, options));
+  requireSuccess(await fixture.call("setRouteEnabled", { requestId: "enable-route", mailboxId: "participant", enabled: true }));
+  requireSuccess(await fixture.call("sendMessage", { messageId: "first", recipientAddresses: [{ instanceId: fixture.input.instanceId, mailboxId: "participant" }], body: "before backup" }, options));
   const firstStep = requireSuccess(await fixture.call("stepEngine", { inspectionExecutableFilePath: cliFilePath }, options));
 
   assert.equal(firstStep.attemptsSettled, 1);
   const olderBackupManifestFilePath = createBackup(fixture, "older");
 
   now += 1000;
-  requireSuccess(await fixture.call("createInbox", { inboxId: "later-participant" }));
-  requireSuccess(await fixture.call("sendMessage", { messageId: "second", recipientInboxIds: ["participant"], body: "after backup" }, options));
+  requireSuccess(await fixture.call("createMailbox", { mailboxId: "later-participant" }));
+  requireSuccess(await fixture.call("sendMessage", { messageId: "second", recipientAddresses: [{ instanceId: fixture.input.instanceId, mailboxId: "participant" }], body: "after backup" }, options));
   const secondStep = requireSuccess(await fixture.call("stepEngine", { inspectionExecutableFilePath: cliFilePath }, options));
 
   assert.equal(secondStep.attemptsSettled, 1);
@@ -145,7 +145,7 @@ async function restoreBackup(fixture, sourceManifestFilePath, name) {
 function runCli(listCase, context, cursor) {
   const arguments_ = ["--no-warnings", cliFilePath, ...listCase.command, "--instance", context.instanceManifestFilePath, "--cursor", cursor, "--pages", "all"];
 
-  if (listCase.input.inboxId) arguments_.push("--inbox", listCase.input.inboxId);
+  if (listCase.input.mailboxId) arguments_.push("--mailbox", listCase.input.mailboxId);
   const execution = childProcess.spawnSync(process.execPath, arguments_, { env: environment, encoding: "utf8", timeout: 10000 });
 
   assert.equal(execution.error, undefined, execution.stderr);

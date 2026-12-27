@@ -3,11 +3,11 @@ import * as test from "node:test";
 
 import { createFixture } from "../../../tests/helpers.mjs";
 
-import { execute, InboxError, openStore, startEngine } from "../src/index.mjs";
+import { execute, AgentMailError, openStore, startEngine } from "../src/index.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
 
-for (const operation of ["stepEngine", "runEngine"]) {
+for (const operation of ["stepEngine", "startEngine"]) {
   test.test(`${operation} preserves committed ownership when its read and owned close both fail`, async (testContext) => {
     const fixture = await createFixture(testContext);
     const faultingStore = createFaultingStore(fixture.context, true);
@@ -89,17 +89,17 @@ for (const operation of ["stepEngine", "runEngine"]) {
 test.test("Bounded cleanup preserves proven refusals and gives successful mutations an inspection cue", async (testContext) => {
   const fixture = await createFixture(testContext);
   const refusalStore = createFaultingStore(fixture.context);
-  const refusal = await execute("getInbox", { inboxId: "missing" }, fixture.context, { openStore: () => refusalStore.store });
+  const refusal = await execute("getMailbox", { mailboxId: "missing" }, fixture.context, { openStore: () => refusalStore.store });
 
-  assert.equal(refusal.error.code, "INBOX_NOT_FOUND");
+  assert.equal(refusal.error.code, "MAILBOX_NOT_FOUND");
   assert.equal(refusal.error.outcome, "noEffect");
   assert.equal(refusal.error.details.phase, undefined);
   assert.equal(refusalStore.closeCalls, 1);
 
-  await fixture.call("createInbox", { inboxId: "recipient" });
+  await fixture.call("createMailbox", { mailboxId: "recipient" });
 
   const mutationStore = createFaultingStore(fixture.context);
-  const mutation = await execute("setFocus", { requestId: "focus", inboxId: "recipient", enabled: true }, fixture.context, { openStore: () => mutationStore.store });
+  const mutation = await execute("setFocus", { requestId: "focus", mailboxId: "recipient", enabled: true }, fixture.context, { openStore: () => mutationStore.store });
 
   assert.equal(mutation.error.outcome, "unknown");
   assert.deepEqual(mutation.error.details.statusQuery, { operation: "getMutationStatus", input: { requestId: "focus" } });
@@ -115,11 +115,11 @@ test.test("Bounded cleanup preserves proven refusals and gives successful mutati
 test.test("Cleanup-only read failure remains noEffect and does not expose successful message data", async (testContext) => {
   const fixture = await createFixture(testContext);
 
-  await fixture.call("createInbox", { inboxId: "recipient" });
-  await fixture.call("sendMessage", { messageId: "message", recipientInboxIds: ["recipient"], body: "Private message body" });
+  await fixture.call("createMailbox", { mailboxId: "recipient" });
+  await fixture.call("sendMessage", { messageId: "message", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "recipient" }], body: "Private message body" });
 
   const faultingStore = createFaultingStore(fixture.context);
-  const result = await execute("getMessage", { inboxId: "recipient", messageId: "message" }, fixture.context, { openStore: () => faultingStore.store });
+  const result = await execute("getInboxMessage", { mailboxId: "recipient", messageId: "message" }, fixture.context, { openStore: () => faultingStore.store });
 
   assert.equal(result.ok, false);
   assert.equal(result.error.outcome, "noEffect");
@@ -129,7 +129,7 @@ test.test("Cleanup-only read failure remains noEffect and does not expose succes
 });
 
 test.test("Owned stores close even when constructing the failure envelope throws", async (testContext) => {
-  for (const operation of ["getInstance", "runEngine"]) {
+  for (const operation of ["getInstance", "startEngine"]) {
     const fixture = await createFixture(testContext);
     let closeCalls = 0;
     const options = {
@@ -139,7 +139,7 @@ test.test("Owned stores close even when constructing the failure envelope throws
         return {
           ...store,
           read() {
-            throw new InboxError("STORAGE_UNAVAILABLE", "Unserializable diagnostic", { invalidDetail: () => {} }, false, "unknown");
+            throw new AgentMailError("STORAGE_UNAVAILABLE", "Unserializable diagnostic", { invalidDetail: () => {} }, false, "unknown");
           },
           close() {
             closeCalls += 1;

@@ -10,7 +10,7 @@ importers:
 
   packages/cli:
     dependencies:
-      '@agent-inbox/core':
+      '@agent-mail/core':
         specifier: workspace:*
         version: link:../core
 

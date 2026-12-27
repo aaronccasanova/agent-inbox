@@ -3,6 +3,7 @@ import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as sqlite from "node:sqlite";
 import * as test from "node:test";
 import * as url from "node:url";
 
@@ -11,10 +12,10 @@ import { validateSchema } from "../../core/dist/schema.mjs";
 
 const repositoryDirPath = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
 const executableFilePath = path.join(repositoryDirPath, "packages/cli/dist/index.mjs");
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_INBOX_")));
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_MAIL_")));
 
 await test.test("C08/O12: CLI startup preserves storage error retryability and details without inventing ownership evidence", async () => {
-  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-context-error-"));
+  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-context-error-"));
   const manifestFilePath = path.join(temporaryDirPath, "instance.json");
   const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
   const context = { instanceManifestFilePath: manifestFilePath };
@@ -34,6 +35,11 @@ await test.test("C08/O12: CLI startup preserves storage error retryability and d
     assert.deepEqual(coreResult.error.details, { storageCode: "ERR_SQLITE_ERROR", sqliteCode: 14 });
     assert.equal(execution.status, 5);
     assert.deepEqual(execution.result, coreResult);
+
+    const localSend = runCli(["send", "--to", "reviewer", "--message-id", "review", "--text", "hi", "--instance", manifestFilePath]);
+
+    assert.equal(localSend.status, 5);
+    assert.deepEqual(localSend.result.error, coreResult.error);
     assert.equal(execution.stdout.includes(temporaryDirPath), false);
     assert.equal(execution.stdout.includes('"stack"'), false);
     assert.equal(execution.stdout.includes("owner"), false);
@@ -62,6 +68,42 @@ await test.test("C08/O12: CLI startup preserves storage error retryability and d
     if (fs.existsSync(databaseFilePath)) fs.chmodSync(databaseFilePath, 0o600);
     fs.rmSync(temporaryDirPath, { recursive: true, force: true });
   }
+});
+
+await test.test("Local addresses preserve diagnostics for missing and foreign instances", async (testContext) => {
+  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-address-error-"));
+  const manifestFilePath = path.join(temporaryDirPath, "instance.json");
+  const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
+
+  testContext.after(() => fs.rmSync(temporaryDirPath, { recursive: true, force: true }));
+
+  const creation = await core.createInstance({ instanceId: "foreign", manifestFilePath, storage: { driver: "sqlite", options: { databaseFilePath } } });
+
+  assert.equal(creation.ok, true, JSON.stringify(creation));
+
+  const database = new sqlite.DatabaseSync(databaseFilePath);
+
+  try {
+    database.exec("PRAGMA application_id = 0");
+  } finally {
+    database.close();
+  }
+
+  for (const arguments_ of [
+    ["send", "--to", "reviewer", "--message-id", "review", "--text", "hi"],
+    ["send", "--to", "remote/reviewer", "--reply-to", "local", "--message-id", "review", "--text", "hi"],
+    ["outbox", "list", "--destination", "reviewer"],
+  ]) {
+    const missing = runCli(arguments_);
+    const foreign = runCli([...arguments_, "--instance", manifestFilePath]);
+
+    assert.equal(missing.status, 2);
+    assert.equal(missing.result.error.code, "INSTANCE_REQUIRED");
+    assert.equal(foreign.status, 2);
+    assert.equal(foreign.result.error.code, "INSTANCE_MISMATCH");
+  }
+
+  assert.equal(runCli(["outbox", "list", "--destination", "invalid address"]).result.error.code, "INVALID_INPUT");
 });
 
 await test.test("C05/C08: invalid context selectors remain nonretryable validation errors", () => {

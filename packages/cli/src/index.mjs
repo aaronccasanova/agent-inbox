@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import * as fs from "node:fs";
 
-import * as core from "@agent-inbox/core";
+import * as core from "@agent-mail/core";
 
 import { getExitCode } from "./get-exit-code.mjs";
 import { buildInput, commands, getCredentialProviders, parseArguments } from "./parse-arguments.mjs";
 import { renderResult, writeResults } from "./write-results.mjs";
 
-const contextFreeOperations = new Set(["generateId", "getVersion", "getSchema", "resolveContext", "createInstance", "migrateInstance", "restoreInstance"]);
+const contextFreeOperations = new Set(["generateId", "getVersion", "getSchema", "resolveContext", "createInstance", "restoreInstance"]);
 
 await main();
 
@@ -48,20 +48,20 @@ async function main() {
     if (invalidDiagnostics.length) {
       const diagnostic = invalidDiagnostics[0];
 
-      throw new core.InboxError(diagnostic.code, diagnostic.message, diagnostic.details, diagnostic.retryable, diagnostic.outcome);
+      throw new core.AgentMailError(diagnostic.code, diagnostic.message, diagnostic.details, diagnostic.retryable, diagnostic.outcome);
     }
 
     const engineOptions = { credentialProviders: getCredentialProviders(parsedArguments.flags["credential-file"]) };
 
     operationDispatched = true;
 
-    if (operation === "runEngine") {
-      await runEngine(input, context, engineOptions);
+    if (operation === "startEngine") {
+      await startEngine(input, context, engineOptions);
       return;
     }
 
-    if (operation === "serveTransport") {
-      await serveTransport(input, context);
+    if (operation === "startTransportServer") {
+      await startTransportServer(input, context);
       return;
     }
 
@@ -102,9 +102,9 @@ async function main() {
   }
 }
 
-async function runEngine(input, context, engineOptions) {
+async function startEngine(input, context, engineOptions) {
   const engineHandle = await core.startEngine({ instanceManifestFilePath: context.instanceManifestFilePath }, input, engineOptions);
-  const startedResult = { version: 2, operation: "runEngine", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "started", engineObservation: engineHandle.started }, error: null, replayed: false };
+  const startedResult = { version: 2, operation: "startEngine", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "started", engineObservation: engineHandle.started }, error: null, replayed: false };
   const stopOnSignal = () => engineHandle.stop("signal");
 
   process.once("SIGINT", stopOnSignal);
@@ -122,17 +122,17 @@ async function runEngine(input, context, engineOptions) {
   }
 }
 
-async function serveTransport(input, context) {
+async function startTransportServer(input, context) {
   const serverHandle = await core.startTransportServer({ instanceManifestFilePath: context.instanceManifestFilePath }, input);
   const stopOnSignal = () => serverHandle.stop("signal");
 
   process.once("SIGINT", stopOnSignal);
   process.once("SIGTERM", stopOnSignal);
-  writeResult({ version: 2, operation: "serveTransport", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "started", ...serverHandle.started }, error: null, replayed: false }, context.format);
+  writeResult({ version: 2, operation: "startTransportServer", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "started", ...serverHandle.started }, error: null, replayed: false }, context.format);
 
   try {
     const stopped = await serverHandle.completion;
-    const result = { version: 2, operation: "serveTransport", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "stopped", ...stopped }, error: null, replayed: false };
+    const result = { version: 2, operation: "startTransportServer", instanceId: context.instanceId, requestId: null, ok: true, data: { event: "stopped", ...stopped }, error: null, replayed: false };
 
     writeResult(result, context.format);
     process.exitCode = getExitCode(result);
@@ -150,5 +150,117 @@ function renderHelp(commandName) {
   const commandEntries = Object.entries(commands).filter(([name]) => !commandName || name === commandName || name.startsWith(`${commandName} `));
   const commandLines = commandEntries.map(([name, command]) => `  ${name.padEnd(30)} ${command.operation}`).join("\n");
 
-  return `Agent Inbox: durable addressed messages and explicit notification controls.\n\nUsage: agent-inbox <command> [flags]\n\n${commandLines}\n\nGlobal context flags:\n  --instance <absolute manifest path>  --inbox <ID>\n  --config <absolute client JSON path> --format json|text\n  --deadline-ms <integer>             --help\n\nEvery command accepts lossless operation JSON:\n  agent-inbox message send --instance /absolute/instance.json --input @/absolute/send.json\n  agent-inbox message send --instance /absolute/instance.json --input - < send.json\n\nDo not combine --input with operation-specific convenience flags. Global and traversal flags\nmay accompany JSON. An explicit --inbox must agree with an inbox in JSON.\nFixed aliases reject contradictory values. Engine commands use this executable\nfor notice inspection unless --inspection-cli or JSON selects another absolute\nexecutable. An explicit override and JSON must agree. Configure command, HTTP,\nor handler routes with notification route configure --input. For HTTP, engine\nrun and step accept repeatable --credential-file <ref>=<absolute-path> for\nbearer tokens. Handler routes need an embedding host. Check skippedRoutes in\nengine status for missing capabilities. schema get includes notice and result schemas.\n\nCommon flags:\n  --message-id <ID> (repeat for selected mutations) --request-id <ID>\n  --inbox-id <ID> (creation) --to <inbox|instance/inbox> (repeat) --from <ID>\n  --reply-to <inbox|instance/inbox> --in-reply-to <ID> --in-reply-to-origin <ID> --quiet --bypass-focus\n  --text <literal> | --text-file <path|-> | --body-json <JSON> | --body-file <path|->\n  --read-state any|unread|read --placement inbox|archived|any\n  --origin-instance <ID> (recipient message identity) --expected-revision <revision>\n  --peer-instance <ID> (peer get)\n  --destination <inbox|instance/inbox> --outcome accepted|rejected|partial|unresolved\n  --dispatch-state scheduled|inFlight|blocked|cancelled|complete\n  --notice-id <ID> --limit <integer> --cursor <opaque cursor>\n  --scope inbox|messages --until <absolute timestamp>\n  --enabled true|false --allow-bypass true|false --max-attempts <integer>\n\nnotification attempts accepts one optional --message-id <ID> to filter retained\nattempts by message coverage. Cursor continuation preserves the selected filter.\n\nList commands accept --pages <count|all>. A positive safe integer caps candidate\npages read, including empty pages. The literal all follows cursors to completion.\nOmitting --pages returns one page. Traversal streams one result envelope per page.\nA nonnull nextCursor remains resumable after a page cap.\n--limit sets candidate page size, and --deadline-ms applies separately per page.\nTraversal flags may accompany --input and are not operation JSON fields.\n\nConfiguration and conditional revisions are fully accessible through --input.\nUse schema get --operation <API name> for closed request and result schemas.\n\nContext precedence: explicit flags, AGENT_INBOX_* environment, explicitly selected\nclient configuration, defaults. There is no implicit directory search. Set each\nagent's default inbox deliberately. Both JSON and convenience sends inherit it\nas sender when omitted. A sender is required and must exist in this instance.\nNull senders and --no-sender are invalid. Recipients are explicit.\n\nPrepare IDs before mutation with id generate. Reuse the same message/request ID\nand exact intent after uncertainty. A new ID means a new operation. List/get do\nnot mark read. Use message mark-read explicitly. Archive, read state, item and\ninbox notification modes, and focus are independent. Notification submission\ndoes not prove receipt; notices can repeat. Notice-scoped listings never silently\nfall back to the full inbox when membership is unavailable.\n\nA recorded send retains its complete outgoing intent. outgoingRecorded is separate\nfrom recipient acceptance. Only all-accepted sends exit zero. Outbox queries\nare read-only; cancel stops future dispatch, and prune removes retained content\nonly when safe. Neither can recall an already accepted recipient copy.\n\nDefault output: one JSON result envelope, diagnostics on stderr. Exit codes:\n  0 success, 2 invalid/refused, 3 partial send, 4 unresolved, 5 operational failure.\nengine run and transport serve write started/stopped envelopes and stop on\nSIGINT/SIGTERM. They have no client deadline. Transport/peer/admin configuration\nis available through --input and schema get; no service is installed. Ordinary calls default to 30000 ms (100-300000).\nengine step defaults to 60000 ms (100-600000), and never waits for future work.\n`;
+  return `Agent Mail gives each agent a durable mailbox with an inbox and an outbox.
+
+Usage
+  agent-mail <command> [flags]
+
+${commandLines}
+
+Global context flags
+  --instance <absolute manifest path>  --mailbox <ID>
+  --config <absolute client JSON path> --format json|text
+  --deadline-ms <integer>              --help
+
+Context precedence runs from explicit flags through AGENT_MAIL_* environment
+variables and the selected client configuration to defaults. Agent Mail never
+searches directories for configuration. Set AGENT_MAIL_INSTANCE to the manifest
+path and AGENT_MAIL_MAILBOX to the agent's default mailbox.
+
+Local exchange
+  agent-mail mailbox create --mailbox-id researcher
+  agent-mail mailbox create --mailbox-id reviewer
+  agent-mail send --from researcher --to reviewer --message-id review-01 --text 'Ready for review.'
+  agent-mail send status --message-id review-01
+  agent-mail inbox list --mailbox reviewer --read-state unread
+  agent-mail inbox get --mailbox reviewer --message-id review-01
+  agent-mail inbox mark-read --mailbox reviewer --message-id review-01 --request-id read-01
+  agent-mail outbox list --mailbox researcher
+
+Sending and delivery
+  --from <ID> --to <mailbox|instance/mailbox> (repeat) --message-id <ID>
+  --reply-to <mailbox|instance/mailbox> --in-reply-to <ID> --in-reply-to-origin <ID>
+  --text <literal> | --text-file <path|-> | --body-json <JSON> | --body-file <path|->
+  --quiet | --bypass-focus
+
+The sender must exist locally. Both JSON and flag-based sends inherit the
+default mailbox if the sender is omitted. Recipients are always explicit.
+Generate IDs before mutation with id generate. After an uncertain result, retry
+the same intent with the same message or request ID. A new ID starts a new operation.
+
+send exits zero only when every recipient has accepted the message. A nonzero
+exit can still leave durable work. Use send status --message-id <ID> at the
+origin to inspect a send without selecting a mailbox or advancing delivery.
+Use engine status for engine health.
+
+The outbox includes completed sends. Use outbox list --outcome unresolved to
+find sends with unresolved acceptance. Cancel stops new dispatch. Prune removes
+retained content when safe. Neither can recall an accepted copy.
+  --destination <mailbox|instance/mailbox> --outcome accepted|rejected|partial|unresolved
+  --dispatch-state scheduled|inFlight|blocked|cancelled|complete
+  --request-id <ID> --expected-revision <revision>
+
+Receiving
+  --message-id <ID> (repeat for selected mutations) --request-id <ID>
+  --origin-instance <ID> --notice-id <ID>
+  --read-state any|unread|read --placement inbox|archived|any
+
+inbox list and inbox get preserve read state. Use inbox mark-read explicitly.
+inbox reply-route resolves a destination without sending a reply. Notices can
+repeat. Submission does not prove receipt. A notice-scoped listing never falls
+back to the full inbox when membership is unavailable.
+
+Notifications and focus
+These controls affect notifications only. Messages still arrive, stay visible,
+and retain their placement and read state. Use an explicit --mailbox and a
+--request-id with notification snooze, mute and resume.
+  --scope mailbox    Current and future arrivals
+  --scope messages   One or more --message-id values
+
+notification snooze requires --until <future absolute timestamp>. Mute lasts
+until changed. Resume reactivates only the selected scope. Resuming the mailbox
+leaves individually muted messages muted. A --quiet send starts muted.
+
+focus enable and focus disable take --request-id <ID>. Omitting --allow-bypass
+true|false preserves the current policy. Senders may request --bypass-focus
+only on non-quiet sends. The mailbox decides whether to allow it.
+
+notification attempts accepts one optional --message-id <ID> to filter retained
+attempts by message coverage. Cursor continuation preserves the selected filter.
+
+Pagination
+List commands accept --limit <integer>, --cursor <opaque cursor> and
+--pages <count|all>. The default is one page. A positive safe integer caps
+candidate pages read, including empty pages. all follows cursors to completion.
+Traversal streams one result envelope per page. Resume from a nonnull nextCursor.
+--limit sets candidate page size and --deadline-ms applies separately per page.
+
+Operation JSON
+  agent-mail send --instance /absolute/instance.json --input @/absolute/send.json
+  agent-mail send --instance /absolute/instance.json --input - < send.json
+  agent-mail schema get --operation <API name>
+
+Every command accepts --input for operation JSON. Global and traversal flags
+may accompany JSON. Keep operation-specific convenience flags separate. JSON
+must agree with the command and any explicit --mailbox. Use schema get for
+closed request, result and notice schemas, including conditional revisions.
+
+Engine and transport
+Configure command, HTTP or handler routes with notification route configure
+--input. Engine commands use this executable for notice inspection unless
+--inspection-cli or JSON selects another absolute executable. Both must agree.
+For HTTP, engine run and step accept repeatable --credential-file <ref>=<absolute-path>
+for bearer tokens. Handler routes need an embedding host. Inspect skippedRoutes
+in engine status for missing capabilities. Use peer get --peer-instance <ID>.
+Transport, peer and instance configuration use --input. No service is installed.
+
+Output
+One JSON result envelope by default, with diagnostics on stderr. Exit codes
+are 0 for success, 2 for invalid or refused, 3 for a partial send, 4 for an
+unresolved outcome and 5 for operational failure. engine run and transport serve
+write started and stopped envelopes, stop on SIGINT or SIGTERM and have no
+client deadline. Ordinary calls default to 30000 ms (100-300000). engine step
+accepts --max-attempts <integer>, defaults to 60000 ms (100-600000) and never
+waits for future work.
+`;
 }

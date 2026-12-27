@@ -1,21 +1,21 @@
-import { InboxError } from "./errors.mjs";
+import { AgentMailError } from "./errors.mjs";
 import { getEffectiveMode, getNotificationReadiness, getPublicRoute, pageRows, resolvePageContext } from "./operations.mjs";
 import { getEffectiveSchedule } from "./settings.mjs";
 import { getMessageKey } from "./outbox.mjs";
 
 export function getNotificationStatus(state, input, now = Date.now()) {
-  const inbox = state.inboxes[input.inboxId];
+  const mailbox = state.mailboxes[input.mailboxId];
 
-  if (!inbox) throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
+  if (!mailbox) throw new AgentMailError("MAILBOX_NOT_FOUND", "The selected mailbox does not exist.");
 
   const evaluatedAt = new Date(now).toISOString();
-  const route = state.routes[input.inboxId] ?? null;
-  const routeEvaluation = getRouteEvaluation(state, inbox.inboxId, now);
+  const route = state.routes[input.mailboxId] ?? null;
+  const routeEvaluation = getRouteEvaluation(state, mailbox.mailboxId, now);
   const engineObservation = getEngineStatus(state, now);
   const gateReasons = new Set(routeEvaluation.gateReasons);
 
   const skippedRoute = engineObservation.status === "running"
-    ? engineObservation.skippedRoutes.find((entry) => entry.inboxId === input.inboxId) : null;
+    ? engineObservation.skippedRoutes.find((entry) => entry.mailboxId === input.mailboxId) : null;
 
   if (skippedRoute) gateReasons.add(skippedRoute.reason);
   if (engineObservation.status !== "running") gateReasons.add("engineUnavailable");
@@ -23,11 +23,11 @@ export function getNotificationStatus(state, input, now = Date.now()) {
   const publicRoute = route ? getPublicRoute(state, route, evaluatedAt) : null;
 
   return {
-    inboxId: inbox.inboxId,
+    mailboxId: mailbox.mailboxId,
     evaluatedAt,
-    configuredMode: inbox.notificationMode,
-    effectiveMode: getEffectiveMode(inbox.notificationMode, evaluatedAt),
-    focus: inbox.focus,
+    configuredMode: mailbox.notificationMode,
+    effectiveMode: getEffectiveMode(mailbox.notificationMode, evaluatedAt),
+    focus: mailbox.focus,
     route: publicRoute,
     engineObservation,
     counts: routeEvaluation.counts,
@@ -40,8 +40,8 @@ export function getNotificationStatus(state, input, now = Date.now()) {
       : null,
     messages: input.messageIds ? [...new Set(input.messageIds)].map((messageId) => {
       const originInstanceId = input.originInstanceId ?? state.instance.instanceId;
-      const item = state.messages[inbox.inboxId]?.[getMessageKey(state, originInstanceId, messageId)];
-      const messageStatus = getMessageNotificationStatus(state, inbox, item, now, messageId, originInstanceId);
+      const item = state.messages[mailbox.mailboxId]?.[getMessageKey(state, originInstanceId, messageId)];
+      const messageStatus = getMessageNotificationStatus(state, mailbox, item, now, messageId, originInstanceId);
 
       messageStatus.gateReasons.push(...routeEvaluation.routeGateReasons);
 
@@ -67,13 +67,12 @@ export function getEngineStatus(state, now = Date.now()) {
     ownerEpoch: engine.ownerEpoch,
     lastHeartbeatAt: engine.lastHeartbeatAt,
     lastReconciliationAt: engine.lastReconciliationAt,
-    lastReconciliationOwnerEpoch: engine.reconciliationTrackingEpoch === engine.ownerEpoch
-      ? engine.lastReconciliationOwnerEpoch ?? null : null,
+    lastReconciliationOwnerEpoch: engine.lastReconciliationOwnerEpoch,
     activeAttemptCount: Object.values(state.attempts).filter((attempt) => attempt.outcome === null).length,
-    outgoingActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + (record.recipients ?? []).filter((recipient) => recipient.attemptId).length, 0),
+    outboxActiveAttemptCount: Object.values(state.sends).reduce((count, record) => count + record.recipients.filter((recipient) => recipient.attemptId).length, 0),
     blockedRouteCount: Object.values(state.routes).filter((route) => route.blocked !== null).length,
     inspectionExecutableFilePath: engine.inspectionExecutableFilePath ?? null,
-    skippedRoutes: (engine.skippedRoutes ?? []).filter((entry) => state.routes[entry.inboxId]?.revision === entry.routeRevision),
+    skippedRoutes: engine.skippedRoutes.filter((entry) => state.routes[entry.mailboxId]?.revision === entry.routeRevision),
     heartbeatStaleAfterMs: 10000,
     clockAnomalyCount: engine.clockAnomalyCount ?? 0,
     lastClockAnomalyAt: engine.lastClockAnomalyAt ?? null,
@@ -81,26 +80,26 @@ export function getEngineStatus(state, now = Date.now()) {
 }
 
 export function listNotificationAttempts(state, input, now = Date.now()) {
-  const inbox = state.inboxes[input.inboxId];
+  const mailbox = state.mailboxes[input.mailboxId];
 
   const pageOptions = {
     kind: "attempts",
-    inboxId: input.inboxId,
+    mailboxId: input.mailboxId,
     filters: { messageId: input.messageId, originInstanceId: input.originInstanceId },
-    upperPosition: inbox?.attemptPosition ?? "0",
+    upperPosition: mailbox?.attemptPosition ?? "0",
     now: new Date(now).toISOString(),
   };
 
-  if (!inbox) {
+  if (!mailbox) {
     if (input.cursor) resolvePageContext(state, input, pageOptions);
 
-    throw new InboxError("INBOX_NOT_FOUND", "The selected inbox does not exist.");
+    throw new AgentMailError("MAILBOX_NOT_FOUND", "The selected mailbox does not exist.");
   }
 
   const pageContext = resolvePageContext(state, input, pageOptions);
 
   const attempts = Object.values(state.attempts)
-    .filter((attempt) => attempt.inboxId === input.inboxId)
+    .filter((attempt) => attempt.mailboxId === input.mailboxId)
     .sort((first, second) => comparePositions(first.position, second.position));
 
   const rows = attempts.map((attempt) => ({
@@ -113,13 +112,13 @@ export function listNotificationAttempts(state, input, now = Date.now()) {
   if (pageContext.filters.messageId !== undefined || pageContext.filters.originInstanceId !== undefined) {
     page.items = page.items.filter((publicAttempt) => state.attempts[publicAttempt.attemptId].coverage
       .some((member) => (pageContext.filters.messageId === undefined || member.messageId === pageContext.filters.messageId)
-        && (member.originInstanceId ?? state.instance.instanceId) === (pageContext.filters.originInstanceId ?? state.instance.instanceId)));
+        && member.originInstanceId === (pageContext.filters.originInstanceId ?? state.instance.instanceId)));
   }
 
   return {
     ...page,
     earliestRetainedPosition: attempts[0]?.position ?? null,
-    historyTruncated: inbox.attemptHistoryTruncated ?? false,
+    historyTruncated: mailbox.attemptHistoryTruncated ?? false,
   };
 }
 
@@ -128,12 +127,12 @@ export function executeEngineRead(state, operation, input, now = Date.now()) {
   if (operation === "getNotificationStatus") return getNotificationStatus(state, input, now);
   if (operation === "listNotificationAttempts") return listNotificationAttempts(state, input, now);
 
-  throw new InboxError("INVALID_INPUT", "Unknown notification inspection operation.");
+  throw new AgentMailError("INVALID_INPUT", "Unknown notification inspection operation.");
 }
 
-export function getRouteEvaluation(state, inboxId, now = Date.now()) {
-  const inbox = state.inboxes[inboxId];
-  const route = state.routes[inboxId];
+export function getRouteEvaluation(state, mailboxId, now = Date.now()) {
+  const mailbox = state.mailboxes[mailboxId];
+  const route = state.routes[mailboxId];
   const nowMilliseconds = Number(new Date(now));
   const evaluatedAt = new Date(now).toISOString();
   const routeGateReasons = [];
@@ -164,8 +163,8 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   const checkReadiness = Boolean(readiness?.signaledAt && admissionNotBefore < Date.parse(route.progress.retryNotBefore));
   let nextEvaluationMilliseconds = checkReadiness ? Math.max(admissionNotBefore, nowMilliseconds) : Infinity;
 
-  for (const item of Object.values(state.messages[inboxId] ?? {})) {
-    const messageStatus = getMessageNotificationStatus(state, inbox, item, now);
+  for (const item of Object.values(state.messages[mailboxId] ?? {})) {
+    const messageStatus = getMessageNotificationStatus(state, mailbox, item, now);
 
     if (!item.deleted && item.metadata.readState === "unread" && item.metadata.placement === "inbox") {
       counts.unreadInbox += 1;
@@ -182,18 +181,18 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
 
     if (state.instance.recoveryBlocked || !route || !route.enabled || route.blocked || route.uncertainHold || route.progress.activeAttemptId) continue;
     if (item.deleted || item.metadata.readState !== "unread" || item.metadata.placement !== "inbox") continue;
-    if (inbox.focus.enabled && !(inbox.focus.allowBypass && item.metadata.bypassFocus)) continue;
+    if (mailbox.focus.enabled && !(mailbox.focus.allowBypass && item.metadata.bypassFocus)) continue;
 
     const itemMode = getEffectiveMode(item.metadata.notificationMode, evaluatedAt);
-    const inboxMode = getEffectiveMode(inbox.notificationMode, evaluatedAt);
+    const mailboxMode = getEffectiveMode(mailbox.notificationMode, evaluatedAt);
 
-    if (itemMode.mode === "suppressed" || inboxMode.mode === "suppressed") continue;
+    if (itemMode.mode === "muted" || mailboxMode.mode === "muted") continue;
 
     nextEvaluationMilliseconds = Math.min(nextEvaluationMilliseconds, Math.max(
       Date.parse(item.dueAt),
       admissionNotBefore,
-      itemMode.mode === "postponed" ? Date.parse(itemMode.until) : 0,
-      inboxMode.mode === "postponed" ? Date.parse(inboxMode.until) : 0,
+      itemMode.mode === "snoozed" ? Date.parse(itemMode.until) : 0,
+      mailboxMode.mode === "snoozed" ? Date.parse(mailboxMode.until) : 0,
     ));
   }
 
@@ -221,7 +220,7 @@ export function getRouteEvaluation(state, inboxId, now = Date.now()) {
   };
 }
 
-export function getMessageNotificationStatus(state, inbox, item, now, messageId = item?.metadata.messageId, originInstanceId = item?.metadata.originInstanceId ?? state.instance.instanceId) {
+export function getMessageNotificationStatus(state, mailbox, item, now, messageId = item?.metadata.messageId, originInstanceId = item?.metadata.originInstanceId ?? state.instance.instanceId) {
   if (!item || item.deleted) {
     return {
       messageId,
@@ -241,16 +240,16 @@ export function getMessageNotificationStatus(state, inbox, item, now, messageId 
 
   const evaluatedAt = new Date(now).toISOString();
   const effectiveMode = getEffectiveMode(item.metadata.notificationMode, evaluatedAt);
-  const inboxMode = getEffectiveMode(inbox.notificationMode, evaluatedAt);
+  const mailboxMode = getEffectiveMode(mailbox.notificationMode, evaluatedAt);
   const gateReasons = [];
 
   if (item.metadata.readState === "read") gateReasons.push("read");
   if (item.metadata.placement === "archived") gateReasons.push("archived");
-  if (effectiveMode.mode === "suppressed") gateReasons.push("messageSuppressed");
-  if (effectiveMode.mode === "postponed") gateReasons.push("messagePostponed");
-  if (inboxMode.mode === "suppressed") gateReasons.push("inboxSuppressed");
-  if (inboxMode.mode === "postponed") gateReasons.push("inboxPostponed");
-  if (inbox.focus.enabled && !(inbox.focus.allowBypass && item.metadata.bypassFocus)) gateReasons.push("focused");
+  if (effectiveMode.mode === "muted") gateReasons.push("messageMuted");
+  if (effectiveMode.mode === "snoozed") gateReasons.push("messageSnoozed");
+  if (mailboxMode.mode === "muted") gateReasons.push("mailboxMuted");
+  if (mailboxMode.mode === "snoozed") gateReasons.push("mailboxSnoozed");
+  if (mailbox.focus.enabled && !(mailbox.focus.allowBypass && item.metadata.bypassFocus)) gateReasons.push("focused");
 
   const eligible = gateReasons.length === 0;
 
@@ -278,7 +277,7 @@ export function getPublicAttempt(attempt) {
   return {
     attemptId: attempt.attemptId,
     ...(attempt.effectId && { effectId: attempt.effectId }),
-    inboxId: attempt.inboxId,
+    mailboxId: attempt.mailboxId,
     position: attempt.position,
     routeRevision: attempt.routeRevision,
     ownerEpoch: attempt.ownerEpoch,

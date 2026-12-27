@@ -13,7 +13,7 @@ import { createFixture } from "../../../tests/helpers.mjs";
 import { executeHttpAction, validateHttpAction } from "../src/http-action.mjs";
 
 const notice = {
-  version: 1, noticeId: "notice", instanceId: "instance", inboxId: "receiver", eligibleCount: 1,
+  version: 1, noticeId: "notice", instanceId: "instance", mailboxId: "receiver", eligibleCount: 1,
   createdAt: "2030-01-01T00:00:00.000Z", deadlineAt: "2030-01-01T00:00:10.000Z", focusBypass: false, text: "Inspect this notice.",
 };
 const acknowledgment = { version: 1, noticeId: notice.noticeId, outcome: "submitted" };
@@ -253,8 +253,8 @@ test.test("A late credential cannot send or impose a hold, and a repaired provid
     assert.equal(result.attemptsSettled, 1);
     assert.equal(lookupSignal.aborted, true);
 
-    const status = await fixture.call("getNotificationStatus", { inboxId: "receiver" });
-    const history = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver" });
+    const history = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
     assert.equal(status.route.uncertainHold, null);
     assert.equal(history.items.at(-1).outcome, "temporaryFailure");
@@ -264,12 +264,12 @@ test.test("A late credential cannot send or impose a hold, and a repaired provid
   }
 
   await fixture.step(null);
-  const blocked = await fixture.call("getRoute", { inboxId: "receiver" });
+  const blocked = await fixture.call("getRoute", { mailboxId: "receiver" });
   assert.equal(blocked.route.blocked.code, "HTTP_CREDENTIAL_INVALID");
 
   fixture.advance(60000);
   assert.equal((await fixture.step("repaired")).attemptsStarted, 0);
-  await fixture.call("retryNotifications", { requestId: "repair", inboxId: "receiver" });
+  await fixture.call("retryNotifications", { requestId: "repair", mailboxId: "receiver" });
   assert.equal((await fixture.step("repaired")).attemptsSettled, 1);
   assert.equal(requests, 1);
 });
@@ -284,8 +284,8 @@ for (const policy of ["retry", "hold"]) {
     const fixture = await createHttpFixture(testContext, action, policy);
     await fixture.step();
 
-    const status = await fixture.call("getNotificationStatus", { inboxId: "receiver" });
-    const history = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver" });
+    const history = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
     assert.equal(history.items[0].outcome, "temporaryFailure");
     assert.equal(history.items[0].code, "HTTP_CONNECTION_FAILED");
@@ -324,8 +324,8 @@ for (const policy of ["retry", "hold"]) {
     const logFilePath = path.join(fixture.directoryPath, "received.jsonl");
     await fixture.step("secret-first");
 
-    const status = await fixture.call("getNotificationStatus", { inboxId: "receiver" });
-    const history = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver" });
+    const history = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
     const attempt = history.items[0];
 
     assert.equal(attempt.outcome, "uncertain");
@@ -343,7 +343,7 @@ for (const policy of ["retry", "hold"]) {
       assert.equal(status.route.uncertainHold.attemptId, attempt.attemptId);
       assert.equal(authorizations.length, 1);
       const resolution = await fixture.call("resolveNotificationHold", {
-        inboxId: "receiver", requestId: "resolve", expectedRevision: status.route.revision,
+        mailboxId: "receiver", requestId: "resolve", expectedRevision: status.route.revision,
         routeRevision: attempt.routeRevision, attemptId: attempt.attemptId,
       });
       expectedRevision = resolution.resources[0].revision;
@@ -362,8 +362,8 @@ for (const policy of ["retry", "hold"]) {
     assert.equal(received[1].effectId, received[0].effectId);
     assert.doesNotMatch(JSON.stringify(received), /secret|inspectionCommand|message-body|instance\.json/);
 
-    const settledHistory = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
-    const settledStatus = await fixture.call("getNotificationStatus", { inboxId: "receiver" });
+    const settledHistory = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
+    const settledStatus = await fixture.call("getNotificationStatus", { mailboxId: "receiver" });
     const receipt = await fixture.call("getMutationStatus", { requestId: "configure" });
 
     assert.equal(settledStatus.route.revision, expectedRevision);
@@ -385,10 +385,10 @@ async function createHttpFixture(testContext, action, uncertainOutcomePolicy, sc
     return result.data;
   }
 
-  await call("createInbox", { inboxId: "receiver" });
-  await call("configureRoute", { requestId: "configure", inboxId: "receiver", action, uncertainOutcomePolicy, includeEffectId: true, scheduleOverrides });
-  await call("setRouteEnabled", { requestId: "enable", inboxId: "receiver", enabled: true });
-  await call("sendMessage", { messageId: "message", senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: "message-body" });
+  await call("createMailbox", { mailboxId: "receiver" });
+  await call("configureRoute", { requestId: "configure", mailboxId: "receiver", action, uncertainOutcomePolicy, includeEffectId: true, scheduleOverrides });
+  await call("setRouteEnabled", { requestId: "enable", mailboxId: "receiver", enabled: true });
+  await call("sendMessage", { messageId: "message", senderMailboxId: "receiver", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: "message-body" });
 
   return {
     ...fixture, call,
