@@ -10,7 +10,7 @@ import { normalizeInput } from "../src/schema.mjs";
 import { openStore } from "../src/storage.mjs";
 
 function createLocation(testContext) {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-foundation-review-"));
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-foundation-review-"));
 
   testContext.after(() => fs.rmSync(fixtureDirPath, { recursive: true, force: true }));
 
@@ -88,10 +88,10 @@ test.test("A02: new initialization preserves unrelated existing adapter artifact
 
 test.test("C05: expired mutation budget cannot commit acceptance or bind send identity", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultMailboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
-  assert.equal((await execute("createInbox", { inboxId: "recipient" }, context)).ok, true);
+  assert.equal((await execute("createMailbox", { mailboxId: "recipient" }, context)).ok, true);
 
   const store = openStore({ ...context, deadlineMs: 100 });
   const storeWithExpiredTransactionBudget = {
@@ -100,7 +100,7 @@ test.test("C05: expired mutation budget cannot commit acceptance or bind send id
       return store.transact(callback, { deadlineAtMonotonic: performanceHooks.performance.now() - 1 });
     },
   };
-  const sendInput = { messageId: "budget-send", recipientInboxIds: ["recipient"], body: "Retain the retry identity." };
+  const sendInput = { messageId: "budget-send", recipientAddresses: [{ instanceId: "review-instance", mailboxId: "recipient" }], body: "Retain the retry identity." };
 
   try {
     const result = await execute("sendMessage", sendInput, storeWithExpiredTransactionBudget);
@@ -120,7 +120,7 @@ test.test("C05: expired mutation budget cannot commit acceptance or bind send id
 
 test.test("R06: a budget exhausted inside the transaction rolls back its candidate state", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultMailboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
 
@@ -150,14 +150,14 @@ test.test("I15: timestamp validation rejects impossible civil dates before norma
     "2030-01-01T12:60:00Z",
   ]) {
     assert.throws(() => normalizeInput("setNotificationMode", {
-      requestId: "invalid-until", scope: { kind: "inbox", inboxId: "recipient" },
-      notificationMode: { mode: "postponed", until },
+      requestId: "invalid-until", scope: { kind: "mailbox", mailboxId: "recipient" },
+      notificationMode: { mode: "snoozed", until },
     }), { code: "INVALID_INPUT" }, until);
   }
 
   const normalizedInput = normalizeInput("setNotificationMode", {
-    requestId: "valid-until", scope: { kind: "inbox", inboxId: "recipient" },
-    notificationMode: { mode: "postponed", until: "2032-02-29T12:00:00-08:00" },
+    requestId: "valid-until", scope: { kind: "mailbox", mailboxId: "recipient" },
+    notificationMode: { mode: "snoozed", until: "2032-02-29T12:00:00-08:00" },
   });
 
   assert.equal(normalizedInput.notificationMode.until, "2032-02-29T20:00:00.000Z");
@@ -165,7 +165,7 @@ test.test("I15: timestamp validation rejects impossible civil dates before norma
 
 test.test("C05: explicit expired adapter call budgets reject both reads and transactions", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultMailboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
 
@@ -188,13 +188,13 @@ test.test("C05: explicit expired adapter call budgets reject both reads and tran
 
 test.test("C05: public dispatch enforces the deadline carried by a reused open handle", async (testContext) => {
   const location = createLocation(testContext);
-  const context = { instanceManifestFilePath: location.manifestFilePath, defaultInboxId: "recipient" };
+  const context = { instanceManifestFilePath: location.manifestFilePath, defaultMailboxId: "recipient" };
 
   assert.equal((await execute("createInstance", getCreationInput(location))).ok, true);
-  assert.equal((await execute("createInbox", { inboxId: "recipient" }, context)).ok, true);
+  assert.equal((await execute("createMailbox", { mailboxId: "recipient" }, context)).ok, true);
 
   const store = openStore({ ...context, deadlineMs: 100 });
-  const sendInput = { messageId: "handle-budget-send", recipientInboxIds: ["recipient"], body: "No acceptance beyond the budget." };
+  const sendInput = { messageId: "handle-budget-send", recipientAddresses: [{ instanceId: "review-instance", mailboxId: "recipient" }], body: "No acceptance beyond the budget." };
 
   try {
     const result = await execute("sendMessage", sendInput, store, {

@@ -8,7 +8,7 @@ import * as url from "node:url";
 import * as util from "node:util";
 
 const runNode = util.promisify(childProcess.execFile);
-const inboxId = "bench";
+const mailboxId = "bench";
 const windowMs = 8000;
 const windowCount = 4;
 
@@ -23,7 +23,7 @@ async function measureActiveNotifications() {
   assert.ok(Number.isSafeInteger(historyCount) && historyCount >= 0);
   if (!sourceDirPaths.length) sourceDirPaths.push(path.resolve(import.meta.dirname, ".."));
 
-  const instanceDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-notifications-"));
+  const instanceDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "mailbox-notifications-"));
   const databaseFilePath = path.join(instanceDirPath, "state.sqlite");
   const context = { instanceManifestFilePath: path.join(instanceDirPath, "instance.json") };
 
@@ -61,7 +61,7 @@ async function runWorker(request) {
 
   if (request.role === "send") {
     const send = requireSuccess(await core.sendMessage(request.context, {
-      messageId: request.messageId, senderInboxId: inboxId, recipientInboxIds: [inboxId], body: "new work",
+      messageId: request.messageId, senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "benchmark", mailboxId }], body: "new work",
     }));
 
     assert.equal(send.overall, "accepted");
@@ -81,7 +81,7 @@ async function seedHistory(core, coreDirPath, request) {
     storage: { driver: "sqlite", options: { databaseFilePath: request.databaseFilePath } },
     settings: { schedule: { repeatDelaysMs: [60000], jitterMinimumRatio: 1 } },
   }));
-  requireSuccess(await core.createInbox(request.context, { inboxId }));
+  requireSuccess(await core.createMailbox(request.context, { mailboxId }));
 
   // Batch the normal send operation as in benchmark-outbox.mjs. Only seeding is batched.
   const store = core.openStore(request.context);
@@ -92,7 +92,7 @@ async function seedHistory(core, coreDirPath, request) {
 
       for (let index = 0; index < request.historyCount; index += 1) {
         const input = schema.normalizeInput("sendMessage", {
-          messageId: `seed-${index}`, senderInboxId: inboxId, recipientInboxIds: [inboxId], body: { index },
+          messageId: `seed-${index}`, senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "benchmark", mailboxId }], body: { index },
         });
         const send = operations.executeOperation(state, "sendMessage", input, { now: new Date(startedAt + index).toISOString() });
 
@@ -103,19 +103,19 @@ async function seedHistory(core, coreDirPath, request) {
     for (let start = 0; start < request.historyCount; start += 1000) {
       const messageIds = Array.from({ length: Math.min(1000, request.historyCount - start) }, (_, offset) => `seed-${start + offset}`);
 
-      requireSuccess(await core.setReadState(store, { requestId: `read-${start}`, inboxId, messageIds, readState: "read" }));
-      requireSuccess(await core.setPlacement(store, { requestId: `archive-${start}`, inboxId, messageIds, placement: "archived" }));
+      requireSuccess(await core.setReadState(store, { requestId: `read-${start}`, mailboxId, messageIds, readState: "read" }));
+      requireSuccess(await core.setPlacement(store, { requestId: `archive-${start}`, mailboxId, messageIds, placement: "archived" }));
     }
 
     store.read((state) => {
-      const messages = Object.values(state.messages[inboxId]);
+      const messages = Object.values(state.messages[mailboxId]);
 
       assert.equal(messages.length, request.historyCount);
       assert.ok(messages.every((message) => message.metadata.readState === "read" && message.metadata.placement === "archived"));
     });
 
-    requireSuccess(await core.configureRoute(store, { requestId: "configure", inboxId, action: { kind: "handler", name: "publish" } }));
-    requireSuccess(await core.setRouteEnabled(store, { requestId: "enable", inboxId, enabled: true }));
+    requireSuccess(await core.configureRoute(store, { requestId: "configure", mailboxId, action: { kind: "handler", name: "publish" } }));
+    requireSuccess(await core.setRouteEnabled(store, { requestId: "enable", mailboxId, enabled: true }));
   } finally {
     store.close();
   }
@@ -182,12 +182,12 @@ async function measureEngine(core, request) {
     requireSuccess(completion);
   }
 
-  const attempts = requireSuccess(await core.listNotificationAttempts(request.context, { inboxId })).items;
+  const attempts = requireSuccess(await core.listNotificationAttempts(request.context, { mailboxId })).items;
 
   assert.equal(attempts.length, windowCount);
   for (const [index, noticeId] of notices.entries()) {
     assert.equal(attempts.find((attempt) => attempt.attemptId === noticeId)?.outcome, "submitted");
-    const messages = requireSuccess(await core.listMessages(request.context, { inboxId, noticeId }));
+    const messages = requireSuccess(await core.listInboxMessages(request.context, { mailboxId, noticeId }));
 
     assert.deepEqual(messages.items.map((item) => item.messageId), [`active-${index}`]);
   }

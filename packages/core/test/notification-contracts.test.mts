@@ -35,7 +35,7 @@ async function checkNotificationTypes(payload: unknown) {
   const context = { instanceManifestFilePath: "/tmp/instance.json" };
 
   for (const action of [command, http, handler]) {
-    const result = await configureRoute(context, { requestId: action.kind, inboxId: notice.inboxId, action });
+    const result = await configureRoute(context, { requestId: action.kind, mailboxId: notice.mailboxId, action });
     if (result.ok) result.data.resources[0].changedFields.action?.kind;
   }
 

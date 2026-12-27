@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as test from "node:test";
 
-import { stepEngine, runEngine } from "../src/engine.mjs";
+import { stepEngine, startEngine } from "../src/engine.mjs";
 import { execute } from "../src/index.mjs";
 import { getNotificationStatus, getRouteEvaluation, listNotificationAttempts } from "../src/notification.mjs";
 import { getSchema, operationSchemas, validateSchema } from "../src/schema.mjs";
@@ -14,14 +14,14 @@ const inspection = { inspectionExecutableFilePath: process.execPath };
 const submitted = { outcome: "submitted", code: null, diagnostic: null, diagnosticTruncated: false };
 
 async function createFixture(testContext, settings = {}) {
-  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-engine-"));
+  const fixtureDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-engine-"));
   const context = { instanceManifestFilePath: path.join(fixtureDirPath, "instance.json") };
   let now = Date.parse("2030-01-01T00:00:00.000Z");
   let requestNumber = 0;
 
   const creation = await execute("createInstance", {
     instanceId: "test", manifestFilePath: context.instanceManifestFilePath,
-    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "inbox.sqlite") } }, settings,
+    storage: { driver: "sqlite", options: { databaseFilePath: path.join(fixtureDirPath, "mailbox.sqlite") } }, settings,
   });
 
   assert.equal(creation.ok, true, JSON.stringify(creation.error));
@@ -40,29 +40,29 @@ async function createFixture(testContext, settings = {}) {
     async call(operation, input = {}) {
       requestNumber += 1;
 
-      const operationInput = ["configureRoute", "setRouteEnabled", "setFocus", "setNotificationMode", "setReadState", "setPlacement", "deleteMessages", "retryNotifications", "setInstanceSettings"].includes(operation)
+      const operationInput = ["configureRoute", "setRouteEnabled", "setFocus", "setNotificationMode", "setReadState", "setPlacement", "deleteInboxMessages", "retryNotifications", "setInstanceSettings"].includes(operation)
         ? { requestId: `request-${requestNumber}`, ...input } : input;
       const result = await execute(operation, operationInput, store, { clock: () => now });
 
       assert.equal(result.ok, true, JSON.stringify(result.error));
       return result.data;
     },
-    async addInbox(inboxId = "receiver") {
-      await fixture.call("createInbox", { inboxId });
+    async addMailbox(mailboxId = "receiver") {
+      await fixture.call("createMailbox", { mailboxId });
       await fixture.call("configureRoute", {
-        inboxId, action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixtureDirPath },
+        mailboxId, action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixtureDirPath },
       });
-      await fixture.call("setRouteEnabled", { inboxId, enabled: true });
+      await fixture.call("setRouteEnabled", { mailboxId, enabled: true });
     },
     async send(messageId, input = {}) {
-      return await fixture.call("sendMessage", { messageId, senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: "retained message", ...input });
+      return await fixture.call("sendMessage", { messageId, senderMailboxId: "receiver", recipientAddresses: [{ instanceId: "test", mailboxId: "receiver" }], body: "retained message", ...input });
     },
     async step(options = {}, input = {}) {
       return await stepEngine(store, { ...inspection, ...input }, { clock: () => now, random: () => 1, deliver: async () => submitted, ...options });
     },
   };
 
-  await fixture.addInbox();
+  await fixture.addMailbox();
   return fixture;
 }
 
@@ -101,8 +101,8 @@ test.test("E03/E04/E22: failure backoff survives arrivals and focus storms, then
     assert.equal(fixture.store.read((state) => state.messages.receiver.message.repeatStage), 0);
 
     await fixture.send(`arrival-${index}`);
-    await fixture.call("setFocus", { inboxId: "receiver", enabled: true });
-    await fixture.call("setFocus", { inboxId: "receiver", enabled: false });
+    await fixture.call("setFocus", { mailboxId: "receiver", enabled: true });
+    await fixture.call("setFocus", { mailboxId: "receiver", enabled: false });
     assert.equal((await fixture.step()).attemptsStarted, 0);
 
     fixture.advance(nominalDelayMs);
@@ -121,7 +121,7 @@ test.test("N18/L09-L12: focused notice covers only due bypass members and remain
   await fixture.send("old-bypass", { bypassFocus: true });
   fixture.store.transact((state) => { state.messages.receiver["old-bypass"].dueAt = new Date(fixture.now() + 60000).toISOString(); });
   await fixture.send("new-bypass", { bypassFocus: true });
-  await fixture.call("setFocus", { inboxId: "receiver", enabled: true, allowBypass: true });
+  await fixture.call("setFocus", { mailboxId: "receiver", enabled: true, allowBypass: true });
 
   let notice;
 
@@ -131,14 +131,14 @@ test.test("N18/L09-L12: focused notice covers only due bypass members and remain
   assert.equal(notice.focusBypass, true);
   assert.ok(notice.inspectionCommand.arguments.includes("--notice-id"));
 
-  const inspected = await fixture.call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId, readState: "unread" });
+  const inspected = await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId, readState: "unread" });
 
   assert.deepEqual(inspected.items.map((metadata) => metadata.messageId), ["new-bypass"]);
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["new-bypass"], readState: "read" });
-  assert.equal((await fixture.call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId, readState: "unread" })).items.length, 0);
-  assert.equal((await fixture.call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId })).items.length, 1);
-  await fixture.call("deleteMessages", { inboxId: "receiver", messageIds: ["new-bypass"] });
-  assert.equal((await fixture.call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId })).items.length, 0);
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["new-bypass"], readState: "read" });
+  assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId, readState: "unread" })).items.length, 0);
+  assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId })).items.length, 1);
+  await fixture.call("deleteInboxMessages", { mailboxId: "receiver", messageIds: ["new-bypass"] });
+  assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId })).items.length, 0);
 });
 
 test.test("E05/E06/E11/E12: result fences preserve arrivals and rearmed generations while route failure applies", async (testContext) => {
@@ -147,8 +147,8 @@ test.test("E05/E06/E11/E12: result fences preserve arrivals and rearmed generati
   await fixture.send("original");
   await fixture.step({ deliver: async () => {
     await fixture.send("later");
-    await fixture.call("setNotificationMode", { scope: { kind: "messages", inboxId: "receiver", messageIds: ["original"] }, notificationMode: { mode: "suppressed" } });
-    await fixture.call("setNotificationMode", { scope: { kind: "messages", inboxId: "receiver", messageIds: ["original"] }, notificationMode: { mode: "active" } });
+    await fixture.call("setNotificationMode", { scope: { kind: "messages", mailboxId: "receiver", messageIds: ["original"] }, notificationMode: { mode: "muted" } });
+    await fixture.call("setNotificationMode", { scope: { kind: "messages", mailboxId: "receiver", messageIds: ["original"] }, notificationMode: { mode: "active" } });
     return submitted;
   } });
 
@@ -157,8 +157,8 @@ test.test("E05/E06/E11/E12: result fences preserve arrivals and rearmed generati
 
   fixture.advance(5000);
   await fixture.step({ deliver: async () => {
-    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["original"], readState: "read" });
-    await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["original"], readState: "unread" });
+    await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["original"], readState: "read" });
+    await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["original"], readState: "unread" });
     return { outcome: "temporaryFailure" };
   } });
 
@@ -171,8 +171,8 @@ test.test("E13: old route outcome releases only its own slot and cannot block a 
 
   await fixture.send("message");
   await fixture.step({ deliver: async () => {
-    await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: false });
-    await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: true });
+    await fixture.call("setRouteEnabled", { mailboxId: "receiver", enabled: false });
+    await fixture.call("setRouteEnabled", { mailboxId: "receiver", enabled: true });
     return { outcome: "blocked", code: "OLD_ACTION", diagnostic: "Old action failed" };
   } });
 
@@ -187,10 +187,10 @@ test.test("E13: old route outcome releases only its own slot and cannot block a 
 test.test("E07/E08: bounded coverage and persisted route rotation give fair concurrent progress", async (testContext) => {
   const fixture = await createFixture(testContext, { engine: { parallelAttempts: 2, coverageLimit: 2 } });
 
-  await fixture.addInbox("second");
-  await fixture.addInbox("third");
+  await fixture.addMailbox("second");
+  await fixture.addMailbox("third");
 
-  for (let index = 0; index < 5; index += 1) await fixture.send(`message-${index}`, { recipientInboxIds: ["receiver", "second", "third"] });
+  for (let index = 0; index < 5; index += 1) await fixture.send(`message-${index}`, { recipientAddresses: [{ instanceId: "test", mailboxId: "receiver" }, { instanceId: "test", mailboxId: "second" }, { instanceId: "test", mailboxId: "third" }] });
 
   const notices = [];
   let active = 0;
@@ -211,7 +211,7 @@ test.test("E07/E08: bounded coverage and persisted route rotation give fair conc
   await fixture.step({ deliver }, { maxAttempts: 2 });
 
   assert.equal(maximumActive, 2);
-  assert.deepEqual(notices.map((notice) => notice.inboxId), ["receiver", "second", "third"]);
+  assert.deepEqual(notices.map((notice) => notice.mailboxId), ["receiver", "second", "third"]);
   assert.ok(notices.every((notice) => notice.eligibleCount === 2));
   assert.equal(fixture.store.read((state) => getRouteEvaluation(state, "receiver", fixture.now()).counts.due), 3);
 });
@@ -225,7 +225,7 @@ test.test("Notification eligibility matrix preserves independent read, placement
 
   fixture.store.read((state) => {
     for (const readState of ["read", "unread"]) for (const placement of ["inbox", "archived"]) {
-      for (const itemMode of ["active", "suppressed", "postponed"]) for (const inboxMode of ["active", "suppressed", "postponed"]) {
+      for (const itemMode of ["active", "muted", "snoozed"]) for (const mailboxMode of ["active", "muted", "snoozed"]) {
         for (const focused of [false, true]) for (const allowBypass of [false, true]) for (const bypassFocus of [false, true]) {
           const item = state.messages.receiver.message;
 
@@ -233,10 +233,10 @@ test.test("Notification eligibility matrix preserves independent read, placement
           item.metadata.placement = placement;
           item.metadata.notificationMode = { mode: itemMode, until: new Date(fixture.now() + 10000).toISOString() };
           item.metadata.bypassFocus = bypassFocus;
-          state.inboxes.receiver.notificationMode = { mode: inboxMode, until: new Date(fixture.now() + 10000).toISOString() };
-          state.inboxes.receiver.focus = { enabled: focused, allowBypass };
+          state.mailboxes.receiver.notificationMode = { mode: mailboxMode, until: new Date(fixture.now() + 10000).toISOString() };
+          state.mailboxes.receiver.focus = { enabled: focused, allowBypass };
 
-          const expected = readState === "unread" && placement === "inbox" && itemMode === "active" && inboxMode === "active" && (!focused || (allowBypass && bypassFocus));
+          const expected = readState === "unread" && placement === "inbox" && itemMode === "active" && mailboxMode === "active" && (!focused || (allowBypass && bypassFocus));
 
           for (const enabled of [false, true]) {
             state.routes.receiver.enabled = enabled;
@@ -314,8 +314,8 @@ test.test("L15/L16/C16: attempt pruning removes membership together and keeps re
   fixture.advance(30000);
   await fixture.step();
 
-  const unavailable = await execute("listMessages", { inboxId: "receiver", noticeId: oldNoticeId }, fixture.store);
-  const history = fixture.store.read((state) => listNotificationAttempts(state, { inboxId: "receiver" }, fixture.now()));
+  const unavailable = await execute("listInboxMessages", { mailboxId: "receiver", noticeId: oldNoticeId }, fixture.store);
+  const history = fixture.store.read((state) => listNotificationAttempts(state, { mailboxId: "receiver" }, fixture.now()));
 
   assert.equal(unavailable.error.code, "NOTICE_UNAVAILABLE");
   assert.equal(history.items.length, 1);
@@ -327,12 +327,12 @@ test.test("E20/C13: status separates independent controls, route state, engine o
 
   await fixture.send("quiet", { quiet: true });
 
-  const status = fixture.store.read((state) => getNotificationStatus(state, { inboxId: "receiver", messageIds: ["quiet", "missing"] }, fixture.now()));
+  const status = fixture.store.read((state) => getNotificationStatus(state, { mailboxId: "receiver", messageIds: ["quiet", "missing"] }, fixture.now()));
 
   assert.equal(status.counts.unreadInbox, 1);
   assert.equal(status.counts.eligible, 0);
   assert.equal(status.engineObservation.status, "stopped");
-  assert.ok(status.gateReasons.includes("messageSuppressed"));
+  assert.ok(status.gateReasons.includes("messageMuted"));
   assert.ok(status.gateReasons.includes("engineUnavailable"));
   assert.equal(status.messages[1].retained, false);
   assert.ok(status.messages[1].gateReasons.includes("notFound"));
@@ -342,7 +342,7 @@ test.test("R02/R14: foreground engine reconciles lost events and stops cleanly",
   const fixture = await createFixture(testContext, { schedule: { reconcileIntervalMs: 100, actionDeadlineMs: 100, minimumIntervalMs: 100 } });
   const storeWithoutSignals = { ...fixture.store, changeSignalFilePath: null };
   const notices = [];
-  const handle = await runEngine(storeWithoutSignals, inspection, { clock: fixture.now, deliver: async (_action, notice) => { notices.push(notice); return submitted; } });
+  const handle = await startEngine(storeWithoutSignals, inspection, { clock: fixture.now, deliver: async (_action, notice) => { notices.push(notice); return submitted; } });
 
   await fixture.send("message");
 
@@ -492,7 +492,7 @@ test.test("R12: a backward wall-clock jump does not extend a hanging invocation'
 test.test("R01/R02: an event hint wakes a running engine before its long reconciliation timer", async (testContext) => {
   const fixture = await createFixture(testContext, { schedule: { eventTargetMs: 10, reconcileIntervalMs: 300000 } });
   const notices = [];
-  const handle = await runEngine(fixture.store, inspection, { clock: fixture.now, deliver: async (_action, notice) => { notices.push(notice); return submitted; } });
+  const handle = await startEngine(fixture.store, inspection, { clock: fixture.now, deliver: async (_action, notice) => { notices.push(notice); return submitted; } });
 
   testContext.after(() => handle.stop());
 
@@ -510,7 +510,7 @@ test.test("E05/E07: fresh arrivals and bounded coverage remainder progress befor
   const fixture = await createFixture(testContext, { engine: { coverageLimit: 2 } });
   const coveredMessageIds = [];
   const deliver = async (_action, notice) => {
-    const page = await fixture.call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId });
+    const page = await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId });
 
     coveredMessageIds.push(page.items.map((item) => item.messageId));
     return submitted;
@@ -530,18 +530,18 @@ test.test("E05/E07: fresh arrivals and bounded coverage remainder progress befor
   assert.equal(fixture.store.read((state) => getRouteEvaluation(state, "receiver", fixture.now()).counts.due), 0);
 });
 
-test.test("E09/E10: suppression before admission prevents invocation and suppression after admission fences progress", async (testContext) => {
+test.test("E09/E10: muting before admission prevents invocation and muting after admission fences progress", async (testContext) => {
   const fixture = await createFixture(testContext);
 
   await fixture.send("message");
-  await fixture.call("setNotificationMode", { scope: { kind: "inbox", inboxId: "receiver" }, notificationMode: { mode: "suppressed" } });
+  await fixture.call("setNotificationMode", { scope: { kind: "mailbox", mailboxId: "receiver" }, notificationMode: { mode: "muted" } });
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  await fixture.call("setNotificationMode", { scope: { kind: "inbox", inboxId: "receiver" }, notificationMode: { mode: "active" } });
+  await fixture.call("setNotificationMode", { scope: { kind: "mailbox", mailboxId: "receiver" }, notificationMode: { mode: "active" } });
 
   let presentedCount = 0;
 
   await fixture.step({ deliver: async () => {
-    await fixture.call("setNotificationMode", { scope: { kind: "inbox", inboxId: "receiver" }, notificationMode: { mode: "suppressed" } });
+    await fixture.call("setNotificationMode", { scope: { kind: "mailbox", mailboxId: "receiver" }, notificationMode: { mode: "muted" } });
     presentedCount += 1;
     return submitted;
   } });
@@ -557,7 +557,7 @@ test.test("E14: real command side effect before timeout is uncertain and keeps w
   const sideEffectFilePath = path.join(path.dirname(fixture.context.instanceManifestFilePath), "side-effect");
 
   await fixture.call("configureRoute", {
-    inboxId: "receiver",
+    mailboxId: "receiver",
     action: {
       kind: "command", executableFilePath: process.execPath,
       arguments: ["-e", "require('node:fs').writeFileSync(process.argv[1],'effect'); setInterval(()=>{},1000)", sideEffectFilePath],
@@ -579,7 +579,7 @@ test.test("E15/E19: a removed executable blocks the persisted route without tigh
 
   fs.writeFileSync(executableFilePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
   await fixture.call("configureRoute", {
-    inboxId: "receiver",
+    mailboxId: "receiver",
     action: { kind: "command", executableFilePath, arguments: [], workingDirPath: path.dirname(executableFilePath) },
   });
   await fixture.send("message");
@@ -592,7 +592,7 @@ test.test("E15/E19: a removed executable blocks the persisted route without tigh
   assert.equal(fixture.store.read((state) => Object.values(state.attempts).length), 1);
 
   fs.writeFileSync(executableFilePath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  await fixture.call("retryNotifications", { inboxId: "receiver" });
+  await fixture.call("retryNotifications", { mailboxId: "receiver" });
   assert.equal((await fixture.step({ deliver: undefined })).attemptsSettled, 1);
   assert.equal(fixture.store.read((state) => state.routes.receiver.blocked), null);
 });
@@ -607,7 +607,7 @@ test.test("L16/C16: notice membership survives active rebinding and reopen while
   await fixture.step({ deliver: async (_action, notice) => {
     noticeId = notice.noticeId;
     await fixture.call("configureRoute", {
-      inboxId: "receiver",
+      mailboxId: "receiver",
       action: {
         kind: "command", executableFilePath: process.execPath,
         arguments: ["-e", "process.stdin.resume(); process.exitCode = 0"],
@@ -616,7 +616,7 @@ test.test("L16/C16: notice membership survives active rebinding and reopen while
       scheduleOverrides: { minimumIntervalMs: 5000 },
     });
 
-    const activePage = await fixture.call("listMessages", { inboxId: "receiver", noticeId });
+    const activePage = await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId });
 
     assert.deepEqual(activePage.items.map((metadata) => metadata.messageId), ["message"]);
     return submitted;
@@ -625,7 +625,7 @@ test.test("L16/C16: notice membership survives active rebinding and reopen while
   const reopenedStore = openStore(fixture.context);
 
   try {
-    const settledPage = await execute("listMessages", { inboxId: "receiver", noticeId }, reopenedStore);
+    const settledPage = await execute("listInboxMessages", { mailboxId: "receiver", noticeId }, reopenedStore);
 
     assert.deepEqual(settledPage.data.items.map((metadata) => metadata.messageId), ["message"]);
   } finally {
@@ -637,7 +637,7 @@ test.test("L16/C16: notice membership survives active rebinding and reopen while
   fixture.advance(5000);
   await fixture.step({ deliver: async () => ({ outcome: "blocked", code: "NEEDS_REPAIR", diagnostic: "Repair endpoint" }) });
 
-  const unavailable = await execute("listMessages", { inboxId: "receiver", noticeId }, fixture.store);
+  const unavailable = await execute("listInboxMessages", { mailboxId: "receiver", noticeId }, fixture.store);
 
   assert.equal(unavailable.error.code, "NOTICE_UNAVAILABLE");
   fixture.store.read((state) => {
@@ -648,22 +648,22 @@ test.test("L16/C16: notice membership survives active rebinding and reopen while
   });
 });
 
-test.test("R02: reconciliation finds expired postponement and resumed old items when all event hints are lost", async (testContext) => {
+test.test("R02: reconciliation finds expired snooze and resumed old items when all event hints are lost", async (testContext) => {
   const fixture = await createFixture(testContext, { schedule: { reconcileIntervalMs: 100, minimumIntervalMs: 100, actionDeadlineMs: 100 } });
 
-  await fixture.send("postponed");
-  await fixture.send("suppressed", { quiet: true });
+  await fixture.send("snoozed");
+  await fixture.send("muted", { quiet: true });
   await fixture.send("restored");
   await fixture.send("unread-again");
-  await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["restored"], placement: "archived" });
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["unread-again"], readState: "read" });
+  await fixture.call("setPlacement", { mailboxId: "receiver", messageIds: ["restored"], placement: "archived" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["unread-again"], readState: "read" });
   await fixture.call("setNotificationMode", {
-    scope: { kind: "messages", inboxId: "receiver", messageIds: ["postponed"] },
-    notificationMode: { mode: "postponed", until: new Date(fixture.now() + 1000).toISOString() },
+    scope: { kind: "messages", mailboxId: "receiver", messageIds: ["snoozed"] },
+    notificationMode: { mode: "snoozed", until: new Date(fixture.now() + 1000).toISOString() },
   });
 
   const notices = [];
-  const handle = await runEngine({ ...fixture.store, changeSignalFilePath: null }, inspection, {
+  const handle = await startEngine({ ...fixture.store, changeSignalFilePath: null }, inspection, {
     clock: fixture.now,
     deliver: async (_action, notice) => { notices.push(notice); return submitted; },
   });
@@ -671,11 +671,11 @@ test.test("R02: reconciliation finds expired postponement and resumed old items 
   testContext.after(() => handle.stop());
   fixture.advance(1000);
   await fixture.call("setNotificationMode", {
-    scope: { kind: "messages", inboxId: "receiver", messageIds: ["suppressed"] }, notificationMode: { mode: "active" },
+    scope: { kind: "messages", mailboxId: "receiver", messageIds: ["muted"] }, notificationMode: { mode: "active" },
   });
 
-  await fixture.call("setPlacement", { inboxId: "receiver", messageIds: ["restored"], placement: "inbox" });
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["unread-again"], readState: "unread" });
+  await fixture.call("setPlacement", { mailboxId: "receiver", messageIds: ["restored"], placement: "inbox" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["unread-again"], readState: "unread" });
 
   const waitUntil = Date.now() + 2000;
 
@@ -689,29 +689,29 @@ test.test("R02: reconciliation finds expired postponement and resumed old items 
 test.test("N02/N03/N04/N13/N16/N20: route opt-in and ordinary lifecycle changes gate notification independently", async (testContext) => {
   const fixture = await createFixture(testContext);
 
-  await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: false });
+  await fixture.call("setRouteEnabled", { mailboxId: "receiver", enabled: false });
   await fixture.send("normal");
   await fixture.send("quiet", { quiet: true });
   assert.equal((await fixture.step()).attemptsStarted, 0);
 
-  await fixture.call("setRouteEnabled", { inboxId: "receiver", enabled: true });
+  await fixture.call("setRouteEnabled", { mailboxId: "receiver", enabled: true });
 
   let notice;
 
   await fixture.step({ deliver: async (_action, deliveredNotice) => { notice = deliveredNotice; return submitted; } });
   assert.equal(notice.eligibleCount, 1);
-  await fixture.call("setFocus", { inboxId: "receiver", enabled: true });
-  await fixture.call("setFocus", { inboxId: "receiver", enabled: false });
+  await fixture.call("setFocus", { mailboxId: "receiver", enabled: true });
+  await fixture.call("setFocus", { mailboxId: "receiver", enabled: false });
   assert.equal((await fixture.step()).attemptsStarted, 0);
 
-  await fixture.call("setReadState", { inboxId: "receiver", messageIds: ["normal"], readState: "read" });
+  await fixture.call("setReadState", { mailboxId: "receiver", messageIds: ["normal"], readState: "read" });
   await fixture.send("remaining");
   fixture.advance(5000);
   await fixture.step({ deliver: async (_action, deliveredNotice) => {
-    const page = await fixture.call("listMessages", { inboxId: "receiver", noticeId: deliveredNotice.noticeId });
+    const page = await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: deliveredNotice.noticeId });
 
     assert.deepEqual(page.items.map((item) => item.messageId), ["remaining"]);
-    await fixture.call("deleteMessages", { inboxId: "receiver", messageIds: ["remaining"] });
+    await fixture.call("deleteInboxMessages", { mailboxId: "receiver", messageIds: ["remaining"] });
     return submitted;
   } });
 
@@ -747,20 +747,20 @@ test.test("L08/C16: pruning during history pagination reports loss and preserves
 
   const blockedAttemptId = fixture.store.read((state) => state.routes.receiver.lastBlockEvidence.attemptId);
 
-  await fixture.call("retryNotifications", { inboxId: "receiver" });
+  await fixture.call("retryNotifications", { mailboxId: "receiver" });
   fixture.advance(5000);
   await fixture.step();
   fixture.advance(30000);
   await fixture.step();
 
-  const firstPage = fixture.store.read((state) => listNotificationAttempts(state, { inboxId: "receiver", limit: 1 }, fixture.now()));
+  const firstPage = fixture.store.read((state) => listNotificationAttempts(state, { mailboxId: "receiver", limit: 1 }, fixture.now()));
 
   assert.ok(firstPage.nextCursor);
   await fixture.call("setInstanceSettings", { settings: { engine: { attemptHistoryCount: 1 } } });
   fixture.advance(60000);
   await fixture.step();
 
-  const continuedPage = fixture.store.read((state) => listNotificationAttempts(state, { inboxId: "receiver", cursor: firstPage.nextCursor }, fixture.now()));
+  const continuedPage = fixture.store.read((state) => listNotificationAttempts(state, { mailboxId: "receiver", cursor: firstPage.nextCursor }, fixture.now()));
 
   assert.equal(continuedPage.historyTruncated, true);
   assert.equal(continuedPage.nextCursor, null);
@@ -772,7 +772,7 @@ test.test("L08/C16: pruning during history pagination reports loss and preserves
   assert.equal(fixture.store.read((state) => state.routes.receiver.blocked), null);
 
   for (const operation of ["getRoute", "getNotificationStatus"]) {
-    const result = await execute(operation, { inboxId: "receiver" }, fixture.store, { clock: fixture.now });
+    const result = await execute(operation, { mailboxId: "receiver" }, fixture.store, { clock: fixture.now });
     const schema = getSchema({ operation }).operations[operation].result;
 
     assert.equal(result.ok, true, JSON.stringify(result.error));
@@ -803,7 +803,7 @@ test.test("R14: graceful stop waits for a bounded active action and preserves un
 
   let invoked = false;
 
-  const handle = await runEngine(fixture.store, inspection, {
+  const handle = await startEngine(fixture.store, inspection, {
     clock: fixture.now,
     deliver: async () => { invoked = true; return await new Promise(() => {}); },
   });

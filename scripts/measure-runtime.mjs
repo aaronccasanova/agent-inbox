@@ -19,8 +19,8 @@ await measureRuntime();
 async function measureRuntime() {
   if (!path.isAbsolute(outputFilePath)) throw new Error("Measurement output path must be absolute.");
 
-  const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-measure-"));
-  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultInboxId: "participant-0" };
+  const tempDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-measure-"));
+  const context = { instanceManifestFilePath: path.join(tempDirPath, "instance.json"), defaultMailboxId: "participant-0" };
   const noticeFilePath = path.join(tempDirPath, "notices.jsonl");
   const actionFilePath = path.join(tempDirPath, "record-notice.mjs");
   const startedAt = new Date().toISOString();
@@ -28,24 +28,24 @@ async function measureRuntime() {
   const memoryTimer = setInterval(sampleMemory, 50);
   let engineHandle;
 
-  fs.writeFileSync(actionFilePath, 'import * as fs from "node:fs"; const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk); const notice = JSON.parse(Buffer.concat(chunks)); fs.appendFileSync(process.argv[2], JSON.stringify({noticeId: notice.noticeId, inboxId: notice.inboxId, eligibleCount: notice.eligibleCount, admittedAt: notice.createdAt, invokedAt: new Date().toISOString()}) + "\\n"); if (process.argv[3] === "fail") process.exitCode = 2;');
+  fs.writeFileSync(actionFilePath, 'import * as fs from "node:fs"; const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk); const notice = JSON.parse(Buffer.concat(chunks)); fs.appendFileSync(process.argv[2], JSON.stringify({noticeId: notice.noticeId, mailboxId: notice.mailboxId, eligibleCount: notice.eligibleCount, admittedAt: notice.createdAt, invokedAt: new Date().toISOString()}) + "\\n"); if (process.argv[3] === "fail") process.exitCode = 2;');
 
   try {
     await executeOperation("createInstance", {
       instanceId: "runtime-measurement",
       manifestFilePath: context.instanceManifestFilePath,
-      storage: { driver: "sqlite", options: { databaseFilePath: path.join(tempDirPath, "inbox.sqlite") } },
+      storage: { driver: "sqlite", options: { databaseFilePath: path.join(tempDirPath, "mailbox.sqlite") } },
       settings: {
         schedule: { eventTargetMs: 50, reconcileIntervalMs: 500, minimumIntervalMs: 100, actionDeadlineMs: 1000, repeatDelaysMs: [60000], failureDelaysMs: [200, 400, 800], jitterMinimumRatio: 1 },
         engine: { parallelAttempts: 8, coverageLimit: 1000, attemptHistoryCount: 10 },
       },
     }, {});
 
-    for (let inboxIndex = 0; inboxIndex < 100; inboxIndex += 1) await executeOperation("createInbox", { inboxId: `participant-${inboxIndex}` }, context);
+    for (let mailboxIndex = 0; mailboxIndex < 100; mailboxIndex += 1) await executeOperation("createMailbox", { mailboxId: `participant-${mailboxIndex}` }, context);
 
     for (let routeIndex = 0; routeIndex < 8; routeIndex += 1) {
-      await executeOperation("configureRoute", { requestId: `configure-${routeIndex}`, inboxId: `participant-${routeIndex}`, action: createAction(tempDirPath, actionFilePath, noticeFilePath) }, context);
-      await executeOperation("setRouteEnabled", { requestId: `enable-${routeIndex}`, inboxId: `participant-${routeIndex}`, enabled: true }, context);
+      await executeOperation("configureRoute", { requestId: `configure-${routeIndex}`, mailboxId: `participant-${routeIndex}`, action: createAction(tempDirPath, actionFilePath, noticeFilePath) }, context);
+      await executeOperation("setRouteEnabled", { requestId: `enable-${routeIndex}`, mailboxId: `participant-${routeIndex}`, enabled: true }, context);
     }
 
     const initialStorage = measureStorage(context, tempDirPath);
@@ -66,7 +66,7 @@ async function measureRuntime() {
     };
 
     const singleStarted = performanceHooks.performance.now();
-    const singleSend = await executeOperation("sendMessage", { messageId: "single-message", recipientInboxIds: ["participant-0"], body: "single route measurement" }, context);
+    const singleSend = await executeOperation("sendMessage", { messageId: "single-message", recipientAddresses: [{ instanceId: "runtime-measurement", mailboxId: "participant-0" }], body: "single route measurement" }, context);
 
     await waitFor(() => readNotices(noticeFilePath).length >= 1, 10000);
 
@@ -78,19 +78,19 @@ async function measureRuntime() {
       coveredCount: singleNotice.eligibleCount,
     };
 
-    await executeOperation("setReadState", { requestId: "single-read", inboxId: "participant-0", messageIds: ["single-message"], readState: "read" }, context);
+    await executeOperation("setReadState", { requestId: "single-read", mailboxId: "participant-0", messageIds: ["single-message"], readState: "read" }, context);
 
     const burstStarted = performanceHooks.performance.now();
     const burstAcceptedAt = {};
-    const burstMessageIdsByInbox = {};
+    const burstMessageIdsByMailbox = {};
 
     for (let messageIndex = 0; messageIndex < 100; messageIndex += 1) {
-      const inboxId = `participant-${messageIndex % 8}`;
+      const mailboxId = `participant-${messageIndex % 8}`;
       const messageId = `burst-${messageIndex}`;
-      const sendResult = await executeOperation("sendMessage", { messageId, recipientInboxIds: [inboxId], body: "x".repeat(128) }, context);
+      const sendResult = await executeOperation("sendMessage", { messageId, recipientAddresses: [{ instanceId: "runtime-measurement", mailboxId }], body: "x".repeat(128) }, context);
 
       burstAcceptedAt[messageId] = sendResult.recipients[0].acceptedAt;
-      (burstMessageIdsByInbox[inboxId] ??= []).push(messageId);
+      (burstMessageIdsByMailbox[mailboxId] ??= []).push(messageId);
     }
 
     const burstSendElapsedMs = performanceHooks.performance.now() - burstStarted;
@@ -104,7 +104,7 @@ async function measureRuntime() {
     const burstAcceptedToAdmissionMs = [];
 
     for (const notice of burstNotices) {
-      const members = await executeOperation("listMessages", { inboxId: notice.inboxId, noticeId: notice.noticeId, readState: "any", placement: "any" }, context);
+      const members = await executeOperation("listInboxMessages", { mailboxId: notice.mailboxId, noticeId: notice.noticeId, readState: "any", placement: "any" }, context);
 
       for (const member of members.items) {
         if (!Object.hasOwn(burstAcceptedAt, member.messageId)) continue;
@@ -127,13 +127,13 @@ async function measureRuntime() {
       note: "Sequential synchronous local sends in this process. Throughput and latency are workload observations, not capacity guarantees.",
     };
 
-    for (const [inboxId, messageIds] of Object.entries(burstMessageIdsByInbox)) await executeOperation("setReadState", { requestId: `burst-read-${inboxId}`, inboxId, messageIds, readState: "read" }, context);
+    for (const [mailboxId, messageIds] of Object.entries(burstMessageIdsByMailbox)) await executeOperation("setReadState", { requestId: `burst-read-${mailboxId}`, mailboxId, messageIds, readState: "read" }, context);
 
     const receiptGrowthBefore = measureStorage(context, tempDirPath);
     const receiptGrowthStarted = performanceHooks.performance.now();
 
     for (let mutationIndex = 0; mutationIndex < 200; mutationIndex += 1) {
-      await executeOperation("setReadState", { requestId: `retained-receipt-${mutationIndex}`, inboxId: "participant-0", messageIds: ["burst-0"], readState: mutationIndex % 2 === 0 ? "unread" : "read" }, context);
+      await executeOperation("setReadState", { requestId: `retained-receipt-${mutationIndex}`, mailboxId: "participant-0", messageIds: ["burst-0"], readState: mutationIndex % 2 === 0 ? "unread" : "read" }, context);
     }
 
     const receiptGrowthAfter = measureStorage(context, tempDirPath);
@@ -147,8 +147,8 @@ async function measureRuntime() {
       note: "This bounded accelerated sample measures intentionally retained request receipts. It is not a days-long soak or a retention-capacity guarantee.",
     };
 
-    await executeOperation("configureRoute", { requestId: "configure-unavailable", inboxId: "participant-7", action: createAction(tempDirPath, actionFilePath, noticeFilePath, "fail") }, context);
-    await executeOperation("sendMessage", { messageId: "unavailable-message", recipientInboxIds: ["participant-7"], body: "unavailable endpoint measurement" }, context);
+    await executeOperation("configureRoute", { requestId: "configure-unavailable", mailboxId: "participant-7", action: createAction(tempDirPath, actionFilePath, noticeFilePath, "fail") }, context);
+    await executeOperation("sendMessage", { messageId: "unavailable-message", recipientAddresses: [{ instanceId: "runtime-measurement", mailboxId: "participant-7" }], body: "unavailable endpoint measurement" }, context);
 
     const failureFirst = await executeOperation("stepEngine", { inspectionExecutableFilePath: executableFilePath }, context);
     const failureWait = await executeOperation("stepEngine", { inspectionExecutableFilePath: executableFilePath }, context);
@@ -156,7 +156,7 @@ async function measureRuntime() {
     await timers.setTimeout(250);
 
     const failureSecond = await executeOperation("stepEngine", { inspectionExecutableFilePath: executableFilePath }, context);
-    const failureStatus = await executeOperation("getNotificationStatus", { inboxId: "participant-7" }, context);
+    const failureStatus = await executeOperation("getNotificationStatus", { mailboxId: "participant-7" }, context);
     const unavailableRecipient = {
       firstAttempts: failureFirst.attemptsStarted,
       immediateRepeatedStepAttempts: failureWait.attemptsStarted,
@@ -167,14 +167,14 @@ async function measureRuntime() {
       retainedUnread: failureStatus.counts.unreadInbox,
     };
 
-    await executeOperation("setReadState", { requestId: "unavailable-read", inboxId: "participant-7", messageIds: ["unavailable-message"], readState: "read" }, context);
-    await executeOperation("sendMessage", { messageId: "restart-message", recipientInboxIds: ["participant-0"], body: "restart measurement" }, context);
+    await executeOperation("setReadState", { requestId: "unavailable-read", mailboxId: "participant-7", messageIds: ["unavailable-message"], readState: "read" }, context);
+    await executeOperation("sendMessage", { messageId: "restart-message", recipientAddresses: [{ instanceId: "runtime-measurement", mailboxId: "participant-0" }], body: "restart measurement" }, context);
 
     const restartStarted = performanceHooks.performance.now();
     const firstStep = runStepProcess(context);
-    const restartStatusBefore = await executeOperation("getNotificationStatus", { inboxId: "participant-0", messageIds: ["restart-message"] }, context);
+    const restartStatusBefore = await executeOperation("getNotificationStatus", { mailboxId: "participant-0", messageIds: ["restart-message"] }, context);
     const secondStep = runStepProcess(context);
-    const restartStatusAfter = await executeOperation("getNotificationStatus", { inboxId: "participant-0", messageIds: ["restart-message"] }, context);
+    const restartStatusAfter = await executeOperation("getNotificationStatus", { mailboxId: "participant-0", messageIds: ["restart-message"] }, context);
     const restart = {
       separateProcesses: 2,
       totalElapsedMs: round(performanceHooks.performance.now() - restartStarted),
@@ -202,7 +202,7 @@ async function measureRuntime() {
       sourceRevision: revisionResult.status === 0 ? revisionResult.stdout.trim() : null,
       sourceDirty: statusResult.status === 0 ? Boolean(statusResult.stdout.trim()) : null,
       environment: { platform: process.platform, architecture: process.arch, operatingSystemRelease: os.release(), nodeVersion: process.version, sqliteVersion, storageDriver: "sqlite", filesystemType: getFilesystemType(tempDirPath) },
-      workload: { registeredInboxes: 100, configuredRoutes: 8, enabledRoutes: 8, parallelAttempts: 8, timings: { eventTargetMs: 50, reconcileIntervalMs: 500, minimumIntervalMs: 100, actionDeadlineMs: 1000, repeatDelaysMs: [60000], failureDelaysMs: [200, 400, 800], jitterMinimumRatio: 1 } },
+      workload: { registeredMailboxes: 100, configuredRoutes: 8, enabledRoutes: 8, parallelAttempts: 8, timings: { eventTargetMs: 50, reconcileIntervalMs: 500, minimumIntervalMs: 100, actionDeadlineMs: 1000, repeatDelaysMs: [60000], failureDelaysMs: [200, 400, 800], jitterMinimumRatio: 1 } },
       idle,
       singleRoute,
       burst,
@@ -216,7 +216,7 @@ async function measureRuntime() {
 
     fs.mkdirSync(path.dirname(outputFilePath), { recursive: true });
     fs.writeFileSync(outputFilePath, `${JSON.stringify(report, null, 2)}\n`);
-    process.stdout.write(`${JSON.stringify({ completed: true, registeredInboxes: 100, activeRoutes: 8, durationMs: report.durationMs, messagesPerSecond: burst.acceptedMessagesPerSecond, sampledPeakRssBytes: report.sampledPeakRssBytes })}\n`);
+    process.stdout.write(`${JSON.stringify({ completed: true, registeredMailboxes: 100, activeRoutes: 8, durationMs: report.durationMs, messagesPerSecond: burst.acceptedMessagesPerSecond, sampledPeakRssBytes: report.sampledPeakRssBytes })}\n`);
   } finally {
     if (engineHandle) {
       await engineHandle.stop();
@@ -244,8 +244,8 @@ function measureStorage(context, tempDirPath) {
   const store = core.openStore(context, { readOnly: true });
 
   try {
-    const metadata = store.read((state) => ({ logicalMetadataBytes: Buffer.byteLength(JSON.stringify(state)), retainedUniqueBodyBytes: state.bodyBytesTotal, inboxes: Object.keys(state.inboxes).length, retainedMessages: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => !message.deleted).length, deletionFacts: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => message.deleted).length, sendIntents: Object.keys(state.sends).length, mutationReceipts: Object.keys(state.mutations).length, detailedAttempts: Object.keys(state.attempts).length }));
-    const dataFileNames = fs.readdirSync(tempDirPath).filter((fileName) => fileName.startsWith("inbox.sqlite") || fileName === "instance.json");
+    const metadata = store.read((state) => ({ logicalMetadataBytes: Buffer.byteLength(JSON.stringify(state)), retainedUniqueBodyBytes: state.bodyBytesTotal, mailboxes: Object.keys(state.mailboxes).length, retainedMessages: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => !message.deleted).length, deletionFacts: Object.values(state.messages).flatMap((messages) => Object.values(messages)).filter((message) => message.deleted).length, sendIntents: Object.keys(state.sends).length, mutationReceipts: Object.keys(state.mutations).length, detailedAttempts: Object.keys(state.attempts).length }));
+    const dataFileNames = fs.readdirSync(tempDirPath).filter((fileName) => fileName.startsWith("mailbox.sqlite") || fileName === "instance.json");
 
     return { ...metadata, dataFileBytes: dataFileNames.reduce((total, fileName) => total + fs.statSync(path.join(tempDirPath, fileName)).size, 0), dataFiles: dataFileNames.length };
   } finally {

@@ -4,12 +4,12 @@ import * as http from "node:http";
 import * as https from "node:https";
 import * as path from "node:path";
 
-import { InboxError, getError } from "./errors.mjs";
+import { AgentMailError, getError } from "./errors.mjs";
 import { parseJson } from "./json.mjs";
 import { acceptIncomingMessage, getIncomingReceipt } from "./outbox.mjs";
 import { incomingEnvelopeSchema, incomingReceiptSchema, validateSchema } from "./schema.mjs";
 
-const protocolVersion = 1;
+const protocolVersion = 2;
 const maximumResponseBytes = 65536;
 const responseSchema = {
   type: "object",
@@ -59,7 +59,7 @@ export async function startTransportServer(store, input, options = {}) {
       ? https.createServer({ key: fs.readFileSync(input.tls.keyFilePath), cert: fs.readFileSync(input.tls.certificateFilePath) }, listener)
       : http.createServer(listener);
   } catch {
-    throw new InboxError("CONFIG_INVALID", "The transport TLS files could not be loaded.");
+    throw new AgentMailError("CONFIG_INVALID", "The transport TLS files could not be loaded.");
   }
 
   server.maxConnections = 32;
@@ -69,7 +69,7 @@ export async function startTransportServer(store, input, options = {}) {
   server.maxHeadersCount = 32;
 
   await new Promise((resolve, reject) => {
-    const onError = () => reject(new InboxError("TRANSPORT_UNAVAILABLE", "The transport server could not listen.", {}, true));
+    const onError = () => reject(new AgentMailError("TRANSPORT_UNAVAILABLE", "The transport server could not listen.", {}, true));
 
     server.once("error", onError);
     server.listen(input.port, input.host, () => {
@@ -97,7 +97,7 @@ export async function startTransportServer(store, input, options = {}) {
   let stopReason = "requested";
   const completion = new Promise((resolve, reject) => {
     server.once("close", () => resolve({ event: "stopped", reason: stopReason }));
-    server.on("error", () => reject(new InboxError("TRANSPORT_UNAVAILABLE", "The transport server stopped unexpectedly.", {}, true, "unknown")));
+    server.on("error", () => reject(new AgentMailError("TRANSPORT_UNAVAILABLE", "The transport server stopped unexpectedly.", {}, true, "unknown")));
   });
 
   return {
@@ -117,26 +117,26 @@ export async function startTransportServer(store, input, options = {}) {
 }
 
 export async function requestRemoteReceipt(peer, request, options = {}) {
-  return requestRemote(peer, "/v1/receipts", request, options);
+  return requestRemote(peer, "/v2/receipts", request, options);
 }
 
 export async function deliverRemoteMessage(peer, envelope, options = {}) {
-  return requestRemote(peer, "/v1/messages", envelope, options);
+  return requestRemote(peer, "/v2/messages", envelope, options);
 }
 
 export function validateIncomingReceipt(receipt, request) {
   validateSchema(receipt, incomingReceiptSchema);
 
-  if (receipt.instanceId !== request.destination.instanceId || receipt.inboxId !== request.destination.inboxId || receipt.digest !== request.digest || receipt.recoveryGeneration !== request.expectedRecoveryGeneration) {
-    throw new InboxError("RECEIPT_INVALID", "The receipt does not match the committed message and destination.");
+  if (receipt.instanceId !== request.destination.instanceId || receipt.mailboxId !== request.destination.mailboxId || receipt.digest !== request.digest || receipt.recoveryGeneration !== request.expectedRecoveryGeneration) {
+    throw new AgentMailError("RECEIPT_INVALID", "The receipt does not match the committed message and destination.");
   }
 
   if (receipt.status === "accepted" && (receipt.code !== null || receipt.acceptedAt === null || receipt.position === null || BigInt(receipt.position) < 1n)) {
-    throw new InboxError("RECEIPT_INVALID", "An accepted receipt requires an acceptance timestamp and positive position.");
+    throw new AgentMailError("RECEIPT_INVALID", "An accepted receipt requires an acceptance timestamp and positive position.");
   }
 
   if (receipt.status === "rejected" && (receipt.code === null || receipt.acceptedAt !== null || receipt.position !== null)) {
-    throw new InboxError("RECEIPT_INVALID", "A rejected receipt requires a reason and no acceptance timestamp or position.");
+    throw new AgentMailError("RECEIPT_INVALID", "A rejected receipt requires a reason and no acceptance timestamp or position.");
   }
 }
 
@@ -144,14 +144,14 @@ export function validatePeerEndpoint(endpointUrl) {
   let endpoint;
 
   try { endpoint = new URL(endpointUrl); }
-  catch { throw new InboxError("CONFIG_INVALID", "A peer endpoint must be an absolute HTTP or HTTPS URL."); }
+  catch { throw new AgentMailError("CONFIG_INVALID", "A peer endpoint must be an absolute HTTP or HTTPS URL."); }
 
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || endpoint.pathname !== "/") {
-    throw new InboxError("CONFIG_INVALID", "A peer endpoint must contain only its scheme, hostname, and port.");
+    throw new AgentMailError("CONFIG_INVALID", "A peer endpoint must contain only its scheme, hostname, and port.");
   }
 
   if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(endpoint.hostname))) {
-    throw new InboxError("CONFIG_INVALID", "Peer transport requires HTTPS except for literal loopback HTTP endpoints.");
+    throw new AgentMailError("CONFIG_INVALID", "Peer transport requires HTTPS except for literal loopback HTTP endpoints.");
   }
 
   return endpoint;
@@ -159,22 +159,22 @@ export function validatePeerEndpoint(endpointUrl) {
 
 export function validateTransportServer(input) {
   if (!input || typeof input.host !== "string" || !Number.isInteger(input.port) || input.port < 0 || input.port > 65535) {
-    throw new InboxError("CONFIG_INVALID", "A transport server needs a hostname and a port between zero and 65535.");
+    throw new AgentMailError("CONFIG_INVALID", "A transport server needs a hostname and a port between zero and 65535.");
   }
 
   if (!["127.0.0.1", "::1"].includes(input.host) && !input.tls) {
-    throw new InboxError("CONFIG_INVALID", "A non-loopback transport listener requires TLS.");
+    throw new AgentMailError("CONFIG_INVALID", "A non-loopback transport listener requires TLS.");
   }
 
   if (!Array.isArray(input.authorizedOrigins) || input.authorizedOrigins.length === 0) {
-    throw new InboxError("CONFIG_INVALID", "The transport server requires explicit authorized origins.");
+    throw new AgentMailError("CONFIG_INVALID", "The transport server requires explicit authorized origins.");
   }
 
   const originIds = new Set();
 
   for (const origin of input.authorizedOrigins) {
     if (typeof origin.instanceId !== "string" || !origin.instanceId || originIds.has(origin.instanceId)) {
-      throw new InboxError("CONFIG_INVALID", "Authorized origin identities must be nonempty and unique.");
+      throw new AgentMailError("CONFIG_INVALID", "Authorized origin identities must be nonempty and unique.");
     }
 
     originIds.add(origin.instanceId);
@@ -188,13 +188,13 @@ export function validateTransportServer(input) {
 }
 
 async function handleTransportRequest(store, input, authorizedOrigins, request, response, options) {
-  if (request.method !== "POST" || !["/v1/messages", "/v1/receipts"].includes(request.url)) {
+  if (request.method !== "POST" || !["/v2/messages", "/v2/receipts"].includes(request.url)) {
     request.resume();
     writeResponse(response, 404, { protocolVersion, ok: false, error: { code: "ENDPOINT_NOT_FOUND" } });
     return;
   }
 
-  const originInstanceId = request.headers["x-agent-inbox-origin"];
+  const originInstanceId = request.headers["x-agent-mail-origin"];
   const credential = authorizedOrigins.get(originInstanceId);
   const authorization = request.headers.authorization;
   const suppliedCredential = typeof authorization === "string" && authorization.startsWith("Bearer ")
@@ -215,21 +215,21 @@ async function handleTransportRequest(store, input, authorizedOrigins, request, 
   try {
     const payload = parseJson(await readRequest(request, identity.maximumRequestBytes));
 
-    validateSchema(payload, request.url === "/v1/receipts" ? receiptRequestSchema : incomingEnvelopeSchema);
+    validateSchema(payload, request.url === "/v2/receipts" ? receiptRequestSchema : incomingEnvelopeSchema);
 
     if (payload.protocolVersion !== protocolVersion || payload.originInstanceId !== originInstanceId) {
-      throw new InboxError("PROTOCOL_MISMATCH", "The transport protocol or authenticated origin does not match the request.");
+      throw new AgentMailError("PROTOCOL_MISMATCH", "The transport protocol or authenticated origin does not match the request.");
     }
 
     if (payload.destination?.instanceId !== identity.instanceId || payload.expectedRecoveryGeneration !== identity.recoveryGeneration) {
-      throw new InboxError("DESTINATION_MISMATCH", "The destination identity or recovery generation differs from the committed destination.");
+      throw new AgentMailError("DESTINATION_MISMATCH", "The destination identity or recovery generation differs from the committed destination.");
     }
 
-    const receipt = request.url === "/v1/receipts"
+    const receipt = request.url === "/v2/receipts"
       ? store.read((state) => getIncomingReceipt(state, {
         originInstanceId,
         messageId: payload.messageId,
-        inboxId: payload.destination.inboxId,
+        mailboxId: payload.destination.mailboxId,
         digest: payload.digest,
       }))
       : store.transact((state) => acceptIncomingMessage(state, payload, {
@@ -237,7 +237,7 @@ async function handleTransportRequest(store, input, authorizedOrigins, request, 
         authenticatedOriginInstanceId: originInstanceId,
       }));
 
-    if (request.url === "/v1/messages") store.signalChanges?.();
+    if (request.url === "/v2/messages") store.signalChanges?.();
 
     await options.afterAcceptance?.({ request: payload, receipt, response });
 
@@ -285,7 +285,7 @@ async function requestRemote(peer, endpointName, payload, options) {
         "content-type": "application/json",
         "content-length": requestContent.length,
         "authorization": `Bearer ${credential.toString()}`,
-        "x-agent-inbox-origin": payload.originInstanceId,
+        "x-agent-mail-origin": payload.originInstanceId,
       },
     }, (response) => {
       const chunks = [];
@@ -337,7 +337,7 @@ function readRemoteResponse(statusCode, responsePayload, peer, endpointName, pay
 
   if (responsePayload.ok) {
     if (!Object.hasOwn(responsePayload, "receipt") || !Object.hasOwn(responsePayload, "instanceId") || !Object.hasOwn(responsePayload, "recoveryGeneration")) {
-      throw new InboxError("RESPONSE_INVALID", "A successful response requires a receipt and destination identity.");
+      throw new AgentMailError("RESPONSE_INVALID", "A successful response requires a receipt and destination identity.");
     }
   } else {
     validateSchema(responsePayload.error, responseErrorSchema);
@@ -370,7 +370,7 @@ function readRemoteResponse(statusCode, responsePayload, peer, endpointName, pay
   const receipt = responsePayload.receipt;
 
   try {
-    if (receipt === null && endpointName !== "/v1/receipts") throw new InboxError("RECEIPT_INVALID", "Message acceptance requires a durable receipt.");
+    if (receipt === null && endpointName !== "/v2/receipts") throw new AgentMailError("RECEIPT_INVALID", "Message acceptance requires a durable receipt.");
     if (receipt !== null) validateIncomingReceipt(receipt, payload);
   } catch {
     return { kind: "unknown", code: "RECEIPT_INVALID", diagnostic: "The remote receipt did not match the committed message and destination." };
@@ -381,7 +381,7 @@ function readRemoteResponse(statusCode, responsePayload, peer, endpointName, pay
 
 function validateSecretFilePath(filePath) {
   if (typeof filePath !== "string" || !path.isAbsolute(filePath) || filePath.includes("\0")) {
-    throw new InboxError("CONFIG_INVALID", "Transport credential and TLS files require absolute paths.");
+    throw new AgentMailError("CONFIG_INVALID", "Transport credential and TLS files require absolute paths.");
   }
 }
 
@@ -395,7 +395,7 @@ function readCredential(credentialFilePath) {
 
     return Buffer.from(credential);
   } catch {
-    throw new InboxError("CONFIG_INVALID", "The transport credential file is unavailable or does not contain a valid secret of at least 32 characters.");
+    throw new AgentMailError("CONFIG_INVALID", "The transport credential file is unavailable or does not contain a valid secret of at least 32 characters.");
   }
 }
 
@@ -407,16 +407,16 @@ function readRequest(request, maximumBytes) {
     request.on("data", (chunk) => {
       bytes += chunk.length;
       if (bytes > maximumBytes) {
-        reject(new InboxError("LIMIT_EXCEEDED", "The transport request exceeds the receiver's body limit."));
+        reject(new AgentMailError("LIMIT_EXCEEDED", "The transport request exceeds the receiver's body limit."));
         request.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    request.on("error", () => reject(new InboxError("TRANSPORT_UNAVAILABLE", "The transport request was interrupted.", {}, true, "unknown")));
+    request.on("error", () => reject(new AgentMailError("TRANSPORT_UNAVAILABLE", "The transport request was interrupted.", {}, true, "unknown")));
     request.on("end", () => {
       try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
-      catch { reject(new InboxError("INVALID_INPUT", "Transport JSON must be valid UTF-8.")); }
+      catch { reject(new AgentMailError("INVALID_INPUT", "Transport JSON must be valid UTF-8.")); }
     });
   });
 }

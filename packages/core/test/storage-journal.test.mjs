@@ -4,7 +4,7 @@ import * as test from "node:test";
 
 import { createFixture } from "../../../tests/helpers.mjs";
 
-import { recordOutgoingMessage } from "../src/outbox.mjs";
+import { recordOutboxMessage } from "../src/outbox.mjs";
 import { openStore } from "../src/storage.mjs";
 
 test.test("Journal retries refresh concurrent changes before one callback and preserve independent snapshots", async (testContext) => {
@@ -21,13 +21,13 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
         state.peers.constructor.marker = "concurrent-" + concurrentCommits;
         state.messages.receiver.original.metadata.readState = "read";
         if (concurrentCommits === 1) {
-          delete state.inboxes.transient;
+          delete state.mailboxes.transient;
           delete state.messages.transient;
           return;
         }
         delete state.peers.move;
         state.peers.__proto__ = { marker: "own property" };
-        recordOutgoingMessage(state, { messageId: "new-message", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: { fresh: true } }, fixture.operationContext);
+        recordOutboxMessage(state, { messageId: "new-message", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: { fresh: true } }, fixture.operationContext);
       });
     },
   });
@@ -39,7 +39,7 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
     assert.equal(state.engine.clockAnomalyCount, 2);
     assert.equal(state.peers.constructor.marker, "concurrent-2");
     assert.equal(Object.hasOwn(state.peers, "move"), false);
-    assert.equal(Object.hasOwn(state.inboxes, "transient"), false);
+    assert.equal(Object.hasOwn(state.mailboxes, "transient"), false);
     assert.equal(Object.hasOwn(state.messages, "transient"), false);
     assert.equal(state.messages.receiver.original.metadata.readState, "read");
     assert.equal(state.messages.receiver["new-message"].metadata.messageId, "new-message");
@@ -53,7 +53,7 @@ test.test("Journal retries refresh concurrent changes before one callback and pr
   assert.equal(tracking.deltaReads, 2);
   assert.equal(escaped.peers.constructor.marker, "initial");
   assert.equal(escaped.messages.receiver.original.metadata.readState, "unread");
-  assert.equal(Object.hasOwn(escaped.inboxes, "transient"), true);
+  assert.equal(Object.hasOwn(escaped.mailboxes, "transient"), true);
   escaped.peers.constructor.marker = "escaped mutation";
   assert.equal(fixture.otherStore.read((state) => state.peers.constructor.marker), "committed");
 });
@@ -299,7 +299,7 @@ test.test("Missing clock and sequence overflow reject writes without partially c
   }
 });
 
-test.test("Engine snapshots refresh both sides of notification eligibility and keep the settled outgoing cursor", async (testContext) => {
+test.test("Engine snapshots refresh both sides of notification eligibility and keep the settled outbox cursor", async (testContext) => {
   const fixture = await createJournalFixture(testContext);
   const options = { engineWork: true, maxSnapshotAttempts: 1 };
   const original = fixture.store.read((state) => state, options);
@@ -310,7 +310,7 @@ test.test("Engine snapshots refresh both sides of notification eligibility and k
   fixture.otherStore.transact((state) => {
     state.messages.receiver.original.metadata.readState = "read";
     state.messages.transient["transient-message"].metadata.placement = "archived";
-    state.outgoingCursor = "original/test-instance/receiver";
+    state.outboxCursor = "original/test-instance/receiver";
   });
 
   fixture.store.transact((state) => {
@@ -326,7 +326,7 @@ test.test("Engine snapshots refresh both sides of notification eligibility and k
     assert.equal(state.messages.receiver.original.metadata.readState, "read");
     state.messages.receiver.original.metadata.readState = "unread";
     state.messages.transient["transient-message"].metadata.placement = "inbox";
-    state.outgoingCursor = null;
+    state.outboxCursor = null;
   });
 
   const current = fixture.store.read((state) => state, options);
@@ -370,11 +370,11 @@ test.test("Engine snapshots rebuild once after journal rollover and fall back wh
 async function createJournalFixture(testContext) {
   const fixture = await createFixture(testContext);
 
-  for (const inboxId of ["sender", "receiver", "transient"]) {
-    assert.equal((await fixture.call("createInbox", { inboxId })).ok, true);
+  for (const mailboxId of ["sender", "receiver", "transient"]) {
+    assert.equal((await fixture.call("createMailbox", { mailboxId })).ok, true);
   }
-  for (const [messageId, inboxId] of [["original", "receiver"], ["transient-message", "transient"]]) {
-    assert.equal((await fixture.call("sendMessage", { messageId, senderInboxId: "sender", recipientInboxIds: [inboxId], body: messageId })).ok, true);
+  for (const [messageId, mailboxId] of [["original", "receiver"], ["transient-message", "transient"]]) {
+    assert.equal((await fixture.call("sendMessage", { messageId, senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: messageId })).ok, true);
   }
 
   const store = openStore(fixture.context);

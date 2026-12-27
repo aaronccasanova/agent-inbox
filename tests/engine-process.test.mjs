@@ -18,11 +18,11 @@ for (const crashPoint of ['afterAdmissionCommit', 'beforeInvocation', 'afterInvo
     const crashed = await runProcessWorker({ ...request, crashPoint });
     assert.equal(crashed.signal, 'SIGKILL', crashed.stderr || JSON.stringify(crashed.result));
     assert.equal(fs.existsSync(markerFilePath), ['afterInvocation', 'afterResultCommit'].includes(crashPoint));
-    const attempts = (await fixture.call('listNotificationAttempts', { inboxId: 'recipient' })).data.items;
+    const attempts = (await fixture.call('listNotificationAttempts', { mailboxId: 'recipient' })).data.items;
     assert.equal(attempts.length, 1);
     assert.equal(attempts[0].outcome, crashPoint === 'afterResultCommit' ? 'submitted' : null);
     const noticeId = attempts[0].attemptId;
-    assert.equal((await fixture.call('listMessages', { inboxId: 'recipient', noticeId })).data.items[0].messageId, 'message');
+    assert.equal((await fixture.call('listInboxMessages', { mailboxId: 'recipient', noticeId })).data.items[0].messageId, 'message');
     const recovered = await runProcessWorker({ ...request, now: now + 11000 });
     assert.equal(recovered.result.ok, true, JSON.stringify(recovered.result));
     assert.equal(recovered.result.data.attemptsStarted, 0);
@@ -36,8 +36,8 @@ for (const crashPoint of ['afterAdmissionCommit', 'beforeInvocation', 'afterInvo
     const reopenedStore = openStore(fixture.context);
     assert.equal(reopenedStore.read((state) => state.routes.recipient.recoveryNotBefore), recoveryNotBefore);
     reopenedStore.close();
-    assert.equal((await fixture.call('listMessages', { inboxId: 'recipient' })).data.items.length, 1);
-    assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'message' })).data.metadata.readState, 'unread');
+    assert.equal((await fixture.call('listInboxMessages', { mailboxId: 'recipient' })).data.items.length, 1);
+    assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'message' })).data.metadata.readState, 'unread');
   });
 }
 
@@ -54,59 +54,59 @@ test.test('R08 separate live processes cannot own/admit one instance concurrentl
   assert.equal(second.result.error.code, 'ENGINE_BUSY');
   const settled = await first;
   assert.equal(settled.result.data.attemptsStarted, 1);
-  assert.equal((await fixture.call('listNotificationAttempts', { inboxId: 'recipient' })).data.items.length, 1);
+  assert.equal((await fixture.call('listNotificationAttempts', { mailboxId: 'recipient' })).data.items.length, 1);
 });
 
 test.test('R07 R16 backup rollback explicitly loses later history while saved controls persist', async (testContext) => {
   const fixture = await createFixture(testContext);
-  await fixture.call('createInbox', { inboxId: 'recipient' });
-  await fixture.call('setFocus', { requestId: 'focus', inboxId: 'recipient', enabled: true, allowBypass: true });
-  await fixture.call('setNotificationMode', { requestId: 'suppress', scope: { kind: 'inbox', inboxId: 'recipient' }, notificationMode: { mode: 'suppressed' } });
-  await fixture.call('sendMessage', { messageId: 'before-backup', recipientInboxIds: ['recipient'], body: 'retained' });
+  await fixture.call('createMailbox', { mailboxId: 'recipient' });
+  await fixture.call('setFocus', { requestId: 'focus', mailboxId: 'recipient', enabled: true, allowBypass: true });
+  await fixture.call('setNotificationMode', { requestId: 'mute', scope: { kind: 'mailbox', mailboxId: 'recipient' }, notificationMode: { mode: 'muted' } });
+  await fixture.call('sendMessage', { messageId: 'before-backup', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'recipient' }], body: 'retained' });
   const until = new Date(Date.now() + 60000).toISOString();
-  await fixture.call('setNotificationMode', { requestId: 'postpone', scope: { kind: 'messages', inboxId: 'recipient', messageIds: ['before-backup'] }, notificationMode: { mode: 'postponed', until } });
+  await fixture.call('setNotificationMode', { requestId: 'snooze', scope: { kind: 'messages', mailboxId: 'recipient', messageIds: ['before-backup'] }, notificationMode: { mode: 'snoozed', until } });
   const backupFilePath = path.join(fixture.directoryPath, 'backup.sqlite');
   const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
   database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   database.close();
   fs.copyFileSync(fixture.databaseFilePath, backupFilePath);
-  await fixture.call('sendMessage', { messageId: 'after-backup', recipientInboxIds: ['recipient'], body: 'later' });
+  await fixture.call('sendMessage', { messageId: 'after-backup', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'recipient' }], body: 'later' });
   assert.equal((await fixture.call('getSendStatus', { messageId: 'after-backup' })).data.found, true);
   // All connections are closed. A restore is a deliberate rollback, not restart recovery.
   for (const suffix of ['-wal', '-shm']) fs.rmSync(fixture.databaseFilePath + suffix, { force: true });
   fs.copyFileSync(backupFilePath, fixture.databaseFilePath);
   assert.equal((await fixture.call('getSendStatus', { messageId: 'after-backup' })).data.found, false);
-  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'after-backup' })).error.code, 'MESSAGE_NOT_FOUND');
-  const inbox = (await fixture.call('getInbox', { inboxId: 'recipient' })).data;
-  assert.deepEqual(inbox.focus, { enabled: true, allowBypass: true });
-  assert.equal(inbox.notificationMode.mode, 'suppressed');
-  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'before-backup' })).data.metadata.notificationMode.until, until);
+  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'after-backup' })).error.code, 'MESSAGE_NOT_FOUND');
+  const mailbox = (await fixture.call('getMailbox', { mailboxId: 'recipient' })).data;
+  assert.deepEqual(mailbox.focus, { enabled: true, allowBypass: true });
+  assert.equal(mailbox.notificationMode.mode, 'muted');
+  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'before-backup' })).data.metadata.notificationMode.until, until);
 });
 
 async function configureFixture(fixture, markerFilePath, routeOptions = {}) {
-  await fixture.call('createInbox', { inboxId: 'recipient' });
-  const configuration = await fixture.call('configureRoute', { requestId: 'route', inboxId: 'recipient', ...routeOptions, action: { kind: 'command', executableFilePath: process.execPath, arguments: ['-e', 'require("node:fs").writeFileSync(process.argv[1], "effect")', markerFilePath], workingDirPath: fixture.directoryPath } });
+  await fixture.call('createMailbox', { mailboxId: 'recipient' });
+  const configuration = await fixture.call('configureRoute', { requestId: 'route', mailboxId: 'recipient', ...routeOptions, action: { kind: 'command', executableFilePath: process.execPath, arguments: ['-e', 'require("node:fs").writeFileSync(process.argv[1], "effect")', markerFilePath], workingDirPath: fixture.directoryPath } });
   assert.equal(configuration.ok, true, JSON.stringify(configuration));
-  await fixture.call('setRouteEnabled', { requestId: 'enable', inboxId: 'recipient', enabled: true });
-  await fixture.call('sendMessage', { messageId: 'message', recipientInboxIds: ['recipient'], body: 'retained' });
+  await fixture.call('setRouteEnabled', { requestId: 'enable', mailboxId: 'recipient', enabled: true });
+  await fixture.call('sendMessage', { messageId: 'message', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'recipient' }], body: 'retained' });
 }
 
-test.test('R07 killed engine preserves focus, inbox suppression, and item postponement', async (testContext) => {
+test.test('R07 killed engine preserves focus, mailbox muting, and item snooze', async (testContext) => {
   const fixture = await createFixture(testContext, { schedule: { minimumIntervalMs: 100, actionDeadlineMs: 1000 } });
   await configureFixture(fixture, path.join(fixture.directoryPath, 'effect'));
   const until = new Date(Date.now() + 60000).toISOString();
-  await fixture.call('setNotificationMode', { requestId: 'postpone', scope: { kind: 'messages', inboxId: 'recipient', messageIds: ['message'] }, notificationMode: { mode: 'postponed', until } });
-  await fixture.call('setFocus', { requestId: 'focus', inboxId: 'recipient', enabled: true, allowBypass: true });
-  await fixture.call('createInbox', { inboxId: 'quiet' });
-  await fixture.call('setNotificationMode', { requestId: 'suppress', scope: { kind: 'inbox', inboxId: 'quiet' }, notificationMode: { mode: 'suppressed' } });
-  await fixture.call('sendMessage', { messageId: 'bypass', recipientInboxIds: ['recipient'], body: 'wake', bypassFocus: true });
+  await fixture.call('setNotificationMode', { requestId: 'snooze', scope: { kind: 'messages', mailboxId: 'recipient', messageIds: ['message'] }, notificationMode: { mode: 'snoozed', until } });
+  await fixture.call('setFocus', { requestId: 'focus', mailboxId: 'recipient', enabled: true, allowBypass: true });
+  await fixture.call('createMailbox', { mailboxId: 'quiet' });
+  await fixture.call('setNotificationMode', { requestId: 'mute', scope: { kind: 'mailbox', mailboxId: 'quiet' }, notificationMode: { mode: 'muted' } });
+  await fixture.call('sendMessage', { messageId: 'bypass', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'recipient' }], body: 'wake', bypassFocus: true });
   const now = Date.now();
   const request = { operation: 'stepEngine', context: fixture.context, input: { inspectionExecutableFilePath: cliFilePath }, now };
   assert.equal((await runProcessWorker({ ...request, crashPoint: 'afterAdmissionCommit' })).signal, 'SIGKILL');
   assert.equal((await runProcessWorker({ ...request, now: now + 11000 })).result.ok, true);
-  assert.deepEqual((await fixture.call('getInbox', { inboxId: 'recipient' })).data.focus, { enabled: true, allowBypass: true });
-  assert.equal((await fixture.call('getInbox', { inboxId: 'quiet' })).data.notificationMode.mode, 'suppressed');
-  assert.equal((await fixture.call('getMessage', { inboxId: 'recipient', messageId: 'message' })).data.metadata.notificationMode.until, until);
+  assert.deepEqual((await fixture.call('getMailbox', { mailboxId: 'recipient' })).data.focus, { enabled: true, allowBypass: true });
+  assert.equal((await fixture.call('getMailbox', { mailboxId: 'quiet' })).data.notificationMode.mode, 'muted');
+  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'message' })).data.metadata.notificationMode.until, until);
 });
 
 test.test('A foreground owner killed after acquisition and before startup output leaves a fenced lease and durable uncertainty', { timeout: 10000 }, async (testContext) => {
@@ -121,18 +121,18 @@ test.test('A foreground owner killed after acquisition and before startup output
 
   assert.equal(interrupted.signal, 'SIGKILL', interrupted.stderr);
 
-  const history = await fixture.call('listNotificationAttempts', { inboxId: 'recipient' });
+  const history = await fixture.call('listNotificationAttempts', { mailboxId: 'recipient' });
   const attempt = history.data.items[0];
 
   assert.equal(attempt.outcome, null);
 
   const acquisitionTime = now + 10000;
-  const crashed = await runProcessWorker({ operation: 'runEngine', context: fixture.context, input, now: acquisitionTime, crashPoint: 'afterAcquisitionCommit' });
+  const crashed = await runProcessWorker({ operation: 'startEngine', context: fixture.context, input, now: acquisitionTime, crashPoint: 'afterAcquisitionCommit' });
 
   assert.equal(crashed.signal, 'SIGKILL', crashed.stderr);
   assert.equal(crashed.result, null);
 
-  const recovered = await fixture.call('listNotificationAttempts', { inboxId: 'recipient' });
+  const recovered = await fixture.call('listNotificationAttempts', { mailboxId: 'recipient' });
 
   assert.equal(recovered.data.items[0].attemptId, attempt.attemptId);
   assert.equal(recovered.data.items[0].outcome, 'uncertain');
@@ -167,6 +167,6 @@ test.test('A foreground owner killed after acquisition and before startup output
   const later = await fixture.call('stepEngine', input, { clock: () => leaseExpiry + 60000 });
 
   assert.equal(later.data.attemptsStarted, 0);
-  assert.deepEqual((await fixture.call('listNotificationAttempts', { inboxId: 'recipient' })).data.items, recovered.data.items);
+  assert.deepEqual((await fixture.call('listNotificationAttempts', { mailboxId: 'recipient' })).data.items, recovered.data.items);
   assert.equal(fs.existsSync(markerFilePath), false);
 });

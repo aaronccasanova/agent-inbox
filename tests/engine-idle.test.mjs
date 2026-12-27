@@ -9,12 +9,12 @@ import * as core from "../packages/core/src/index.mjs";
 
 import { createFixture } from "./helpers.mjs";
 
-const inboxId = "receiver";
-const message = { messageId: "retained", senderInboxId: inboxId, recipientInboxIds: [inboxId], body: "hello" };
+const mailboxId = "receiver";
+const message = { messageId: "retained", senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: "hello" };
 
 test.test("Idle reconciliation renews the lease without rebuilding settled history", async (testContext) => {
   const fixture = await createIdleFixture(testContext, null);
-  const selection = { inboxId, messageIds: [message.messageId] };
+  const selection = { mailboxId, messageIds: [message.messageId] };
 
   requireSuccess(await core.sendMessage(fixture.context, message));
   requireSuccess(await core.setReadState(fixture.context, { ...selection, requestId: "read", readState: "read" }));
@@ -42,7 +42,7 @@ test.test("Idle reconciliation renews the lease without rebuilding settled histo
 
 test.test("An active notification refreshes changed keys without rescanning archived messages or body sizes", async (testContext) => {
   const fixture = await createIdleFixture(testContext);
-  const selection = { inboxId, messageIds: [message.messageId] };
+  const selection = { mailboxId, messageIds: [message.messageId] };
 
   requireSuccess(await core.sendMessage(fixture.context, message));
   requireSuccess(await core.setReadState(fixture.context, { ...selection, requestId: "read", readState: "read" }));
@@ -68,7 +68,7 @@ test.test("An active notification refreshes changed keys without rescanning arch
     assert.ok(!queries.some((query) => /FROM (?:main\.)?(?:records|bodies)\s*$/i.test(query)), "Engine rescanned retained rows");
 
     engine.store.read((state) => {
-      const retained = state.messages[inboxId].retained;
+      const retained = state.messages[mailboxId].retained;
 
       assert.equal(retained.metadata.placement, "archived");
       assert.equal(retained.metadata.readState, "read");
@@ -102,11 +102,11 @@ for (const scenario of [
       await engine.advanceToWake(5000);
 
       assert.equal(engine.notices.length, 1);
-      assert.equal(engine.notices[0].inboxId, inboxId);
+      assert.equal(engine.notices[0].mailboxId, mailboxId);
       assert.equal(engine.notices[0].eligibleCount, 1);
     }, scenario);
 
-    const attempts = requireSuccess(await core.listNotificationAttempts(fixture.context, { inboxId }));
+    const attempts = requireSuccess(await core.listNotificationAttempts(fixture.context, { mailboxId }));
 
     assert.deepEqual(attempts.items.map((attempt) => attempt.outcome), ["submitted"]);
   });
@@ -131,13 +131,13 @@ test.test("R02 A write overlapping idle reconciliation is picked up before the n
   });
 });
 
-test.test("R02 A postponed notification wakes between unchanged sweeps without a signal", async (testContext) => {
+test.test("R02 A snoozed notification wakes between unchanged sweeps without a signal", async (testContext) => {
   const fixture = await createIdleFixture(testContext);
   const until = new Date(Date.now() + 12500).toISOString();
 
   requireSuccess(await core.sendMessage(fixture.context, message));
   requireSuccess(await core.setNotificationMode(fixture.context, {
-    requestId: "postpone", scope: { kind: "inbox", inboxId }, notificationMode: { mode: "postponed", until },
+    requestId: "snooze", scope: { kind: "mailbox", mailboxId }, notificationMode: { mode: "snoozed", until },
   }));
 
   await observeEngine(testContext, fixture, async (engine) => {
@@ -156,15 +156,15 @@ test.test("R02 A postponed notification wakes between unchanged sweeps without a
   });
 });
 
-test.test("An unconfigured outgoing destination is checked again at its deadline", async (testContext) => {
+test.test("An unconfigured outbox destination is checked again at its deadline", async (testContext) => {
   const fixture = await createIdleFixture(testContext, null);
 
   requireSuccess(await core.setInstanceSettings(fixture.context, {
     requestId: "delay", settings: { delivery: { blockedCheckMs: 12500 } },
   }));
   requireSuccess(await core.sendMessage(fixture.context, {
-    messageId: "remote", senderInboxId: inboxId, body: "waiting",
-    recipientAddresses: [{ instanceId: "missing", inboxId }],
+    messageId: "remote", senderMailboxId: mailboxId, body: "waiting",
+    recipientAddresses: [{ instanceId: "missing", mailboxId }],
   }));
 
   await observeEngine(testContext, fixture, async (engine) => {
@@ -203,7 +203,7 @@ test.test("A history limit changed after pruning still applies on the next sweep
   }
 
   requireSuccess(await core.setReadState(fixture.context, {
-    requestId: "read", inboxId, messageIds: [message.messageId], readState: "read",
+    requestId: "read", mailboxId, messageIds: [message.messageId], readState: "read",
   }));
 
   let settingsChange;
@@ -211,12 +211,12 @@ test.test("A history limit changed after pruning still applies on the next sweep
   await observeEngine(testContext, fixture, async (engine) => {
     requireSuccess(await settingsChange);
 
-    const before = requireSuccess(await core.listNotificationAttempts(fixture.context, { inboxId }));
+    const before = requireSuccess(await core.listNotificationAttempts(fixture.context, { mailboxId }));
 
     assert.equal(before.items.length, 2);
     await engine.advanceToWake(5000);
 
-    const after = requireSuccess(await core.listNotificationAttempts(fixture.context, { inboxId }));
+    const after = requireSuccess(await core.listNotificationAttempts(fixture.context, { mailboxId }));
 
     assert.equal(after.items.length, 1);
     assert.equal(after.historyTruncated, true);
@@ -236,7 +236,7 @@ test.test("Reconciliation follows inspection executable availability without a d
   const inspectionExecutableFilePath = path.join(fixture.directoryPath, "inspect");
 
   await observeEngine(testContext, fixture, async (engine) => {
-    const skipped = [{ inboxId, routeRevision: "2", reason: "missingInspectionExecutable" }];
+    const skipped = [{ mailboxId, routeRevision: "2", reason: "missingInspectionExecutable" }];
 
     assert.deepEqual(engine.handle.started.skippedRoutes, skipped);
 
@@ -255,11 +255,11 @@ async function createIdleFixture(testContext, action = { kind: "handler", name: 
 
   const fixture = await createFixture(testContext);
 
-  requireSuccess(await core.createInbox(fixture.context, { inboxId }));
+  requireSuccess(await core.createMailbox(fixture.context, { mailboxId }));
 
   if (action) {
-    requireSuccess(await core.configureRoute(fixture.context, { requestId: "route", inboxId, action }));
-    requireSuccess(await core.setRouteEnabled(fixture.context, { requestId: "enable", inboxId, enabled: true }));
+    requireSuccess(await core.configureRoute(fixture.context, { requestId: "route", mailboxId, action }));
+    requireSuccess(await core.setRouteEnabled(fixture.context, { requestId: "enable", mailboxId, enabled: true }));
   }
 
   return fixture;

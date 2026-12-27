@@ -6,7 +6,7 @@ import { createFixture } from '../../../tests/helpers.mjs';
 
 import { execute } from '../src/index.mjs';
 import { fingerprint } from '../src/json.mjs';
-import { recordOutgoingMessage, stageBody } from '../src/outbox.mjs';
+import { recordOutboxMessage, stageBody } from '../src/outbox.mjs';
 import { openStore } from '../src/storage.mjs';
 
 test.test('Point reads and hot writes leave unrelated retained record JSON unprocessed', async (testContext) => {
@@ -36,9 +36,9 @@ test.test('Point reads and hot writes leave unrelated retained record JSON unpro
   });
 
   for (const [operation, input] of [
-    ['getMessage', { inboxId: 'receiver', messageId: 'history-0' }],
-    ['sendMessage', { messageId: 'new-message', senderInboxId: 'sender', recipientInboxIds: ['receiver'], body: 'new body' }],
-    ['setReadState', { requestId: 'read-one', inboxId: 'receiver', messageIds: ['history-0'], readState: 'read' }],
+    ['getInboxMessage', { mailboxId: 'receiver', messageId: 'history-0' }],
+    ['sendMessage', { messageId: 'new-message', senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'receiver' }], body: 'new body' }],
+    ['setReadState', { requestId: 'read-one', mailboxId: 'receiver', messageIds: ['history-0'], readState: 'read' }],
   ]) {
     parsedMessageIds.length = 0;
     serializedMessageIds.length = 0;
@@ -51,7 +51,7 @@ test.test('Point reads and hot writes leave unrelated retained record JSON unpro
     assert.equal(bodyOwnershipScans, 0, `${operation} scanned retained body ownership`);
   }
 
-  assert.equal((await execute('getMessage', { inboxId: 'receiver', messageId: 'history-0' }, fixture.store)).data.metadata.readState, 'read');
+  assert.equal((await execute('getInboxMessage', { mailboxId: 'receiver', messageId: 'history-0' }, fixture.store)).data.metadata.readState, 'read');
   assert.equal((await execute('getSendStatus', { messageId: 'new-message' }, fixture.store)).data.sendResult.overall, 'accepted');
 });
 
@@ -62,7 +62,7 @@ test.test('Storage persists nested changes, unread record replacement, deletion,
   fixture.store.transact((state) => {
     callbackCount += 1;
     state.messages.receiver['history-0'].metadata.readState = 'read';
-    state.messages.receiver['history-1'] = { metadata: { messageId: 'history-1', inboxId: 'receiver', position: '2', revision: '1' }, deleted: true };
+    state.messages.receiver['history-1'] = { metadata: { messageId: 'history-1', mailboxId: 'receiver', position: '2', revision: '1' }, deleted: true };
     delete state.messages.receiver['history-2'];
     delete state.sends['history-2'];
     state.peers = Object.assign(Object.create(null), { replacement: { revision: '7' } });
@@ -110,7 +110,7 @@ test.test('Body collection evaluates the complete committed ownership patch and 
 
   assert.deepEqual(database.prepare('SELECT body_ref FROM bodies').all().map((row) => row.body_ref), [firstBodyRef]);
   assert.equal(database.prepare('SELECT body_ref FROM bodies WHERE body_ref=?').get(secondBodyRef), undefined);
-  assert.equal((await execute('getMessage', { inboxId: 'receiver', messageId: 'history-1' }, fixture.store)).data.body, 'body-0');
+  assert.equal((await execute('getInboxMessage', { mailboxId: 'receiver', messageId: 'history-1' }, fixture.store)).data.body, 'body-0');
 
   assert.throws(() => fixture.store.transact((state) => {
     delete state.messages.receiver['history-1'];
@@ -134,15 +134,15 @@ test.test('Body collection evaluates the complete committed ownership patch and 
 async function createHistory(testContext, count = 80) {
   const fixture = await createFixture(testContext);
 
-  assert.equal((await fixture.call('createInbox', { inboxId: 'sender' })).ok, true);
-  assert.equal((await fixture.call('createInbox', { inboxId: 'receiver' })).ok, true);
+  assert.equal((await fixture.call('createMailbox', { mailboxId: 'sender' })).ok, true);
+  assert.equal((await fixture.call('createMailbox', { mailboxId: 'receiver' })).ok, true);
 
   const store = openStore(fixture.context);
 
   testContext.after(() => store.close());
   store.transact((state) => {
     for (let index = 0; index < count; index += 1) {
-      recordOutgoingMessage(state, { messageId: `history-${index}`, senderInboxId: 'sender', recipientInboxIds: ['receiver'], body: `body-${index}` }, { ...fixture.context, now: '2026-01-01T00:00:00.000Z' });
+      recordOutboxMessage(state, { messageId: `history-${index}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'test-instance', mailboxId: 'receiver' }], body: `body-${index}` }, { ...fixture.context, now: '2026-01-01T00:00:00.000Z' });
     }
     state.routes.receiver = { revision: '0' };
     state.peers.original = { revision: '0' };

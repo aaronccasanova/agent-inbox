@@ -2,7 +2,7 @@ import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { InboxError } from "./errors.mjs";
+import { AgentMailError } from "./errors.mjs";
 import { executeHttpAction, validateHttpAction } from "./http-action.mjs";
 import { parseJson } from "./json.mjs";
 import { notificationActionSchema, validateActionResult, validateHandlerResult, validateSchema } from "./schema.mjs";
@@ -176,11 +176,11 @@ export async function executeCommandAction(action, notice, options = {}) {
 
 export function validateCommandAction(action) {
   if (!action || typeof action !== "object" || Array.isArray(action)) {
-    throw new InboxError("CONFIG_INVALID", "A command action object is required.");
+    throw new AgentMailError("CONFIG_INVALID", "A command action object is required.");
   }
 
   if (Object.keys(action).some((field) => !actionFields.has(field))) {
-    throw new InboxError("CONFIG_INVALID", "Unknown command action field.");
+    throw new AgentMailError("CONFIG_INVALID", "Unknown command action field.");
   }
 
   if (
@@ -194,17 +194,17 @@ export function validateCommandAction(action) {
     !Array.isArray(action.arguments) ||
     action.arguments.some((argument) => typeof argument !== "string" || argument.includes("\0"))
   ) {
-    throw new InboxError("CONFIG_INVALID", "Command paths must be absolute and arguments must be literal strings.");
+    throw new AgentMailError("CONFIG_INVALID", "Command paths must be absolute and arguments must be literal strings.");
   }
 
   if (action.environment !== undefined) {
     if (!action.environment || typeof action.environment !== "object" || Array.isArray(action.environment)) {
-      throw new InboxError("CONFIG_INVALID", "Command environment must be an object of string values.");
+      throw new AgentMailError("CONFIG_INVALID", "Command environment must be an object of string values.");
     }
 
     for (const [name, value] of Object.entries(action.environment)) {
       if (!name || /[=\0]/.test(name) || typeof value !== "string" || value.includes("\0")) {
-        throw new InboxError("CONFIG_INVALID", "Command environment contains an invalid name or value.");
+        throw new AgentMailError("CONFIG_INVALID", "Command environment contains an invalid name or value.");
       }
     }
   }
@@ -216,7 +216,7 @@ export function validateCommandAction(action) {
     fs.accessSync(action.executableFilePath, fs.constants.X_OK);
     fs.accessSync(action.workingDirPath, fs.constants.X_OK);
   } catch {
-    throw new InboxError("ACTION_BLOCKED", "The executable or working directory is missing or inaccessible.");
+    throw new AgentMailError("ACTION_BLOCKED", "The executable or working directory is missing or inaccessible.");
   }
 
   return action;

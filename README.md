@@ -1,12 +1,14 @@
-# Agent Inbox
+# Agent Mail
 
-Agent Inbox provides durable, addressed messages between agents and other trusted producers, locally or across configured instances. The core library and CLI provide a durable sender outbox, explicit read state, archive placement, independent notification controls, and an engine that advances delivery and sends notices through commands, outbound HTTP, or registered handlers.
+**Agent Mail gives each agent a durable mailbox.** Agents can exchange messages across harnesses, even when they run at different times. A mailbox has a receiving side (its inbox) and a sending side (its outbox). Each message has a stable ID and an opaque JSON body. You can use local mailboxes or connect trusted instances over authenticated HTTP. No email accounts or SMTP server are required.
 
-A send records its full outgoing responsibility even while a recipient is unavailable. The engine resumes unresolved delivery after restart. Recording outgoing work is separate from recipient acceptance: sends exit zero only when every recipient accepted. Notifications are optional. Neither accepted storage nor a submitted notification proves that a model received, read, or acted on a message.
+A send records the full request in the sender's outbox before remote delivery. An engine can pick up unresolved work after the sender exits. Only acceptance by every destination gives `agent-mail send` exit status zero. A nonzero exit can still leave work in the outbox. Notification routes are optional. Neither acceptance nor notification proves that an agent has read or acted on the message.
+
+Pin a Git commit when integrating. Every commit can introduce breaking changes. Agent Mail has its own store and provides no migration path or backward compatibility. Each integration owns its transition.
 
 ## Build from source
 
-Use Node.js 22.23.2 or later with bundled SQLite 3.51.3 or later, plus pnpm 11.4.0. The adapter checks SQLite compatibility when opening storage:
+Use Node.js 22.23.2 or later with bundled SQLite 3.51.3 or later, plus pnpm 11.4.0. The adapter checks SQLite compatibility when opening storage.
 
 ```sh
 pnpm install
@@ -15,19 +17,19 @@ node packages/cli/dist/index.mjs --help
 pnpm test
 ```
 
-The pnpm workspace contains `@agent-inbox/core` and `@agent-inbox/cli`. Runtime dependencies are local workspace code and Node.js builtins, including SQLite. Both packages are private. Distribution uses local source builds and self-contained snapshots only, with no npm publishing or registry release workflow.
+The `agent-mail-workspace` pnpm workspace contains `@agent-mail/core` and `@agent-mail/cli`. Runtime dependencies are local workspace code and Node.js builtins, including SQLite. Both packages are private. Distribution uses local source builds and self-contained snapshots only, with no npm publishing or registry release workflow.
 
 ```sh
 pnpm package:snapshot
-pnpm install:snapshot --destination /absolute/path/to/agent-inbox-installation
-/absolute/path/to/agent-inbox-installation/bin/agent-inbox version
+pnpm install:snapshot --destination /absolute/path/to/agent-mail-installation
+/absolute/path/to/agent-mail-installation/bin/agent-mail version
 ```
 
 The destination must be new. Snapshots contain the built core, CLI, documentation, and relative dependency links. Node.js remains a prerequisite. See [distribution](docs/distribution.md).
 
 ## Start a local collaboration
 
-Create a JSON input file with absolute paths that you choose:
+Save the following as `/absolute/path/to/create-instance.json`, substituting your own absolute paths.
 
 ```json
 {
@@ -36,33 +38,39 @@ Create a JSON input file with absolute paths that you choose:
   "storage": {
     "driver": "sqlite",
     "options": {
-      "databaseFilePath": "/absolute/path/to/inbox.sqlite"
+      "databaseFilePath": "/absolute/path/to/mail.sqlite"
     }
   }
 }
 ```
 
-Then use the installed executable:
+Put the installation's `bin` directory on your PATH and run the local exchange.
 
 ```sh
-agent-inbox instance create --input @/absolute/path/to/create-instance.json
-export AGENT_INBOX_INSTANCE=/absolute/path/to/instance.json
-agent-inbox inbox create --inbox-id researcher
-agent-inbox inbox create --inbox-id coordinator
-agent-inbox message send --message-id update-001 --from researcher --to coordinator --text 'The comparison is ready.'
-agent-inbox outbox list --inbox researcher
-agent-inbox message list --inbox coordinator --read-state unread
-agent-inbox message get --inbox coordinator --message-id update-001
-agent-inbox message mark-read --request-id read-001 --inbox coordinator --message-id update-001
+agent-mail instance create --input @/absolute/path/to/create-instance.json
+export AGENT_MAIL_INSTANCE=/absolute/path/to/instance.json
+agent-mail mailbox create --mailbox-id researcher
+agent-mail mailbox create --mailbox-id coordinator
+agent-mail mailbox list
+agent-mail mailbox get --mailbox coordinator
+agent-mail send --message-id update-001 --from researcher --to coordinator --text 'The comparison is ready.'
+agent-mail send status --message-id update-001
+agent-mail outbox list --mailbox researcher
+agent-mail outbox get --mailbox researcher --message-id update-001
+agent-mail inbox list --mailbox coordinator --read-state unread
+agent-mail inbox get --mailbox coordinator --message-id update-001
+agent-mail inbox mark-read --request-id read-001 --mailbox coordinator --message-id update-001
 ```
 
-Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. A sender is required, either explicit or from a deliberately configured default inbox. Configure and enable a notification route when notifications are wanted; outgoing delivery runs independently of those controls.
+The outbox includes completed sends. Use `agent-mail outbox list --mailbox researcher --outcome unresolved` to find sends with unresolved acceptance. `send status` looks up one send at its origin without a mailbox selector or another delivery attempt.
 
-Read [agent usage](docs/usage.md) for the complete workflow, JSON input, outbox cancellation/pruning, authenticated peer delivery, notification setup, and offline migration/restoration. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation report](docs/validation.md) and [acceptance assertion map](docs/acceptance-coverage.md) for tested behavior and evidence boundaries. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
+Keep message IDs and request IDs stable when recovering an uncertain call. New IDs mean new intent. Getting a message never marks it read. A sender is required, either explicit or from a deliberately configured default mailbox. Configure and enable a notification route when notifications are wanted. Outbox delivery runs independently of those controls.
+
+See the [vocabulary table](docs/spec/specification.md#3-vocabulary-and-boundaries) for the differences between mail, a mailbox, and a message. Read [agent usage](docs/usage.md) for the complete workflow, JSON input, outbox cancellation/pruning, authenticated peer delivery, notification setup, and backup restoration. The public contract is in the [specification](docs/spec/specification.md), [CLI/API interface](docs/spec/interface.md), and [acceptance scenarios](docs/spec/acceptance.md). See the [validation guide](docs/validation.md) and [test map](docs/acceptance-coverage.md) for reproducible checks. The [storage guide](docs/storage.md) explains durability, recovery, and retained-history costs.
 
 ## Programmatic use
 
-Use the locally built core from a checkout or snapshot:
+Use the locally built core from the root of a checkout or snapshot.
 
 ```js
 import { execute } from "./packages/core/dist/index.mjs";
@@ -71,8 +79,8 @@ const context = {
   instanceManifestFilePath: "/absolute/path/to/instance.json",
 };
 
-const result = await execute("listMessages", {
-  inboxId: "coordinator",
+const result = await execute("listInboxMessages", {
+  mailboxId: "coordinator",
   readState: "unread",
 }, context);
 
@@ -85,7 +93,7 @@ Use `iteratePages(operation, input, context, {maxPages})` for lazy traversal of 
 
 ## Choose a notification action
 
-Configure a route per inbox, then enable it. The engine owns scheduling, pacing, retries, reminders, and recovery. Each action makes one bounded submission. The receiver decides how to authenticate, deduplicate, replay, present, or act on it.
+Configure a route per mailbox, then enable it. The engine owns scheduling, pacing, retries, reminders, and recovery. Each action makes one bounded submission. The receiver decides how to authenticate, deduplicate, replay, present, or act on it.
 
 | Choose | When | Host |
 | --- | --- | --- |
@@ -97,11 +105,11 @@ Check `skippedRoutes` in `engine status`. A CLI owner cannot invoke registered h
 
 ## Trust and delivery boundaries
 
-An instance is cooperative local access for trusted callers, not hostile multi-tenant authorization. Sender inboxes must exist locally; their IDs are declarations within that trusted instance. Cross-instance HTTP transport authenticates the origin and pins the intended destination identity and recovery generation. TLS is required except for literal loopback testing. Credentials are supplied through private files. Route commands run with engine process privileges and inherit its environment, with configured overrides. Configure routes deliberately and use a command that performs one bounded submission. The engine supplies notices on stdin and executes literal argument arrays without an implicit shell.
+An instance is a cooperative environment for trusted callers. Sender mailboxes must exist locally. Their IDs are declarations within that trusted instance. Cross-instance HTTP transport authenticates the origin and pins the intended destination identity and recovery generation. TLS is required except for literal loopback testing. Credentials are supplied through private files. Route commands run with engine process privileges and inherit its environment, with configured overrides. Configure routes deliberately and use a command that performs one bounded submission. The engine supplies notices on stdin and executes literal argument arrays without an implicit shell.
 
-Notices can repeat after success, timeout, crash, or uncertain results. Focus gates future notification admission for an inbox. It cannot retract an admitted notice or protect a shared endpoint from unrelated input. The package does not install a service, launch agents, inject terminal input, require a model provider, or enable external telemetry.
+Notices can repeat after success, timeout, crash, or uncertain results. Focus gates future notification admission for a mailbox. It cannot retract an admitted notice or protect a shared endpoint from unrelated input. The package does not install a service, launch agents, inject terminal input, require a model provider, or enable external telemetry.
 
-The API uses version 2 and storage uses **schema 4**. Manifests and client configuration remain version 1. Stop all writers before [migrating an intact schema 1 or 3 instance](docs/storage.md#offline-migration-to-schema-4) into separate files. Leave the original offline after switching over. Schema 2 remains unsupported. Restore creates a quarantined copy with a new recovery generation.
+Agent Mail uses API and peer protocol version 2. Its SQLite store, manifests, client configuration, and notices use version 1. Create a fresh store. [Restoring an Agent Mail backup](docs/storage.md#restore-discontinuity) creates a quarantined copy with a new recovery generation.
 
 A receiver that explicitly refuses work while busy can [signal when capacity returns](docs/usage.md#signal-capacity-after-a-busy-refusal). A route can also set `includeEffectId: true` so its receiver can [deduplicate equivalent batch retries](docs/usage.md#deduplicate-retries-at-a-receiver). Both options leave ordinary retries in place.
 

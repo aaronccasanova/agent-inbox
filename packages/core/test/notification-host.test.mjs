@@ -15,7 +15,7 @@ const handler = { kind: "handler", name: "publish", input: { channel: "builds" }
 const command = { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: process.cwd() };
 const inspection = { inspectionExecutableFilePath: process.execPath };
 
-test.test("One owner can skip unavailable bindings, dispatch other notices and outgoing work, then yield to a capable owner", async (testContext) => {
+test.test("One owner can skip unavailable bindings, dispatch other notices and outbox work, then yield to a capable owner", async (testContext) => {
   const fixture = await createHost(testContext);
   const receiver = await startReceiver(testContext);
 
@@ -23,31 +23,31 @@ test.test("One owner can skip unavailable bindings, dispatch other notices and o
   await fixture.addRoute("remote", { ...receiver.action, credentialRef: "publish" });
   await fixture.addRoute("child", command);
   await fixture.addRoute("available", receiver.action);
-  await fixture.call("createInbox", { inboxId: "outgoing" });
+  await fixture.call("createMailbox", { mailboxId: "outbox" });
   await fixture.call("sendMessage", {
-    messageId: "pending", senderInboxId: "local", recipientInboxIds: ["outgoing"], body: "pending",
+    messageId: "pending", senderMailboxId: "local", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "outbox" }], body: "pending",
   }, { recipientAvailability: () => ({ code: "STORAGE_UNAVAILABLE", evidence: "notAccepted" }) });
 
   const first = await core.stepEngine(fixture.context, { maxAttempts: 8 });
 
   assert.equal(first.ok, true, JSON.stringify(first.error));
-  assert.equal(first.data.outgoingAttemptsSettled, 1);
+  assert.equal(first.data.outboxAttemptsSettled, 1);
   assert.equal(first.data.attemptsSettled, 2);
   assert.equal(first.data.engineObservation.blockedRouteCount, 0);
   assert.deepEqual(first.data.engineObservation.skippedRoutes.map((entry) => entry.reason).sort(),
     ["missingCredentialProvider", "missingHandler", "missingInspectionExecutable"]);
   assert.equal((await fixture.call("getSendStatus", { messageId: "pending" })).sendResult.overall, "accepted");
-  assert.deepEqual(receiver.received.map((entry) => entry.notice.inboxId), ["available"]);
+  assert.deepEqual(receiver.received.map((entry) => entry.notice.mailboxId), ["available"]);
 
   for (const skipped of first.data.engineObservation.skippedRoutes) {
-    const route = (await fixture.call("getRoute", { inboxId: skipped.inboxId })).route;
+    const route = (await fixture.call("getRoute", { mailboxId: skipped.mailboxId })).route;
 
     assert.equal(route.revision, skipped.routeRevision);
     assert.equal(route.progress.lastAdmissionAt, null);
     assert.equal(route.progress.retryNotBefore, null);
     assert.equal(route.progress.consecutiveFailures, 0);
     assert.equal(route.blocked, null);
-    assert.equal((await fixture.call("listNotificationAttempts", { inboxId: skipped.inboxId })).items.length, 0);
+    assert.equal((await fixture.call("listNotificationAttempts", { mailboxId: skipped.mailboxId })).items.length, 0);
   }
 
   const received = [];
@@ -58,10 +58,10 @@ test.test("One owner can skip unavailable bindings, dispatch other notices and o
 
   assert.equal(second.data.attemptsSettled, 3);
   assert.deepEqual(second.data.engineObservation.skippedRoutes, []);
-  assert.equal(received[0].notice.inboxId, "local");
+  assert.equal(received[0].notice.mailboxId, "local");
   assert.deepEqual(received[0].context.input, handler.input);
   assert.equal(receiver.received[1].authorization, "Bearer test-token");
-  assert.equal(receiver.received[1].notice.inboxId, "remote");
+  assert.equal(receiver.received[1].notice.mailboxId, "remote");
 
   for (const notice of [received[0].notice, ...receiver.received.map((entry) => entry.notice)]) {
     assert.equal(Object.hasOwn(notice, "effectId"), false);
@@ -88,11 +88,11 @@ test.test("Overdue skipped work has no timed wake and changes are observed witho
   }, {}, { handlers: { ready: () => ({ outcome: "submitted" }) } });
 
   try {
-    const skipped = [{ inboxId: "local", routeRevision: "2", reason: "missingHandler" }];
+    const skipped = [{ mailboxId: "local", routeRevision: "2", reason: "missingHandler" }];
 
     assert.deepEqual(handle.started.skippedRoutes, skipped);
     await waitUntil(async () => (await fixture.call("getEngineStatus")).lastReconciliationOwnerEpoch === handle.started.ownerEpoch);
-    const status = await fixture.call("getNotificationStatus", { inboxId: "local", messageIds: ["local"] });
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "local", messageIds: ["local"] });
 
     assert.equal(status.engineObservation.ownerId, handle.started.ownerId);
     assert.deepEqual(status.engineObservation.skippedRoutes, skipped);
@@ -104,13 +104,13 @@ test.test("Overdue skipped work has no timed wake and changes are observed witho
     await timers.setTimeout(250);
     assert.ok(reads - initialReads < 12, `Skipped route caused ${reads - initialReads} extra reads`);
 
-    await fixture.call("configureRoute", { requestId: "rebind", inboxId: "local", action: { kind: "handler", name: "ready" } });
-    await waitUntil(async () => (await fixture.call("listNotificationAttempts", { inboxId: "local" })).items[0]?.outcome === "submitted");
+    await fixture.call("configureRoute", { requestId: "rebind", mailboxId: "local", action: { kind: "handler", name: "ready" } });
+    await waitUntil(async () => (await fixture.call("listNotificationAttempts", { mailboxId: "local" })).items[0]?.outcome === "submitted");
     assert.deepEqual((await fixture.call("getEngineStatus")).skippedRoutes, []);
 
     await fixture.addRoute("later", command);
     await waitUntil(async () => (await fixture.call("getEngineStatus")).skippedRoutes[0]?.reason === "missingInspectionExecutable");
-    assert.equal((await fixture.call("getRoute", { inboxId: "later" })).route.progress.lastAdmissionAt, null);
+    assert.equal((await fixture.call("getRoute", { mailboxId: "later" })).route.progress.lastAdmissionAt, null);
   } finally {
     await handle.stop();
     store.close();
@@ -119,7 +119,7 @@ test.test("Overdue skipped work has no timed wake and changes are observed witho
   const unavailable = await core.stepEngine(fixture.context, { inspectionExecutableFilePath: path.join(fixture.directoryPath, "missing") });
 
   assert.equal(unavailable.data.attemptsStarted, 0);
-  assert.equal(unavailable.data.engineObservation.skippedRoutes.find((route) => route.inboxId === "later").reason, "missingInspectionExecutable");
+  assert.equal(unavailable.data.engineObservation.skippedRoutes.find((route) => route.mailboxId === "later").reason, "missingInspectionExecutable");
   assert.equal((await core.stepEngine(fixture.context, inspection)).data.attemptsSettled, 1);
 });
 
@@ -138,8 +138,8 @@ test.test("A full worker pool still reports missing capabilities on newly enable
   try {
     await started.promise;
     await fixture.addRoute("late", { kind: "handler", name: "missing" });
-    await waitUntil(async () => (await fixture.call("getEngineStatus")).skippedRoutes[0]?.inboxId === "late");
-    const status = await fixture.call("getNotificationStatus", { inboxId: "late" });
+    await waitUntil(async () => (await fixture.call("getEngineStatus")).skippedRoutes[0]?.mailboxId === "late");
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "late" });
 
     assert.equal(status.engineObservation.activeAttemptCount, 1);
     assert.equal(status.nextEvaluationAt, null);
@@ -196,7 +196,7 @@ test.test("A missing owner capability preserves retry pacing and an existing hol
 
   assert.equal((await core.stepEngine(fixture.context, { maxAttempts: 2 }, options)).data.attemptsSettled, 2);
 
-  const readRoutes = async () => Promise.all(["retry", "hold"].map(async (inboxId) => (await fixture.call("getRoute", { inboxId })).route));
+  const readRoutes = async () => Promise.all(["retry", "hold"].map(async (mailboxId) => (await fixture.call("getRoute", { mailboxId })).route));
   const original = await readRoutes();
 
   assert.ok(original[0].progress.retryNotBefore);
@@ -216,7 +216,7 @@ test.test("CLI JSON config, receipts, schema, skipped routes, credential files, 
   const token = "private-credential";
   const runCli = async (args, input) => {
     const child = childProcess.spawn(process.execPath, [cliFilePath, ...args, "--instance", fixture.context.instanceManifestFilePath], {
-      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AGENT_INBOX_"))),
+      env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AGENT_MAIL_"))),
     });
     const output = [];
 
@@ -238,16 +238,16 @@ test.test("CLI JSON config, receipts, schema, skipped routes, credential files, 
   assert.ok(schema.data.notifications.httpAcknowledgment);
   assert.deepEqual(schema.data.notifications, core.getSchemaDocument().notifications);
 
-  for (const [inboxId, selectedAction] of [["local", handler], ["remote", action]]) {
-    await fixture.call("createInbox", { inboxId });
-    const configuration = { requestId: `configure-${inboxId}`, inboxId, action: selectedAction };
+  for (const [mailboxId, selectedAction] of [["local", handler], ["remote", action]]) {
+    await fixture.call("createMailbox", { mailboxId });
+    const configuration = { requestId: `configure-${mailboxId}`, mailboxId, action: selectedAction };
     const receipt = await runCli(["notification", "route", "configure", "--input", "-"], configuration);
 
     assert.deepEqual(receipt.data.resources[0].changedFields.action, selectedAction);
     assert.equal((await runCli(["notification", "route", "configure", "--input", "-"], configuration)).replayed, true);
-    assert.deepEqual((await runCli(["notification", "route", "get", "--inbox", inboxId])).data.route.action, selectedAction);
-    await runCli(["notification", "route", "enable", "--request-id", `enable-${inboxId}`, "--inbox", inboxId]);
-    await fixture.send(inboxId);
+    assert.deepEqual((await runCli(["notification", "route", "get", "--mailbox", mailboxId])).data.route.action, selectedAction);
+    await runCli(["notification", "route", "enable", "--request-id", `enable-${mailboxId}`, "--mailbox", mailboxId]);
+    await fixture.send(mailboxId);
   }
 
   const first = await runCli(["engine", "step"]);
@@ -257,14 +257,14 @@ test.test("CLI JSON config, receipts, schema, skipped routes, credential files, 
   assert.equal((await runCli([...args, "--credential-file", `sender=${credentialFilePath}`])).error.code, "INVALID_INPUT");
   assert.equal((await runCli(args)).data.engineObservation.blockedRouteCount, 1);
   fs.writeFileSync(credentialFilePath, token + "\n", { mode: 0o600 });
-  await runCli(["notification", "retry", "--inbox", "remote", "--request-id", "retry"]);
+  await runCli(["notification", "retry", "--mailbox", "remote", "--request-id", "retry"]);
   await timers.setTimeout(110);
   assert.equal((await runCli(args)).data.attemptsSettled, 1);
   assert.equal(receiver.received[0].authorization, `Bearer ${token}`);
-  assert.equal((await runCli(["notification", "attempts", "--inbox", "remote"])).data.items.at(-1).outcome, "submitted");
+  assert.equal((await runCli(["notification", "attempts", "--mailbox", "remote"])).data.items.at(-1).outcome, "submitted");
 
   const invalid = await core.configureRoute(fixture.context, {
-    requestId: "invalid", inboxId: "local", action: { ...command, executableFilePath: path.join(fixture.directoryPath, "absent") },
+    requestId: "invalid", mailboxId: "local", action: { ...command, executableFilePath: path.join(fixture.directoryPath, "absent") },
   });
   assert.equal(invalid.error.code, "ACTION_BLOCKED");
 });
@@ -282,14 +282,14 @@ async function createHost(testContext) {
       assert.equal(result.ok, true, JSON.stringify(result.error));
       return result.data;
     },
-    async addRoute(inboxId, action, settings) {
-      await host.call("createInbox", { inboxId });
-      await host.call("configureRoute", { requestId: `configure-${inboxId}`, inboxId, action, ...settings });
-      await host.call("setRouteEnabled", { requestId: `enable-${inboxId}`, inboxId, enabled: true });
-      await host.send(inboxId);
+    async addRoute(mailboxId, action, settings) {
+      await host.call("createMailbox", { mailboxId });
+      await host.call("configureRoute", { requestId: `configure-${mailboxId}`, mailboxId, action, ...settings });
+      await host.call("setRouteEnabled", { requestId: `enable-${mailboxId}`, mailboxId, enabled: true });
+      await host.send(mailboxId);
     },
-    send(inboxId) {
-      return host.call("sendMessage", { messageId: inboxId, senderInboxId: inboxId, recipientInboxIds: [inboxId], body: "private body" });
+    send(mailboxId) {
+      return host.call("sendMessage", { messageId: mailboxId, senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: "private body" });
     },
   };
 

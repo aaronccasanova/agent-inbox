@@ -21,7 +21,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === url.fileURLToPath(impor
 
 export async function packageSnapshot(options = {}) {
   const rootPackage = JSON.parse(await fs.readFile(path.join(repositoryDirPath, "package.json"), "utf8"));
-  const snapshotName = `agent-inbox-${rootPackage.version}-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}`;
+  const snapshotName = `agent-mail-${rootPackage.version}-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}`;
   const outputDirPath = options.outputDirPath ?? path.join(repositoryDirPath, "artifacts");
 
   if (!path.isAbsolute(outputDirPath)) throw new Error("Snapshot output directory must be absolute.");
@@ -42,10 +42,10 @@ export async function packageSnapshot(options = {}) {
     await fs.writeFile(path.join(packageDirPath, "package.json"), `${JSON.stringify(packageManifest, null, 2)}\n`);
   }
 
-  await fs.mkdir(path.join(snapshotDirPath, "packages/cli/node_modules/@agent-inbox"), { recursive: true });
-  await fs.symlink("../../../core", path.join(snapshotDirPath, "packages/cli/node_modules/@agent-inbox/core"), "dir");
+  await fs.mkdir(path.join(snapshotDirPath, "packages/cli/node_modules/@agent-mail"), { recursive: true });
+  await fs.symlink("../../../core", path.join(snapshotDirPath, "packages/cli/node_modules/@agent-mail/core"), "dir");
   await fs.mkdir(path.join(snapshotDirPath, "bin"));
-  await fs.symlink("../packages/cli/dist/index.mjs", path.join(snapshotDirPath, "bin/agent-inbox"));
+  await fs.symlink("../packages/cli/dist/index.mjs", path.join(snapshotDirPath, "bin/agent-mail"));
   await fs.chmod(path.join(snapshotDirPath, "packages/cli/dist/index.mjs"), 0o755);
   await fs.copyFile(path.join(repositoryDirPath, "README.md"), path.join(snapshotDirPath, "README.md"));
   await fs.cp(path.join(repositoryDirPath, "docs"), path.join(snapshotDirPath, "docs"), { recursive: true });
@@ -53,7 +53,7 @@ export async function packageSnapshot(options = {}) {
   const revisionResult = childProcess.spawnSync("git", ["rev-parse", "HEAD"], { cwd: repositoryDirPath, encoding: "utf8" });
   const statusResult = childProcess.spawnSync("git", ["status", "--porcelain"], { cwd: repositoryDirPath, encoding: "utf8" });
 
-  await fs.writeFile(path.join(snapshotDirPath, "snapshot.json"), `${JSON.stringify({ version: 1, productVersion: rootPackage.version, createdAt: new Date().toISOString(), sourceRevision: revisionResult.status === 0 ? revisionResult.stdout.trim() : null, sourceDirty: statusResult.status === 0 ? Boolean(statusResult.stdout.trim()) : null, nodeMinimum: rootPackage.engines.node.replace(/^>=/, ""), distribution: "local-source-snapshot" }, null, 2)}\n`);
+  await fs.writeFile(path.join(snapshotDirPath, "snapshot.json"), `${JSON.stringify({ version: 1, product: "agent-mail", productVersion: rootPackage.version, createdAt: new Date().toISOString(), sourceRevision: revisionResult.status === 0 ? revisionResult.stdout.trim() : null, sourceDirty: statusResult.status === 0 ? Boolean(statusResult.stdout.trim()) : null, nodeMinimum: rootPackage.engines.node.replace(/^>=/, ""), distribution: "local-source-snapshot" }, null, 2)}\n`);
 
   return snapshotDirPath;
 }

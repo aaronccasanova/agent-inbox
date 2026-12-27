@@ -10,10 +10,10 @@ import * as core from "../../core/dist/index.mjs";
 
 const repositoryDirPath = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "../../..");
 const executableFilePath = path.join(repositoryDirPath, "packages/cli/dist/index.mjs");
-const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_INBOX_")));
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AGENT_MAIL_")));
 
 test.test("CLI reports acquisition before a failed first loop read and retains the prior reconciliation epoch", async (testContext) => {
-  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-engine-startup-"));
+  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-engine-startup-"));
   const manifestFilePath = path.join(temporaryDirPath, "instance.json");
   const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
   const preloadFilePath = path.join(temporaryDirPath, "fail-first-loop-read.mjs");
@@ -73,7 +73,7 @@ sqlite.DatabaseSync.prototype.prepare = function (statement, ...options) {
 
   assert.equal(startupExecution.status, 4);
   assert.equal(startupExecution.results.length, 2);
-  assert.equal(startupExecution.results[0].operation, "runEngine");
+  assert.equal(startupExecution.results[0].operation, "startEngine");
   assert.equal(startupExecution.results[0].ok, true);
   assert.equal(startupExecution.results[0].data.event, "started");
 
@@ -84,7 +84,7 @@ sqlite.DatabaseSync.prototype.prepare = function (statement, ...options) {
   assert.equal(startedObservation.lastReconciliationOwnerEpoch, "1");
   assert.equal(startedObservation.lastReconciliationAt, stepExecution.result.data.engineObservation.lastReconciliationAt);
 
-  assert.equal(startupExecution.result.operation, "runEngine");
+  assert.equal(startupExecution.result.operation, "startEngine");
   assert.equal(startupExecution.result.ok, false);
   assert.equal(startupExecution.result.data, null);
   assert.equal(startupExecution.result.error.code, "STORAGE_UNAVAILABLE");
@@ -125,7 +125,7 @@ for (const command of ["step", "run"]) {
     const errors = [];
 
     for (const failClose of [false, true]) {
-      const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-engine-cleanup-"));
+      const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-engine-cleanup-"));
       const manifestFilePath = path.join(temporaryDirPath, "instance.json");
       const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
       const preloadFilePath = path.join(temporaryDirPath, "fail-read-and-close.mjs");
@@ -190,7 +190,7 @@ sqlite.DatabaseSync.prototype.close = function (...options) {
       assert.equal(fs.readFileSync(markerFilePath, "utf8"), "read\nclosed\n");
       assert.equal(execution.status, 4);
       assert.equal(execution.results.length, command === "run" ? 2 : 1);
-      assert.equal(execution.result.operation, command === "run" ? "runEngine" : "stepEngine");
+      assert.equal(execution.result.operation, command === "run" ? "startEngine" : "stepEngine");
       assert.equal(execution.result.ok, false);
       assert.equal(execution.result.data, null);
       assert.equal(execution.result.error.code, "STORAGE_UNAVAILABLE");
@@ -228,7 +228,7 @@ sqlite.DatabaseSync.prototype.close = function (...options) {
 }
 
 test.test("CLI classifies raw EACCES by dispatch boundary without exposing runtime diagnostics", async (testContext) => {
-  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-inbox-cli-fallback-"));
+  const temporaryDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "agent-mail-cli-fallback-"));
   const manifestFilePath = path.join(temporaryDirPath, "instance.json");
   const databaseFilePath = path.join(temporaryDirPath, "state.sqlite");
   const inputFilePath = path.join(temporaryDirPath, "unreadable-input.json");

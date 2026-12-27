@@ -9,7 +9,7 @@ export const repositoryDirPath = path.resolve(path.dirname(url.fileURLToPath(imp
 export const cliFilePath = path.join(repositoryDirPath, 'packages/cli/dist/index.mjs');
 
 export async function createFixture(testContext, settings = {}) {
-  const directoryPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-inbox-test-'));
+  const directoryPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-mail-test-'));
   testContext.after(() => fs.rmSync(directoryPath, { recursive: true, force: true }));
   const context = { instanceManifestFilePath: path.join(directoryPath, 'instance.json') };
   const input = { instanceId: 'test-instance', manifestFilePath: context.instanceManifestFilePath, storage: { driver: 'sqlite', options: { databaseFilePath: path.join(directoryPath, 'state.sqlite') } }, settings };
@@ -17,7 +17,7 @@ export async function createFixture(testContext, settings = {}) {
   if (!result.ok) throw new Error(JSON.stringify(result));
   return { directoryPath, context, input, databaseFilePath: input.storage.options.databaseFilePath, async call(operation, input, options) {
     const result = await execute(operation, input, context, options);
-    if (operation === 'createInbox' && result.ok && !context.defaultInboxId) context.defaultInboxId = input.inboxId;
+    if (operation === 'createMailbox' && result.ok && !context.defaultMailboxId) context.defaultMailboxId = input.mailboxId;
     return result;
   } };
 }
@@ -25,7 +25,7 @@ export async function createFixture(testContext, settings = {}) {
 export async function runProcessWorker(request) {
   const childProcess = await import('node:child_process');
   return await new Promise((resolve, reject) => {
-    const child = childProcess.spawn(process.execPath, ['--no-warnings', path.join(repositoryDirPath, 'tests/process-worker.mjs')], { env: { ...process.env, AGENT_INBOX_TEST_REQUEST: JSON.stringify(request) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = childProcess.spawn(process.execPath, ['--no-warnings', path.join(repositoryDirPath, 'tests/process-worker.mjs')], { env: { ...process.env, AGENT_MAIL_TEST_REQUEST: JSON.stringify(request) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });

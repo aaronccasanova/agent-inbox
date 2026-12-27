@@ -3,7 +3,7 @@ import * as test from "node:test";
 
 import { createFixture } from "../../../tests/helpers.mjs";
 
-import { InboxError } from "../src/errors.mjs";
+import { AgentMailError } from "../src/errors.mjs";
 import { openStore, startEngine, stepEngine } from "../src/index.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
@@ -181,7 +181,7 @@ test.test("An unconfirmed acquisition commit remains unknown with no invented ep
     ...fixture.store,
     transact(callback, options) {
       fixture.store.transact(callback, options);
-      throw new InboxError("STORAGE_UNAVAILABLE", "Acquisition response lost", { sqliteCode: 10 }, true, "unknown");
+      throw new AgentMailError("STORAGE_UNAVAILABLE", "Acquisition response lost", { sqliteCode: 10 }, true, "unknown");
     },
   };
   let startupError;
@@ -230,33 +230,6 @@ test.test("Only a committed reconciliation attributes progress to a new owner, e
   }
 });
 
-test.test("An untracked owner invalidates inherited reconciliation evidence even when timestamps coincide", async (testContext) => {
-  const fixture = await createEngineFixture(testContext);
-  const now = Date.now();
-  const clock = () => now;
-
-  const first = await fixture.call("stepEngine", inspection, { clock });
-
-  assert.equal(first.data.engineObservation.lastReconciliationOwnerEpoch, "1");
-
-  // Older writers advance ownership and update only the timestamp.
-  fixture.store.transact((state) => {
-    state.engine.ownerEpoch = "2";
-    state.engine.lastReconciliationAt = new Date(now).toISOString();
-  });
-
-  const status = await fixture.call("getEngineStatus");
-
-  assert.equal(status.data.lastReconciliationAt, new Date(now).toISOString());
-  assert.equal(status.data.lastReconciliationOwnerEpoch, null);
-
-  const handle = await startEngine(fixture.store, inspection, { clock });
-
-  await handle.stop();
-  assert.equal(handle.started.ownerEpoch, "3");
-  assert.equal(handle.started.lastReconciliationOwnerEpoch, null);
-});
-
 test.test("A bounded engine failure after acquisition cannot report noEffect with zero attempts", async (testContext) => {
   const fixture = await createEngineFixture(testContext);
   let transactions = 0;
@@ -289,7 +262,7 @@ test.test("Owned-store cleanup preserves an ambiguous acquisition failure", asyn
         ...store,
         transact(callback, options) {
           store.transact(callback, options);
-          throw new InboxError("STORAGE_UNAVAILABLE", "Acquisition response lost", {}, true, "unknown");
+          throw new AgentMailError("STORAGE_UNAVAILABLE", "Acquisition response lost", {}, true, "unknown");
         },
         close() {
           closeCalls += 1;

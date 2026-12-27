@@ -7,7 +7,7 @@ import { cliFilePath, createFixture } from "../../../tests/helpers.mjs";
 import { execute, signalNotificationReady, startEngine } from "../src/index.mjs";
 import { getSchema, validateSchema } from "../src/schema.mjs";
 
-const inboxId = "receiver";
+const mailboxId = "receiver";
 
 for (const outcome of ["temporaryFailure", "busy"]) {
   test.test(`Unsignaled ${outcome} keeps the full retry deadline across arrivals and reopen`, async (testContext) => {
@@ -63,7 +63,7 @@ test.test("A busy refusal grants one early check with current membership and dur
   assert.equal((await fixture.step()).attemptsStarted, 0);
 });
 
-for (const gate of ["focus", "read", "suppressed"]) {
+for (const gate of ["focus", "read", "muted"]) {
   test.test(`An early check spent while ${gate} cannot be banked for later work`, async (testContext) => {
     const fixture = await createReceiver(testContext, { schedule: { failureDelaysMs: [300000] } });
 
@@ -72,10 +72,10 @@ for (const gate of ["focus", "read", "suppressed"]) {
     const refusal = await fixture.status();
 
     await fixture.call("signalNotificationReady", signal);
-    if (gate === "focus") await fixture.call("setFocus", { requestId: "focus", inboxId, enabled: true });
-    if (gate === "read") await fixture.call("setReadState", { requestId: "read", inboxId, messageIds: ["A"], readState: "read" });
-    if (gate === "suppressed") await fixture.call("setNotificationMode", {
-      requestId: "suppress", scope: { kind: "messages", inboxId, messageIds: ["A"] }, notificationMode: { mode: "suppressed" },
+    if (gate === "focus") await fixture.call("setFocus", { requestId: "focus", mailboxId, enabled: true });
+    if (gate === "read") await fixture.call("setReadState", { requestId: "read", mailboxId, messageIds: ["A"], readState: "read" });
+    if (gate === "muted") await fixture.call("setNotificationMode", {
+      requestId: "mute", scope: { kind: "messages", mailboxId, messageIds: ["A"] }, notificationMode: { mode: "muted" },
     });
 
     fixture.advance(5000);
@@ -83,7 +83,7 @@ for (const gate of ["focus", "read", "suppressed"]) {
     assert.equal((await fixture.status()).route.readiness, null);
     assert.equal((await fixture.status()).retryNotBefore, refusal.retryNotBefore);
     await fixture.expectConflict({ ...signal, requestId: "again" });
-    if (gate === "focus") await fixture.call("setFocus", { requestId: "resume", inboxId, enabled: false });
+    if (gate === "focus") await fixture.call("setFocus", { requestId: "resume", mailboxId, enabled: false });
     await fixture.send("B");
     assert.equal((await fixture.step()).attemptsStarted, 0);
     fixture.advance(295000);
@@ -107,7 +107,7 @@ test.test("Recheck membership and consume the signal even when the new attempt f
   const saved = await fixture.call("getMutationStatus", { requestId: signal.requestId });
 
   assert.equal(saved.receipt.changed, true);
-  await fixture.call("setReadState", { requestId: "read", inboxId, messageIds: ["A"], readState: "read" });
+  await fixture.call("setReadState", { requestId: "read", mailboxId, messageIds: ["A"], readState: "read" });
   await fixture.send("B");
   fixture.advance(5000);
   let activeConflict;
@@ -163,8 +163,8 @@ test.test("The deadline and route revision fence pending and late signals, inclu
   const signal = fixture.signal();
 
   await fixture.call("signalNotificationReady", signal);
-  await fixture.call("configureRoute", { requestId: "change", inboxId, action: { ...fixture.action, environment: { ENDPOINT: "other" } } });
-  await fixture.call("configureRoute", { requestId: "restore", inboxId, action: fixture.action });
+  await fixture.call("configureRoute", { requestId: "change", mailboxId, action: { ...fixture.action, environment: { ENDPOINT: "other" } } });
+  await fixture.call("configureRoute", { requestId: "restore", mailboxId, action: fixture.action });
   fixture.advance(5000);
   assert.equal((await fixture.status()).route.readiness, null);
   assert.equal((await fixture.step()).attemptsStarted, 0);
@@ -173,8 +173,8 @@ test.test("The deadline and route revision fence pending and late signals, inclu
   let staleSignal;
 
   await fixture.step("busy", async () => {
-    await fixture.call("setRouteEnabled", { requestId: "disable", inboxId, enabled: false });
-    await fixture.call("setRouteEnabled", { requestId: "enable-again", inboxId, enabled: true });
+    await fixture.call("setRouteEnabled", { requestId: "disable", mailboxId, enabled: false });
+    await fixture.call("setRouteEnabled", { requestId: "enable-again", mailboxId, enabled: true });
     staleSignal = await execute("signalNotificationReady", fixture.signal("stale-active"), fixture.context, { clock: fixture.now });
   });
   assert.equal(staleSignal.error.code, "NOTIFICATION_READINESS_CONFLICT");
@@ -185,7 +185,7 @@ test.test("The deadline and route revision fence pending and late signals, inclu
 test.test("A signal cannot release a hold or turn uncertainty into proof of refusal", async (testContext) => {
   const fixture = await createReceiver(testContext, { schedule: { failureDelaysMs: [60000] } });
 
-  await fixture.call("configureRoute", { requestId: "hold", inboxId, action: fixture.action, uncertainOutcomePolicy: "hold" });
+  await fixture.call("configureRoute", { requestId: "hold", mailboxId, action: fixture.action, uncertainOutcomePolicy: "hold" });
   await fixture.step("busy");
   const signal = fixture.signal();
 
@@ -205,14 +205,14 @@ test.test("A nonzero busy command and CLI readiness flags, JSON and SDK share a 
 
   const step = await execute("stepEngine", { inspectionExecutableFilePath: process.execPath }, fixture.context);
   assert.equal(step.data.attemptsSettled, 1);
-  const attempts = await execute("listNotificationAttempts", { inboxId }, fixture.context);
+  const attempts = await execute("listNotificationAttempts", { mailboxId }, fixture.context);
 
   assert.equal(attempts.data.items[0].outcome, "busy");
   validateSchema(attempts, getSchema().operations.listNotificationAttempts.result);
-  const signal = { inboxId, requestId: "ready-cli", attemptId: attempts.data.items[0].attemptId, expectedRevision: attempts.data.items[0].routeRevision };
+  const signal = { mailboxId, requestId: "ready-cli", attemptId: attempts.data.items[0].attemptId, expectedRevision: attempts.data.items[0].routeRevision };
   const argumentsBase = [cliFilePath, "notification", "ready", "--instance", fixture.context.instanceManifestFilePath];
   const execution = childProcess.spawnSync(process.execPath, [
-    ...argumentsBase, "--inbox", inboxId, "--request-id", signal.requestId, "--attempt-id", signal.attemptId, "--expected-revision", signal.expectedRevision,
+    ...argumentsBase, "--mailbox", mailboxId, "--request-id", signal.requestId, "--attempt-id", signal.attemptId, "--expected-revision", signal.expectedRevision,
   ], { encoding: "utf8" });
 
   assert.equal(execution.status, 0, execution.stdout || execution.stderr);
@@ -233,7 +233,7 @@ for (const changedBatch of [false, true]) {
   test.test(`Readiness after an uncertain effect and a busy retry with ${changedBatch ? "expanded" : "unchanged"} coverage`, async (testContext) => {
     const fixture = await createReceiver(testContext, { schedule: { failureDelaysMs: [60000] } });
 
-    await fixture.call("configureRoute", { requestId: "effects", inboxId, action: fixture.action, includeEffectId: true });
+    await fixture.call("configureRoute", { requestId: "effects", mailboxId, action: fixture.action, includeEffectId: true });
     await fixture.step("uncertain");
     fixture.advance(60000);
     await fixture.step("busy");
@@ -241,7 +241,7 @@ for (const changedBatch of [false, true]) {
     if (changedBatch) await fixture.send("B");
     fixture.advance(5000);
     await fixture.step();
-    const history = await fixture.call("listNotificationAttempts", { inboxId });
+    const history = await fixture.call("listNotificationAttempts", { mailboxId });
 
     assert.deepEqual(history.items.map((attempt) => attempt.outcome), ["uncertain", "busy", "submitted"]);
     assert.equal(new Set(history.items.map((attempt) => attempt.attemptId)).size, 3);
@@ -260,7 +260,7 @@ test.test("The foreground engine picks up a separately committed readiness signa
   const step = await execute("stepEngine", inspection, fixture.context);
 
   assert.equal(step.data.attemptsSettled, 1);
-  const status = await execute("getNotificationStatus", { inboxId }, fixture.context);
+  const status = await execute("getNotificationStatus", { mailboxId }, fixture.context);
   const refusal = status.data.route.readiness;
   const delivered = Promise.withResolvers();
   const handle = await startEngine(fixture.context, inspection, {
@@ -271,7 +271,7 @@ test.test("The foreground engine picks up a separately committed readiness signa
   });
 
   testContext.after(() => handle.stop());
-  const signal = await signalNotificationReady(fixture.context, { inboxId, requestId: "ready-running", attemptId: refusal.attemptId });
+  const signal = await signalNotificationReady(fixture.context, { mailboxId, requestId: "ready-running", attemptId: refusal.attemptId });
 
   assert.equal(signal.ok, true, JSON.stringify(signal));
   const notice = await delivered.promise;
@@ -280,7 +280,7 @@ test.test("The foreground engine picks up a separately committed readiness signa
   assert.ok(notice.createdAt < status.data.retryNotBefore);
   assert.ok(Date.parse(notice.createdAt) - Date.parse(status.data.route.progress.lastAdmissionAt) >= 100);
   assert.equal((await handle.stop()).ok, true);
-  const history = await execute("listNotificationAttempts", { inboxId }, fixture.context);
+  const history = await execute("listNotificationAttempts", { mailboxId }, fixture.context);
 
   assert.deepEqual(history.data.items.map((attempt) => attempt.outcome), ["busy", "submitted"]);
 });
@@ -299,18 +299,18 @@ async function createReceiver(testContext, settings = {}, now = Date.parse("2030
     assert.equal(result.ok, true, JSON.stringify(result.error));
     return result.data;
   };
-  const send = (messageId) => call("sendMessage", { messageId, senderInboxId: inboxId, recipientInboxIds: [inboxId], body: messageId });
+  const send = (messageId) => call("sendMessage", { messageId, senderMailboxId: mailboxId, recipientAddresses: [{ instanceId: "test-instance", mailboxId }], body: messageId });
 
-  await call("createInbox", { inboxId });
-  await call("configureRoute", { requestId: "configure", inboxId, action });
-  await call("setRouteEnabled", { requestId: "enable", inboxId, enabled: true });
+  await call("createMailbox", { mailboxId });
+  await call("configureRoute", { requestId: "configure", mailboxId, action });
+  await call("setRouteEnabled", { requestId: "enable", mailboxId, enabled: true });
   await send("A");
 
   return {
     ...fixture, action, call, send, now: clock,
     advance(milliseconds) { now += milliseconds; },
-    status: () => call("getNotificationStatus", { inboxId, messageIds: ["A"] }),
-    signal: (requestId = "ready") => ({ inboxId, requestId, attemptId }),
+    status: () => call("getNotificationStatus", { mailboxId, messageIds: ["A"] }),
+    signal: (requestId = "ready") => ({ mailboxId, requestId, attemptId }),
     async step(outcome = "submitted", onDelivery) {
       return call("stepEngine", { inspectionExecutableFilePath: process.execPath }, {
         async deliver(_action, notice) {
@@ -321,7 +321,7 @@ async function createReceiver(testContext, settings = {}, now = Date.parse("2030
       });
     },
     async members() {
-      const messages = await call("listMessages", { inboxId, noticeId: attemptId });
+      const messages = await call("listInboxMessages", { mailboxId, noticeId: attemptId });
       return messages.items.map((item) => item.messageId);
     },
     async expectConflict(input) {

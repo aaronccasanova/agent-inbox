@@ -2,18 +2,17 @@ import { fail } from './errors.mjs';
 import { canonicalize, fingerprint } from './json.mjs';
 import { incomingEnvelopeSchema, validateSchema } from './schema.mjs';
 
-export function recordOutgoingMessage(state, input, context) {
-  const senderInboxId = input.senderInboxId ?? context.defaultInboxId;
+export function recordOutboxMessage(state, input, context) {
+  const senderMailboxId = input.senderMailboxId ?? context.defaultMailboxId;
 
-  if (!senderInboxId) fail('SENDER_REQUIRED', 'Select an existing sender inbox explicitly or through the client default.');
-  if (!Object.hasOwn(state.inboxes, senderInboxId)) fail('INBOX_NOT_FOUND', 'Sender inbox does not exist.', { inboxId: senderInboxId });
+  if (!senderMailboxId) fail('SENDER_REQUIRED', 'Select an existing sender mailbox explicitly or through the client default.');
+  if (!Object.hasOwn(state.mailboxes, senderMailboxId)) fail('MAILBOX_NOT_FOUND', 'Sender mailbox does not exist.', { mailboxId: senderMailboxId });
 
-  const recipientAddresses = input.recipientAddresses ?? input.recipientInboxIds.map((inboxId) => ({ instanceId: state.instance.instanceId, inboxId }));
-  const addressesByKey = new Map(recipientAddresses.map((address) => [canonicalize(address), address]));
+  const addressesByKey = new Map(input.recipientAddresses.map((address) => [canonicalize(address), address]));
   const intent = {
-    senderAddress: { instanceId: state.instance.instanceId, inboxId: senderInboxId },
+    senderAddress: { instanceId: state.instance.instanceId, mailboxId: senderMailboxId },
     recipientAddresses: [...addressesByKey].sort(([first], [second]) => first < second ? -1 : first > second ? 1 : 0).map(([, address]) => structuredClone(address)),
-    replyAddress: input.replyAddress ?? (input.replyInboxId ? { instanceId: state.instance.instanceId, inboxId: input.replyInboxId } : null),
+    replyAddress: input.replyAddress ?? null,
     inReplyTo: input.inReplyToMessageId ? { originInstanceId: input.inReplyToOriginInstanceId ?? state.instance.instanceId, messageId: input.inReplyToMessageId } : null,
     quiet: input.quiet ?? false,
     bypassFocus: input.bypassFocus ?? false,
@@ -23,7 +22,6 @@ export function recordOutgoingMessage(state, input, context) {
   const existing = Object.hasOwn(state.sends, input.messageId) ? state.sends[input.messageId] : null;
 
   if (existing) {
-    if (existing.legacy) fail('HISTORY_UNAVAILABLE', 'This reserved identity predates retained outgoing intent. Inspect its historical status.');
     if (existing.digest !== digest) fail('INTENT_CONFLICT', 'Message ID is already bound to another intent.', { messageId: input.messageId });
     if (!existing.cancelledAt && !existing.prunedAt) progressLocalRecipients(state, existing, context);
     return getSendResult(existing);
@@ -35,21 +33,21 @@ export function recordOutgoingMessage(state, input, context) {
     fail('LIMIT_EXCEEDED', 'Send exceeds current body or recipient limits.');
   }
 
-  if (state.instance.recoveryBlocked) fail('RECOVERY_BLOCKED', 'Restored instance cannot accept new outgoing commitments before reconciliation.');
+  if (state.instance.recoveryBlocked) fail('RECOVERY_BLOCKED', 'Restored instance cannot accept new outbox commitments before reconciliation.');
   requireIdentityCapacity(state, state.instance.instanceId, input.messageId);
 
   const bodyRef = stageBody(state, intent.body);
-  const sender = state.inboxes[senderInboxId];
+  const sender = state.mailboxes[senderMailboxId];
 
-  sender.outgoingPosition = String(BigInt(sender.outgoingPosition ?? '0') + 1n);
+  sender.outboxPosition = String(BigInt(sender.outboxPosition) + 1n);
 
   const record = {
     digest,
     canonicalizationVersion: 1,
     originInstanceId: state.instance.instanceId,
     messageId: input.messageId,
-    senderInboxId,
-    position: sender.outgoingPosition,
+    senderMailboxId,
+    position: sender.outboxPosition,
     createdAt: context.now,
     revision: '0',
     intent: { ...intent, bodyRef, bodyBytes },
@@ -57,7 +55,7 @@ export function recordOutgoingMessage(state, input, context) {
     prunedAt: null,
     recipients: intent.recipientAddresses.map((address) => {
       const local = address.instanceId === state.instance.instanceId;
-      const peer = Object.hasOwn(state.peers ?? {}, address.instanceId) ? state.peers[address.instanceId] : null;
+      const peer = Object.hasOwn(state.peers, address.instanceId) ? state.peers[address.instanceId] : null;
 
       return {
         ...address,
@@ -83,10 +81,10 @@ export function acceptIncomingMessage(state, envelope, context) {
   if (envelope.destination.instanceId !== state.instance.instanceId) fail('INSTANCE_MISMATCH', 'Envelope targets another instance.');
   if (context.authenticatedOriginInstanceId !== undefined && context.authenticatedOriginInstanceId !== envelope.originInstanceId) fail('ORIGIN_MISMATCH', 'Authenticated origin does not match the envelope.');
   if (envelope.intent.senderAddress.instanceId !== envelope.originInstanceId) fail('INVALID_INPUT', 'Sender address must belong to the originating instance.');
-  if (!envelope.intent.recipientAddresses.some((address) => address.instanceId === envelope.destination.instanceId && address.inboxId === envelope.destination.inboxId)) fail('INVALID_INPUT', 'Destination is absent from the immutable recipient set.');
+  if (!envelope.intent.recipientAddresses.some((address) => address.instanceId === envelope.destination.instanceId && address.mailboxId === envelope.destination.mailboxId)) fail('INVALID_INPUT', 'Destination is absent from the immutable recipient set.');
 
   const digest = getIntentDigest(envelope.originInstanceId, envelope.messageId, envelope.intent);
-  const reference = { originInstanceId: envelope.originInstanceId, messageId: envelope.messageId, inboxId: envelope.destination.inboxId, digest };
+  const reference = { originInstanceId: envelope.originInstanceId, messageId: envelope.messageId, mailboxId: envelope.destination.mailboxId, digest };
   if (envelope.digest !== digest) fail('INTENT_CONFLICT', 'Envelope digest does not match immutable intent.');
   if (envelope.intent.quiet && envelope.intent.bypassFocus) fail('INVALID_INPUT', 'Quiet and focus bypass cannot be combined.');
 
@@ -98,49 +96,48 @@ export function acceptIncomingMessage(state, envelope, context) {
 
   requireIdentityCapacity(state, envelope.originInstanceId, envelope.messageId);
 
-  const inbox = Object.hasOwn(state.inboxes, envelope.destination.inboxId) ? state.inboxes[envelope.destination.inboxId] : null;
+  const mailbox = Object.hasOwn(state.mailboxes, envelope.destination.mailboxId) ? state.mailboxes[envelope.destination.mailboxId] : null;
   const receipt = {
     ...envelope.destination,
-    status: inbox ? 'accepted' : 'rejected', code: inbox ? null : 'INBOX_NOT_FOUND', evidence: 'terminal',
-    acceptedAt: inbox ? context.now : null, position: null, digest, recoveryGeneration: state.instance.recoveryGeneration,
+    status: mailbox ? 'accepted' : 'rejected', code: mailbox ? null : 'MAILBOX_NOT_FOUND', evidence: 'terminal',
+    acceptedAt: mailbox ? context.now : null, position: null, digest, recoveryGeneration: state.instance.recoveryGeneration,
   };
 
-  if (inbox) {
+  if (mailbox) {
     const bodyBytes = Buffer.byteLength(canonicalize(envelope.intent.body), 'utf8');
 
     if (bodyBytes > state.instance.settings.limits.bodyBytes || envelope.intent.recipientAddresses.length > state.instance.settings.limits.recipientCount) fail('LIMIT_EXCEEDED', 'Incoming intent exceeds current acceptance limits.');
 
     const bodyRef = stageBody(state, envelope.intent.body);
 
-    inbox.messagePosition = String(BigInt(inbox.messagePosition) + 1n);
-    receipt.position = inbox.messagePosition;
-    state.messages[inbox.inboxId][getMessageKey(state, envelope.originInstanceId, envelope.messageId)] = {
+    mailbox.messagePosition = String(BigInt(mailbox.messagePosition) + 1n);
+    receipt.position = mailbox.messagePosition;
+    state.messages[mailbox.mailboxId][getMessageKey(state, envelope.originInstanceId, envelope.messageId)] = {
       metadata: {
-        originInstanceId: envelope.originInstanceId, messageId: envelope.messageId, inboxId: inbox.inboxId,
-        senderInstanceId: envelope.intent.senderAddress.instanceId, senderInboxId: envelope.intent.senderAddress.inboxId,
-        replyInstanceId: envelope.intent.replyAddress?.instanceId ?? null, replyInboxId: envelope.intent.replyAddress?.inboxId ?? null,
+        originInstanceId: envelope.originInstanceId, messageId: envelope.messageId, mailboxId: mailbox.mailboxId,
+        senderInstanceId: envelope.intent.senderAddress.instanceId, senderMailboxId: envelope.intent.senderAddress.mailboxId,
+        replyInstanceId: envelope.intent.replyAddress?.instanceId ?? null, replyMailboxId: envelope.intent.replyAddress?.mailboxId ?? null,
         inReplyToOriginInstanceId: envelope.intent.inReplyTo?.originInstanceId ?? null, inReplyToMessageId: envelope.intent.inReplyTo?.messageId ?? null,
         recipientCount: envelope.intent.recipientAddresses.length, bypassFocus: envelope.intent.bypassFocus, quiet: envelope.intent.quiet,
-        acceptedAt: context.now, position: inbox.messagePosition, bodyBytes, readState: 'unread', placement: 'inbox',
-        notificationMode: { mode: envelope.intent.quiet ? 'suppressed' : 'active' }, revision: '0', updatedAt: context.now,
+        acceptedAt: context.now, position: mailbox.messagePosition, bodyBytes, readState: 'unread', placement: 'inbox',
+        notificationMode: { mode: envelope.intent.quiet ? 'muted' : 'active' }, revision: '0', updatedAt: context.now,
       },
       recipientAddresses: structuredClone(envelope.intent.recipientAddresses), bodyRef,
       generation: '1', controlRevision: '0', dueAt: context.now, repeatStage: 0, deleted: false,
     };
   }
 
-  state.acceptances ??= Object.create(null);
   const key = getMessageReferenceKey(envelope.originInstanceId, envelope.messageId);
 
   if (!Object.hasOwn(state.acceptances, key)) state.acceptances[key] = Object.create(null);
-  state.acceptances[key][envelope.destination.inboxId] = { digest, result: structuredClone(receipt) };
+  state.acceptances[key][envelope.destination.mailboxId] = { digest, result: structuredClone(receipt) };
   return receipt;
 }
 
 export function getIncomingReceipt(state, reference) {
   const key = getMessageReferenceKey(reference.originInstanceId, reference.messageId);
-  const recipients = Object.hasOwn(state.acceptances ?? {}, key) ? state.acceptances[key] : null;
-  const receipt = recipients && Object.hasOwn(recipients, reference.inboxId) ? recipients[reference.inboxId] : null;
+  const recipients = Object.hasOwn(state.acceptances, key) ? state.acceptances[key] : null;
+  const receipt = recipients && Object.hasOwn(recipients, reference.mailboxId) ? recipients[reference.mailboxId] : null;
 
   if (reference.digest !== undefined && recipients && Object.values(recipients).some((entry) => entry.digest !== reference.digest)) fail('INTENT_CONFLICT', 'Origin message identity is bound to another intent.');
   if (!receipt) return null;
@@ -148,24 +145,22 @@ export function getIncomingReceipt(state, reference) {
   return structuredClone(receipt.result);
 }
 
-export function getOutgoingEnvelope(state, record, recipient) {
-  if (!record.intent?.bodyRef) fail('CONTENT_UNAVAILABLE', 'Outgoing content is unavailable.');
+export function getOutboxEnvelope(state, record, recipient) {
+  if (!record.intent.bodyRef) fail('CONTENT_UNAVAILABLE', 'Outbox content is unavailable.');
 
   const { bodyRef, bodyBytes, ...intent } = record.intent;
 
   return {
-    protocolVersion: 1, canonicalizationVersion: 1, digest: record.digest, originInstanceId: record.originInstanceId, messageId: record.messageId,
+    protocolVersion: 2, canonicalizationVersion: 1, digest: record.digest, originInstanceId: record.originInstanceId, messageId: record.messageId,
     intent: { ...structuredClone(intent), body: getBody(state, bodyRef) },
-    destination: { instanceId: recipient.instanceId, inboxId: recipient.inboxId },
+    destination: { instanceId: recipient.instanceId, mailboxId: recipient.mailboxId },
     expectedRecoveryGeneration: recipient.expectedRecoveryGeneration,
   };
 }
 
 export function getSendResult(record) {
-  if (!record.intent && record.result) return structuredClone(record.result);
-
   const recipients = record.recipients.map((recipient) => ({
-    instanceId: recipient.instanceId, inboxId: recipient.inboxId, status: recipient.status,
+    instanceId: recipient.instanceId, mailboxId: recipient.mailboxId, status: recipient.status,
     code: recipient.code, evidence: recipient.evidence, acceptedAt: recipient.acceptedAt, position: recipient.position,
     dispatchState: recipient.dispatchState, nextAttemptAt: recipient.nextAttemptAt,
     attemptCount: recipient.attemptCount, lastAttemptAt: recipient.lastAttemptAt, lastError: structuredClone(recipient.lastError), expectedRecoveryGeneration: recipient.expectedRecoveryGeneration,
@@ -178,12 +173,12 @@ export function getSendResult(record) {
     : unresolved.some((recipient) => recipient.dispatchState === 'inFlight') ? 'inFlight'
       : unresolved.some((recipient) => recipient.dispatchState === 'scheduled') ? 'scheduled' : 'blocked';
 
-  return { originInstanceId: record.originInstanceId, messageId: record.messageId, outgoingRecorded: true, overall, dispatchState, recipients, recordedAt: record.createdAt };
+  return { originInstanceId: record.originInstanceId, messageId: record.messageId, overall, dispatchState, recipients, recordedAt: record.createdAt };
 }
 
-export function getOutgoingMetadata(record) {
+export function getOutboxMetadata(record) {
   return {
-    ...getSendResult(record), senderInboxId: record.senderInboxId, position: record.position, revision: record.revision,
+    ...getSendResult(record), senderMailboxId: record.senderMailboxId, position: record.position, revision: record.revision,
     senderAddress: structuredClone(record.intent.senderAddress), recipientAddresses: structuredClone(record.intent.recipientAddresses),
     replyAddress: structuredClone(record.intent.replyAddress), inReplyTo: structuredClone(record.intent.inReplyTo),
     quiet: record.intent.quiet, bypassFocus: record.intent.bypassFocus, bodyBytes: record.intent.bodyBytes,
@@ -192,7 +187,7 @@ export function getOutgoingMetadata(record) {
 }
 
 export function getBody(state, bodyRef) {
-  if (Object.hasOwn(state.bodies ?? {}, bodyRef)) return structuredClone(state.bodies[bodyRef]);
+  if (Object.hasOwn(state.bodies, bodyRef)) return structuredClone(state.bodies[bodyRef]);
   if (state.loadBody) return state.loadBody(bodyRef);
   fail('CONTENT_UNAVAILABLE', 'Retained content could not be loaded.');
 }
@@ -216,7 +211,7 @@ export function stageBody(state, body) {
 }
 
 export function getMessageKey(state, originInstanceId, messageId) {
-  return !originInstanceId || originInstanceId === state.instance.instanceId ? messageId : getMessageReferenceKey(originInstanceId, messageId);
+  return originInstanceId === state.instance.instanceId ? messageId : getMessageReferenceKey(originInstanceId, messageId);
 }
 
 export function getMessageReferenceKey(originInstanceId, messageId) {
@@ -229,9 +224,9 @@ export function getIntentDigest(originInstanceId, messageId, intent) {
 
 function requireIdentityCapacity(state, originInstanceId, messageId) {
   const identity = getMessageReferenceKey(originInstanceId, messageId);
-  const identities = new Set(Object.keys(state.sends).map((outgoingMessageId) => getMessageReferenceKey(state.instance.instanceId, outgoingMessageId)));
+  const identities = new Set(Object.keys(state.sends).map((outboxMessageId) => getMessageReferenceKey(state.instance.instanceId, outboxMessageId)));
 
-  for (const acceptedIdentity of Object.keys(state.acceptances ?? {})) identities.add(acceptedIdentity);
+  for (const acceptedIdentity of Object.keys(state.acceptances)) identities.add(acceptedIdentity);
 
   if (!identities.has(identity) && identities.size >= state.instance.settings.limits.messageIdentityCount) {
     fail('CAPACITY_EXCEEDED', 'Correctness identity capacity is exhausted.');
@@ -244,7 +239,7 @@ function progressLocalRecipients(state, record, context) {
   for (const recipient of record.recipients) {
     if (recipient.status !== 'unresolved' || recipient.instanceId !== state.instance.instanceId || recipient.dispatchState === 'inFlight') continue;
 
-    const unavailable = context.recipientAvailability?.(recipient.inboxId);
+    const unavailable = context.recipientAvailability?.(recipient.mailboxId);
 
     if (unavailable) {
       recipient.code = unavailable.code ?? 'STORAGE_UNAVAILABLE';
@@ -253,7 +248,7 @@ function progressLocalRecipients(state, record, context) {
     }
 
     try {
-      const receipt = acceptIncomingMessage(state, getOutgoingEnvelope(state, record, recipient), context);
+      const receipt = acceptIncomingMessage(state, getOutboxEnvelope(state, record, recipient), context);
 
       Object.assign(recipient, receipt, { dispatchState: 'complete', nextAttemptAt: null, lastError: null });
       record.revision = String(BigInt(record.revision) + 1n);

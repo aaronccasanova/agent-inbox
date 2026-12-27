@@ -65,7 +65,7 @@ test.test("E14: an action that hangs after invocation becomes uncertain within i
 test.test("E15: missing executable and invalid action are blocked without invocation", async () => {
   const action = createAction("");
 
-  action.executableFilePath = "/definitely-not-an-agent-inbox-executable";
+  action.executableFilePath = "/definitely-not-an-agent-mail-executable";
 
   assert.throws(() => validateCommandAction(action), { code: "ACTION_BLOCKED" });
   assert.equal((await executeCommandAction(action, {})).outcome, "blocked");

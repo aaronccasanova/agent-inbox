@@ -3,16 +3,16 @@ import * as fs from 'node:fs';
 import { execute, openStore, startEngine } from '../packages/core/src/index.mjs';
 import { createStore } from '../packages/core/src/storage.mjs';
 
-const request = JSON.parse(process.env.AGENT_INBOX_TEST_REQUEST);
+const request = JSON.parse(process.env.AGENT_MAIL_TEST_REQUEST);
 const options = {};
-if (request.operation === 'sendMessage' && request.input.senderInboxId === undefined && !request.context.defaultInboxId) request.input.senderInboxId = request.input.recipientInboxIds?.[0];
+if (request.operation === 'sendMessage' && request.input.senderMailboxId === undefined && !request.context.defaultMailboxId) request.input.senderMailboxId = request.input.recipientAddresses?.[0]?.mailboxId;
 if (request.now !== undefined) options.clock = () => request.now;
 if (request.random !== undefined) options.random = () => request.random;
 if (request.crashPoint) options.fault = (point) => { if (point === request.crashPoint) process.kill(process.pid, 'SIGKILL'); };
 if (request.deliver === 'submit') options.deliver = async () => ({ outcome: 'submitted', code: null, diagnostic: null, diagnosticTruncated: false });
 if (request.deliver === 'slow') options.deliver = async () => { fs.writeFileSync(request.marker, 'started'); await new Promise((resolve) => setTimeout(resolve, 1000)); return { outcome: 'submitted', code: null, diagnostic: null, diagnosticTruncated: false }; };
 if (request.pauseBeforeAcceptance) options.recipientAvailability = () => { fs.writeFileSync(request.marker, 'paused'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); };
-if (request.operation === 'runEngine' && request.crashPoint === 'afterAcquisitionCommit') {
+if (request.operation === 'startEngine' && request.crashPoint === 'afterAcquisitionCommit') {
   const store = openStore(request.context);
   const handle = await startEngine({
     ...store,

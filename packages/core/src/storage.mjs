@@ -4,14 +4,14 @@ import * as path from 'node:path';
 import * as performanceHooks from 'node:perf_hooks';
 import * as sqlite from 'node:sqlite';
 
-import { InboxError, fail } from './errors.mjs';
+import { AgentMailError, fail } from './errors.mjs';
 import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
 import { captureRecordRows, initializeRecordJournal } from './storage-record-journal.mjs';
 
-export const schemaVersion = 4;
-const applicationId = 1095323202;
-const collectionNames = ['inboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
+export const schemaVersion = 1;
+export const collectionNames = ['mailboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
+const applicationId = 0x414d414c;
 
 /** Durable adapter boundary: synchronous consistent read and serialized atomic transaction.
  * Callbacks must not perform asynchronous work or external side effects. */
@@ -30,7 +30,7 @@ export function createStore(input, options = {}) {
   validateArtifactLocations(input.manifestFilePath, input.storage.options.databaseFilePath);
   const context = { instanceManifestFilePath: input.manifestFilePath, deadlineMs: options.deadlineMs };
   const settings = mergeSettings(defaults, input.settings);
-  const creationDigest = fingerprint({ ...input, settings, ...(options.initialState ? { adoptionDigest: fingerprint(options.initialState) } : {}) });
+  const creationDigest = fingerprint({ ...input, settings, ...(options.initialState ? { restoreDigest: fingerprint(options.initialState) } : {}) });
   const initializationFilePath = `${input.storage.options.databaseFilePath}.init`;
   const marker = { version: 1, instanceId: input.instanceId, creationDigest, manifestFilePath: input.manifestFilePath };
 
@@ -60,10 +60,10 @@ export function createStore(input, options = {}) {
           instance: { instanceId: input.instanceId, schemaVersion, createdAt: now, revision: '0', storageDriver: 'sqlite', settings, recoveryGeneration: crypto.randomUUID(), recoveryBlocked: false },
           creationDigest,
           cursorSecret: crypto.randomBytes(32).toString('hex'),
-          inboxes: {}, messages: {}, sends: {}, mutations: {}, routes: {}, attempts: {}, acceptances: {}, peers: {},
+          mailboxes: {}, messages: {}, sends: {}, mutations: {}, routes: {}, attempts: {}, acceptances: {}, peers: {},
           bodies: {}, bodySizes: {}, bodyBytesTotal: 0,
-          inboxPosition: '0', engineCursor: '0',
-          engine: { ownerId: null, ownerEpoch: '0', leaseUntil: null, status: 'stopped', lastHeartbeatAt: null, lastReconciliationAt: null, inspectionExecutableFilePath: null },
+          mailboxPosition: '0', engineCursor: '0',
+          engine: { ownerId: null, ownerEpoch: '0', leaseUntil: null, status: 'stopped', lastHeartbeatAt: null, lastReconciliationAt: null, lastReconciliationOwnerEpoch: null, inspectionExecutableFilePath: null, skippedRoutes: [] },
         };
       });
       if (store.read((state) => state.creationDigest) !== creationDigest) fail('INTENT_CONFLICT', 'Instance creation intent differs from the saved identity.');
@@ -74,9 +74,24 @@ export function createStore(input, options = {}) {
       return store.read((state) => state.instance, { deadlineAtMonotonic: Infinity });
     } finally { store.close(); }
   } catch (error) {
-    if (error instanceof InboxError && error.code === 'DEADLINE_EXCEEDED' && fs.existsSync(initializationFilePath)) throw new InboxError(error.code, 'Creation reached a durable initialization boundary before its budget expired. Retry the original creation input.', { retryOperation: 'createInstance' }, true, 'unknown');
+    if (error instanceof AgentMailError && error.code === 'DEADLINE_EXCEEDED' && fs.existsSync(initializationFilePath)) throw new AgentMailError(error.code, 'Creation reached a durable initialization boundary before its budget expired. Retry the original creation input.', { retryOperation: 'createInstance' }, true, 'unknown');
     throw getStorageError(error, 'unknown');
   }
+}
+
+export function readDatabaseSchema(database, initializing = false) {
+  const storedApplication = database.prepare('PRAGMA application_id').get().application_id;
+
+  if (storedApplication !== applicationId) {
+    if (initializing && storedApplication === 0 && database.prepare('PRAGMA user_version').get().user_version === 0) return 0;
+    fail('INSTANCE_MISMATCH', 'This database does not belong to Agent Mail.');
+  }
+
+  const storedSchema = database.prepare('PRAGMA user_version').get().user_version;
+
+  if (storedSchema !== schemaVersion) fail('SCHEMA_UNSUPPORTED', 'Unsupported Agent Mail storage schema.');
+
+  return storedSchema;
 }
 
 function connectStore(context, manifest, initializing, options = {}) {
@@ -91,16 +106,15 @@ function connectStore(context, manifest, initializing, options = {}) {
     database.exec(`PRAGMA busy_timeout=${Math.min(context.deadlineMs ?? 30000, 300000)};`);
     const sqliteVersion = database.prepare('SELECT sqlite_version() AS version').get().version.split('.').map(Number);
     if (sqliteVersion[0] < 3 || (sqliteVersion[0] === 3 && (sqliteVersion[1] < 51 || (sqliteVersion[1] === 51 && sqliteVersion[2] < 3)))) fail('STORAGE_UNSUPPORTED', 'SQLite 3.51.3 or newer is required for the concurrent WAL storage profile.');
-    const storedSchema = database.prepare('PRAGMA user_version').get().user_version;
-    const storedApplication = database.prepare('PRAGMA application_id').get().application_id;
-    if (storedSchema !== schemaVersion && !(initializing && storedSchema === 0)) fail('SCHEMA_UNSUPPORTED', 'This database requires an explicit offline migration or a matching reader.');
-    if ((!initializing && storedSchema !== schemaVersion) || (storedApplication !== applicationId && !(initializing && storedSchema === 0 && storedApplication === 0))) fail('INSTANCE_MISMATCH', 'Storage is not a compatible Agent Inbox instance.');
-    if (!initializing || storedSchema !== 0) {
+    const databaseSchema = readDatabaseSchema(database, initializing);
+
+    if (databaseSchema === 0) {
+      if (database.prepare("SELECT name FROM sqlite_master WHERE type='table'").get()) fail('INSTANCE_MISMATCH', 'Initialization refuses unrelated existing database tables.');
+    } else {
       const metadataRow = database.prepare('SELECT content FROM state WHERE id=1').get();
       if (!metadataRow) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
       validateState(JSON.parse(metadataRow.content), manifest);
     }
-    if (initializing && storedSchema === 0 && database.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().length) fail('INSTANCE_MISMATCH', 'Initialization refuses unrelated existing database tables.');
 
     if (!options.readOnly) {
       if (initializing) database.exec('PRAGMA journal_mode=WAL;');
@@ -258,7 +272,7 @@ function connectStore(context, manifest, initializing, options = {}) {
       database.exec('ROLLBACK');
 
       if (snapshotAttempt >= maxSnapshotAttempts) {
-        throw new InboxError('STORAGE_UNAVAILABLE', 'Concurrent changes prevented a current transaction snapshot. Retry the original request.', { storageCode: 'SNAPSHOT_CHANGED', sqliteCode: null }, true, 'noEffect');
+        throw new AgentMailError('STORAGE_UNAVAILABLE', 'Concurrent changes prevented a current transaction snapshot. Retry the original request.', { storageCode: 'SNAPSHOT_CHANGED', sqliteCode: null }, true, 'noEffect');
       }
     }
   }
@@ -280,8 +294,8 @@ function connectStore(context, manifest, initializing, options = {}) {
     for (const record of rawRecords) loadRecord(record);
 
     // A completed send can still anchor the fair rotation of unresolved recipients.
-    if (workRows && state.outgoingCursor) {
-      const [messageId] = state.outgoingCursor.split('/');
+    if (workRows && state.outboxCursor) {
+      const [messageId] = state.outboxCursor.split('/');
 
       if (!Object.hasOwn(state.sends, messageId)) {
         const cursor = database.prepare("SELECT collection, record_key, content FROM records WHERE collection='sends' AND record_key=?").get(messageId);
@@ -296,11 +310,11 @@ function connectStore(context, manifest, initializing, options = {}) {
 
       if (record.collection === 'messages') {
         const separator = record.record_key.indexOf('/');
-        const inboxId = record.record_key.slice(0, separator);
+        const mailboxId = record.record_key.slice(0, separator);
 
         recordKey = record.record_key.slice(separator + 1);
-        state.messages[inboxId] ??= Object.create(null);
-        records = state.messages[inboxId];
+        state.messages[mailboxId] ??= Object.create(null);
+        records = state.messages[mailboxId];
       }
 
       // Capture this snapshot's bytes. Copied descriptors materialize on their own receiver.
@@ -321,7 +335,7 @@ function connectStore(context, manifest, initializing, options = {}) {
       Object.defineProperty(records, recordKey, { get: savedRecord.get, set: savedRecord.set, enumerable: true, configurable: true });
       recordSnapshot.set(`${record.collection}\0${record.record_key}`, savedRecord);
     }
-    for (const inboxId of Object.keys(state.inboxes)) state.messages[inboxId] ??= Object.create(null);
+    for (const mailboxId of Object.keys(state.mailboxes)) state.messages[mailboxId] ??= Object.create(null);
     state.bodies = Object.create(null);
     if (!workRows) {
       state.bodySizes = Object.create(null);
@@ -337,7 +351,7 @@ function connectStore(context, manifest, initializing, options = {}) {
       value(bodyRef) {
         if (Object.hasOwn(state.bodies, bodyRef)) return structuredClone(state.bodies[bodyRef]);
         const bodyRow = database.prepare('SELECT content FROM bodies WHERE body_ref = ?').get(bodyRef);
-        if (!bodyRow) throw new InboxError('STORAGE_UNAVAILABLE', 'Retained content is missing from durable storage.', { bodyRef }, false, 'noEffect');
+        if (!bodyRow) throw new AgentMailError('STORAGE_UNAVAILABLE', 'Retained content is missing from durable storage.', { bodyRef }, false, 'noEffect');
         return JSON.parse(bodyRow.content);
       },
     });
@@ -504,10 +518,10 @@ function isEngineRecord(row) {
   }
 
   if (row.collection === 'sends') {
-    return JSON.parse(row.content).recipients?.some((recipient) => recipient.status === 'unresolved' || recipient.attemptId);
+    return JSON.parse(row.content).recipients.some((recipient) => recipient.status === 'unresolved' || recipient.attemptId);
   }
 
-  return row.collection === 'inboxes' || row.collection === 'routes' || row.collection === 'attempts' || row.collection === 'peers';
+  return row.collection === 'mailboxes' || row.collection === 'routes' || row.collection === 'attempts' || row.collection === 'peers';
 }
 
 function validateState(state, manifest) {
@@ -545,9 +559,9 @@ function syncDirectory(directoryPath) {
 }
 
 function getStorageError(error, outcome) {
-  if (error instanceof InboxError) return error;
+  if (error instanceof AgentMailError) return error;
   const full = error.code === 'ENOSPC' || error.errcode === 13;
-  return new InboxError(full ? 'STORAGE_FULL' : 'STORAGE_UNAVAILABLE', full ? 'Storage is full. Preserve the original request identity.' : 'Durable storage is unavailable. Preserve the original request identity.', { storageCode: typeof error.code === 'string' ? error.code : null, sqliteCode: typeof error.errcode === 'number' ? error.errcode : null }, true, outcome);
+  return new AgentMailError(full ? 'STORAGE_FULL' : 'STORAGE_UNAVAILABLE', full ? 'Storage is full. Preserve the original request identity.' : 'Durable storage is unavailable. Preserve the original request identity.', { storageCode: typeof error.code === 'string' ? error.code : null, sqliteCode: typeof error.errcode === 'number' ? error.errcode : null }, true, outcome);
 }
 
 function validateArtifactLocations(manifestFilePath, databaseFilePath) {
@@ -575,7 +589,7 @@ function writeAtomicExclusive(filePath, content) {
 }
 
 function requireBudget(deadlineAtMonotonic) {
-  if (deadlineAtMonotonic !== undefined && performanceHooks.performance.now() >= deadlineAtMonotonic) throw new InboxError('DEADLINE_EXCEEDED', 'The call budget expired before completion. Retry with the same identity.', {}, true, 'noEffect');
+  if (deadlineAtMonotonic !== undefined && performanceHooks.performance.now() >= deadlineAtMonotonic) throw new AgentMailError('DEADLINE_EXCEEDED', 'The call budget expired before completion. Retry with the same identity.', {}, true, 'noEffect');
 }
 
 function readUtf8(filePath) {

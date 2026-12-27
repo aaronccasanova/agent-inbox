@@ -5,8 +5,8 @@ import * as test from "node:test";
 
 import { createFixture } from "../../../tests/helpers.mjs";
 
-import { runEngine, stepEngine } from "../src/engine.mjs";
-import { InboxError } from "../src/errors.mjs";
+import { startEngine, stepEngine } from "../src/engine.mjs";
+import { AgentMailError } from "../src/errors.mjs";
 import { openStore } from "../src/storage.mjs";
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
@@ -17,9 +17,9 @@ test.test("Worker renewal updates only metadata and preserves retained records a
   const fixture = await createWorkerFixture(testContext);
   const body = { text: "retained content", nested: [false, null, "line\nend"] };
 
-  requireSuccess(await fixture.call("createInbox", { inboxId: "participant" }));
-  requireSuccess(await fixture.call("sendMessage", { messageId: "retained", recipientInboxIds: ["participant"], body, quiet: true }));
-  requireSuccess(await fixture.call("setFocus", { requestId: "focus", inboxId: "participant", enabled: true }));
+  requireSuccess(await fixture.call("createMailbox", { mailboxId: "participant" }));
+  requireSuccess(await fixture.call("sendMessage", { messageId: "retained", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "participant" }], body, quiet: true }));
+  requireSuccess(await fixture.call("setFocus", { requestId: "focus", mailboxId: "participant", enabled: true }));
 
   const database = new sqlite.DatabaseSync(fixture.databaseFilePath, { readOnly: true });
   testContext.after(() => database.close());
@@ -67,8 +67,8 @@ test.test("Worker renewal updates only metadata and preserves retained records a
   assert.equal(observation.attemptsStarted, 0);
   assert.equal(observation.engineObservation.status, "stopped");
   assert.deepEqual(readRetainedRows(database), retainedRows);
-  assert.deepEqual(requireSuccess(await fixture.call("getMessage", { inboxId: "participant", messageId: "retained" })).body, body);
-  assert.deepEqual(requireSuccess(await fixture.call("getOutgoingMessage", { inboxId: "participant", messageId: "retained" })).body, body);
+  assert.deepEqual(requireSuccess(await fixture.call("getInboxMessage", { mailboxId: "participant", messageId: "retained" })).body, body);
+  assert.deepEqual(requireSuccess(await fixture.call("getOutboxMessage", { mailboxId: "participant", messageId: "retained" })).body, body);
 });
 
 test.test("A worker's short busy timeout does not leak into subsequent ordinary adapter calls", async (testContext) => {
@@ -91,7 +91,7 @@ test.test("A worker's short busy timeout does not leak into subsequent ordinary 
   fixture.store.read((state) => state.instance);
   assert.equal(busyTimeouts.at(-1), 1234);
 
-  assert.throws(() => fixture.store.transact(() => { throw new InboxError("INVALID_INPUT", "Injected callback rejection"); }, workerBudget), { code: "INVALID_INPUT" });
+  assert.throws(() => fixture.store.transact(() => { throw new AgentMailError("INVALID_INPUT", "Injected callback rejection"); }, workerBudget), { code: "INVALID_INPUT" });
   assert.equal(busyTimeouts.at(-1), 100);
   fixture.store.transact((state) => { state.engine.clockAnomalyCount = 1; });
   assert.ok(busyTimeouts.at(-1) > 100 && busyTimeouts.at(-1) <= 1234);
@@ -115,7 +115,7 @@ test.test("Workers retry only no-effect SQLite BUSY and LOCKED failures, includi
               assert.equal(callback, pendingCallback);
               assert.equal(callOptions.busyTimeoutMs, 100);
               failures += 1;
-              throw new InboxError("STORAGE_UNAVAILABLE", "Injected lock contention", { sqliteCode }, true, "noEffect");
+              throw new AgentMailError("STORAGE_UNAVAILABLE", "Injected lock contention", { sqliteCode }, true, "noEffect");
             }
 
             if (callback === pendingCallback) retriedCallback = true;
@@ -148,7 +148,7 @@ test.test("Workers surface ambiguous and non-lock storage failures without retry
   for (const errorCase of cases) {
     await testContext.test(errorCase.name, async (caseContext) => {
       const fixture = await createWorkerFixture(caseContext);
-      const failure = new InboxError(errorCase.code, "Injected adapter failure", { sqliteCode: errorCase.sqliteCode }, true, errorCase.outcome);
+      const failure = new AgentMailError(errorCase.code, "Injected adapter failure", { sqliteCode: errorCase.sqliteCode }, true, errorCase.outcome);
       let transactions = 0;
       const store = {
         ...fixture.store,
@@ -168,7 +168,7 @@ test.test("Workers surface ambiguous and non-lock storage failures without retry
 test.test("An ambiguous committed ownership transaction is never repeated", { timeout: 5000 }, async (testContext) => {
   const fixture = await createWorkerFixture(testContext);
   let transactions = 0;
-  const failure = new InboxError("STORAGE_UNAVAILABLE", "Injected uncertainty after commit", { sqliteCode: 5 }, true, "unknown");
+  const failure = new AgentMailError("STORAGE_UNAVAILABLE", "Injected uncertainty after commit", { sqliteCode: 5 }, true, "unknown");
   const store = {
     ...fixture.store,
     transact(callback, callOptions) {
@@ -190,7 +190,7 @@ test.test("An ambiguous committed ownership transaction is never repeated", { ti
 test.test("Persistent lock contention respects the bounded step deadline without invoking a callback", { timeout: 3000 }, async (testContext) => {
   const fixture = await createWorkerFixture(testContext);
   let transactions = 0;
-  const failure = new InboxError("STORAGE_UNAVAILABLE", "Injected persistent contention", { sqliteCode: 5 }, true, "noEffect");
+  const failure = new AgentMailError("STORAGE_UNAVAILABLE", "Injected persistent contention", { sqliteCode: 5 }, true, "noEffect");
   const store = {
     ...fixture.store,
     transact() {
@@ -205,23 +205,23 @@ test.test("Persistent lock contention respects the bounded step deadline without
 });
 
 test.test("A stop during an awaited admission prevents new work in both worker lanes", { timeout: 5000 }, async (testContext) => {
-  for (const lane of ["outgoing", "notification"]) {
+  for (const lane of ["outbox", "notification"]) {
     await testContext.test(lane, async (caseContext) => {
       const fixture = await createWorkerFixture(caseContext);
 
-      requireSuccess(await fixture.call("createInbox", { inboxId: "participant" }));
+      requireSuccess(await fixture.call("createMailbox", { mailboxId: "participant" }));
 
       if (lane === "notification") {
         requireSuccess(await fixture.call("configureRoute", {
-          requestId: "configure-route", inboxId: "participant",
+          requestId: "configure-route", mailboxId: "participant",
           action: { kind: "command", executableFilePath: process.execPath, arguments: ["-e", "process.stdin.resume()"], workingDirPath: fixture.directoryPath },
         }));
-        requireSuccess(await fixture.call("setRouteEnabled", { requestId: "enable-route", inboxId: "participant", enabled: true }));
+        requireSuccess(await fixture.call("setRouteEnabled", { requestId: "enable-route", mailboxId: "participant", enabled: true }));
       }
 
-      const sendResult = requireSuccess(await fixture.call("sendMessage", { messageId: "waiting", recipientInboxIds: ["participant"], body: "pending work" }, lane === "outgoing" ? { recipientAvailability: () => ({ code: "STORAGE_UNAVAILABLE", evidence: "notAccepted" }) } : {}));
+      const sendResult = requireSuccess(await fixture.call("sendMessage", { messageId: "waiting", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "participant" }], body: "pending work" }, lane === "outbox" ? { recipientAvailability: () => ({ code: "STORAGE_UNAVAILABLE", evidence: "notAccepted" }) } : {}));
 
-      assert.equal(sendResult.overall, lane === "outgoing" ? "unresolved" : "accepted");
+      assert.equal(sendResult.overall, lane === "outbox" ? "unresolved" : "accepted");
 
       let handle;
       let stopRequested = false;
@@ -235,7 +235,7 @@ test.test("A stop during an awaited admission prevents new work in both worker l
         read(callback, callOptions) {
           const result = fixture.store.read(callback, callOptions);
 
-          if (lane === "notification" && !stopScheduled && Array.isArray(result) && result.some((candidate) => candidate.inboxId === "participant")) scheduleStop();
+          if (lane === "notification" && !stopScheduled && Array.isArray(result) && result.some((candidate) => candidate.mailboxId === "participant")) scheduleStop();
 
           return result;
         },
@@ -251,7 +251,7 @@ test.test("A stop during an awaited admission prevents new work in both worker l
             return result;
           }, callOptions);
 
-          if (lane === "outgoing" && reconciled && !stopScheduled) scheduleStop();
+          if (lane === "outbox" && reconciled && !stopScheduled) scheduleStop();
 
           return result;
         },
@@ -266,7 +266,7 @@ test.test("A stop during an awaited admission prevents new work in both worker l
         });
       }
 
-      handle = await runEngine(store, inspection, { deliver: async () => { invocations += 1; return { outcome: "submitted" }; } });
+      handle = await startEngine(store, inspection, { deliver: async () => { invocations += 1; return { outcome: "submitted" }; } });
       caseContext.after(() => handle.stop());
       const completion = await handle.completion;
 
@@ -305,7 +305,7 @@ test.test("A stop during awaited idle evaluation skips the reconciliation wait",
     },
   };
 
-  handle = await runEngine(store, inspection);
+  handle = await startEngine(store, inspection);
   testContext.after(() => handle.stop());
   let deadlineTimer;
   const missedStop = new Promise((resolve) => {
@@ -328,13 +328,13 @@ test.test("A stop during awaited idle evaluation skips the reconciliation wait",
   }
 });
 
-test.test("An outgoing timeout prevents delayed local acceptance before settlement", { timeout: 3000 }, async (testContext) => {
+test.test("An outbox timeout prevents delayed local acceptance before settlement", { timeout: 3000 }, async (testContext) => {
   const fixture = await createWorkerFixture(testContext);
 
-  requireSuccess(await fixture.call("createInbox", { inboxId: "participant" }));
+  requireSuccess(await fixture.call("createMailbox", { mailboxId: "participant" }));
   requireSuccess(await fixture.call("setInstanceSettings", { requestId: "short-attempt", settings: { delivery: { attemptDeadlineMs: 100 } } }));
   const sendResult = requireSuccess(await fixture.call("sendMessage", {
-    messageId: "timed-out", recipientInboxIds: ["participant"], body: "must not arrive after abort",
+    messageId: "timed-out", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "participant" }], body: "must not arrive after abort",
   }, { recipientAvailability: () => ({ code: "STORAGE_UNAVAILABLE", evidence: "notAccepted" }) }));
 
   assert.equal(sendResult.overall, "unresolved");
@@ -366,13 +366,13 @@ test.test("An outgoing timeout prevents delayed local acceptance before settleme
       if (callback === localAcceptanceCallback) {
         if (!deadlineFired) {
           blockedLocalCalls += 1;
-          throw new InboxError("STORAGE_UNAVAILABLE", "Local acceptance is waiting for storage", { sqliteCode: 5 }, true, "noEffect");
+          throw new AgentMailError("STORAGE_UNAVAILABLE", "Local acceptance is waiting for storage", { sqliteCode: 5 }, true, "noEffect");
         }
 
         localAcceptanceResumed = true;
       } else if (deadlineFired && !localAcceptanceResumed) {
         // Let the expired invocation resume before settlement clears its live claim.
-        throw new InboxError("STORAGE_UNAVAILABLE", "Settlement is waiting for storage", { sqliteCode: 5 }, true, "noEffect");
+        throw new AgentMailError("STORAGE_UNAVAILABLE", "Settlement is waiting for storage", { sqliteCode: 5 }, true, "noEffect");
       }
 
       return fixture.store.transact(callback, callOptions);
@@ -381,8 +381,8 @@ test.test("An outgoing timeout prevents delayed local acceptance before settleme
   const observation = await stepEngine(store, inspection, {
     deadlineMs: 2000,
     fault(phase) {
-      if (phase === "afterOutgoingAdmissionCommit") nextTimeoutIsInvocationDeadline = true;
-      if (phase === "beforeOutgoingInvocation") invocationStarted = true;
+      if (phase === "afterOutboxAdmissionCommit") nextTimeoutIsInvocationDeadline = true;
+      if (phase === "beforeOutboxInvocation") invocationStarted = true;
     },
   });
 
@@ -390,8 +390,8 @@ test.test("An outgoing timeout prevents delayed local acceptance before settleme
   assert.equal(deadlineFired, true);
   assert.ok(blockedLocalCalls > 0);
   assert.equal(localAcceptanceResumed, true);
-  assert.equal(observation.outgoingAttemptsStarted, 1);
-  assert.equal(observation.outgoingAttemptsSettled, 1);
+  assert.equal(observation.outboxAttemptsStarted, 1);
+  assert.equal(observation.outboxAttemptsSettled, 1);
   const state = fixture.store.read((state) => state);
 
   assert.equal(Object.keys(state.messages.participant).length, 0, "A timed-out invocation must not create a recipient copy when its storage callback resumes");

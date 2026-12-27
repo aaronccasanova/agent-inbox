@@ -17,7 +17,7 @@ for (const addLaterMessage of [false, true]) {
     await fixture.send("A");
     await fixture.step();
 
-    const firstStatus = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["A"] });
+    const firstStatus = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["A"] });
 
     assert.equal(firstStatus.route.uncertainOutcomePolicy, "retry");
     assert.equal(firstStatus.route.uncertainHold, null);
@@ -31,7 +31,7 @@ for (const addLaterMessage of [false, true]) {
     assert.equal(notices.length, 2);
     assert.notEqual(notices[0].noticeId, notices[1].noticeId);
     assert.deepEqual(await fixture.getMemberships(), [["A"], addLaterMessage ? ["A", "B"] : ["A"]]);
-    assert.equal((await fixture.call("listMessages", { inboxId: "receiver" })).items.length, addLaterMessage ? 2 : 1);
+    assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver" })).items.length, addLaterMessage ? 2 : 1);
   });
 }
 
@@ -41,7 +41,7 @@ test.test("Issue 10: hold survives reopen, admits B, and resolves against curren
   await fixture.send("A");
   await fixture.step();
 
-  const status = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["A"] });
+  const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["A"] });
   const held = status.route.uncertainHold;
 
   assert.equal(held.code, "ACK_LOST");
@@ -62,24 +62,24 @@ test.test("Issue 10: hold survives reopen, admits B, and resolves against curren
   }
 
   assert.equal(fixture.readNotices().length, 1);
-  assert.equal((await fixture.call("getMessage", { inboxId: "receiver", messageId: "B" })).body, "B");
-  assert.equal((await fixture.call("getMessage", { inboxId: "receiver", messageId: "A" })).metadata.readState, "unread");
-  await fixture.call("setReadState", { requestId: "read-A", inboxId: "receiver", messageIds: ["A"], readState: "read" });
-  await fixture.call("setFocus", { requestId: "focus", inboxId: "receiver", enabled: true });
-  await fixture.call("setNotificationMode", { requestId: "suppress-B", scope: { kind: "messages", inboxId: "receiver", messageIds: ["B"] }, notificationMode: { mode: "suppressed" } });
+  assert.equal((await fixture.call("getInboxMessage", { mailboxId: "receiver", messageId: "B" })).body, "B");
+  assert.equal((await fixture.call("getInboxMessage", { mailboxId: "receiver", messageId: "A" })).metadata.readState, "unread");
+  await fixture.call("setReadState", { requestId: "read-A", mailboxId: "receiver", messageIds: ["A"], readState: "read" });
+  await fixture.call("setFocus", { requestId: "focus", mailboxId: "receiver", enabled: true });
+  await fixture.call("setNotificationMode", { requestId: "mute-B", scope: { kind: "messages", mailboxId: "receiver", messageIds: ["B"] }, notificationMode: { mode: "muted" } });
 
   const resolution = fixture.buildResolution(status.route, "resolve");
   const resolved = await fixture.call("resolveNotificationHold", resolution);
 
   assert.equal(resolved.changed, true);
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold, null);
-  await fixture.call("setFocus", { requestId: "unfocus", inboxId: "receiver", enabled: false });
+  assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold, null);
+  await fixture.call("setFocus", { requestId: "unfocus", mailboxId: "receiver", enabled: false });
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  await fixture.call("setNotificationMode", { requestId: "resume-B", scope: { kind: "messages", inboxId: "receiver", messageIds: ["B"] }, notificationMode: { mode: "active" } });
+  await fixture.call("setNotificationMode", { requestId: "resume-B", scope: { kind: "messages", mailboxId: "receiver", messageIds: ["B"] }, notificationMode: { mode: "active" } });
   await fixture.step();
   assert.deepEqual(await fixture.getMemberships(), [["A"], ["B"]]);
-  assert.equal((await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0].outcome, "uncertain");
+  assert.equal((await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0].outcome, "uncertain");
 
   const replayed = await execute("resolveNotificationHold", resolution, fixture.context);
 
@@ -94,7 +94,7 @@ test.test("Issue 10: hold release preserves cooldown and fences attempts, origin
   await fixture.send("A");
   await fixture.step();
 
-  const originalRoute = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const originalRoute = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
   const originalResolution = fixture.buildResolution(originalRoute, "resolve-original");
 
   for (const field of ["expectedRevision", "routeRevision", "attemptId"]) {
@@ -108,12 +108,12 @@ test.test("Issue 10: hold release preserves cooldown and fences attempts, origin
     assert.equal((await execute("resolveNotificationHold", input, fixture.context)).error.code, "NOTIFICATION_HOLD_CONFLICT");
   }
 
-  await fixture.call("setRouteEnabled", { requestId: "disable", inboxId: "receiver", enabled: false });
-  await fixture.call("setRouteEnabled", { requestId: "enable-again", inboxId: "receiver", enabled: true });
-  await fixture.call("retryNotifications", { requestId: "retry", inboxId: "receiver" });
-  await fixture.call("configureRoute", { requestId: "replace", inboxId: "receiver", action: fixture.action });
+  await fixture.call("setRouteEnabled", { requestId: "disable", mailboxId: "receiver", enabled: false });
+  await fixture.call("setRouteEnabled", { requestId: "enable-again", mailboxId: "receiver", enabled: true });
+  await fixture.call("retryNotifications", { requestId: "retry", mailboxId: "receiver" });
+  await fixture.call("configureRoute", { requestId: "replace", mailboxId: "receiver", action: fixture.action });
 
-  const replacementRoute = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const replacementRoute = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
   assert.equal(replacementRoute.uncertainOutcomePolicy, "retry");
   assert.deepEqual(replacementRoute.uncertainHold, originalRoute.uncertainHold);
@@ -121,7 +121,7 @@ test.test("Issue 10: hold release preserves cooldown and fences attempts, origin
   assert.equal((await execute("resolveNotificationHold", originalResolution, fixture.context)).error.code, "REVISION_CONFLICT");
   await fixture.call("resolveNotificationHold", fixture.buildResolution(replacementRoute, "resolve-current"));
 
-  const resolvedRoute = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const resolvedRoute = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
   assert.equal(resolvedRoute.uncertainHold, null);
   assert.deepEqual(resolvedRoute.progress, originalRoute.progress);
@@ -140,20 +140,20 @@ test.test("Issue 10: actual SIGKILL after append and before settlement recovers 
 
   assert.equal(crashed.signal, "SIGKILL", crashed.stderr);
   assert.equal(fixture.readNotices().length, 1);
-  assert.equal((await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0].outcome, null);
+  assert.equal((await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0].outcome, null);
   await fixture.send("B");
   fixture.advance(11000);
 
   assert.equal((await fixture.step()).attemptsStarted, 0);
 
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
   assert.equal(route.uncertainHold.code, "OWNER_ABANDONED");
   assert.equal(route.uncertainHold.attemptId, fixture.readNotices()[0].noticeId);
   fixture.advance(3600000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
   assert.equal(fixture.readNotices().length, 1);
-  assert.equal((await fixture.call("getMessage", { inboxId: "receiver", messageId: "B" })).body, "B");
+  assert.equal((await fixture.call("getInboxMessage", { mailboxId: "receiver", messageId: "B" })).body, "B");
   await fixture.call("resolveNotificationHold", fixture.buildResolution(route, "resolve-recovered"));
   await fixture.step();
   assert.deepEqual(await fixture.getMemberships(), [["A"], ["A", "B"]]);
@@ -166,7 +166,7 @@ for (const recoverAbandoned of [false, true]) {
     await fixture.send("A");
 
     const replaceRoute = () => fixture.call("configureRoute", {
-      requestId: "replacement", inboxId: "receiver", uncertainOutcomePolicy: "hold",
+      requestId: "replacement", mailboxId: "receiver", uncertainOutcomePolicy: "hold",
       action: { ...fixture.action, environment: { REVISION: "replacement" } },
     });
 
@@ -180,8 +180,8 @@ for (const recoverAbandoned of [false, true]) {
       await fixture.step({ deliver: async () => { await replaceRoute(); return { outcome: "uncertain", code: "OLD_ROUTE" }; } });
     }
 
-    const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
-    const attempt = (await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0];
+    const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
+    const attempt = (await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0];
 
     assert.equal(route.uncertainHold, null);
     assert.equal(route.progress.activeAttemptId, null);
@@ -195,23 +195,23 @@ test.test("Issue 10: temporary failure stays retryable and old successful resolu
 
   await fixture.send("A");
   await fixture.step({ deliver: async () => ({ outcome: "temporaryFailure" }) });
-  assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold, null);
+  assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold, null);
   fixture.advance(6000);
   await fixture.step({ deliver: async () => ({ outcome: "uncertain" }) });
 
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
   const resolution = fixture.buildResolution(route, "resolve-first");
 
   await fixture.call("resolveNotificationHold", resolution);
   fixture.advance(16000);
   await fixture.step({ deliver: async () => ({ outcome: "uncertain", code: "SECOND" }) });
 
-  const secondHold = (await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold;
+  const secondHold = (await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold;
   const replayed = await execute("resolveNotificationHold", resolution, fixture.context);
 
   assert.equal(replayed.replayed, true);
   assert.notEqual(secondHold.attemptId, route.uncertainHold.attemptId);
-  assert.deepEqual((await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold, secondHold);
+  assert.deepEqual((await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold, secondHold);
 });
 
 test.test("Issue 10: CLI flags resolve a hold and JSON/API replay returns the same mutation receipt", async (testContext) => {
@@ -220,11 +220,11 @@ test.test("Issue 10: CLI flags resolve a hold and JSON/API replay returns the sa
   await fixture.send("A");
   await fixture.step();
 
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
   const resolution = fixture.buildResolution(route, "resolve-cli");
   const execution = childProcess.spawnSync(process.execPath, [
     cliFilePath, "notification", "hold", "resolve", "--instance", fixture.context.instanceManifestFilePath,
-    "--inbox", "receiver", "--request-id", resolution.requestId, "--attempt-id", resolution.attemptId,
+    "--mailbox", "receiver", "--request-id", resolution.requestId, "--attempt-id", resolution.attemptId,
     "--route-revision", resolution.routeRevision, "--expected-revision", resolution.expectedRevision,
   ], { encoding: "utf8" });
   const result = JSON.parse(execution.stdout);
@@ -249,16 +249,16 @@ test.test("Issue 10: retained cause and membership survive a one-attempt history
   fixture.advance(30000);
   await fixture.step();
 
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
-  const history = await fixture.call("listNotificationAttempts", { inboxId: "receiver" });
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
+  const history = await fixture.call("listNotificationAttempts", { mailboxId: "receiver" });
 
   assert.equal(history.items.length, 1);
   assert.equal(history.historyTruncated, true);
   assert.equal(history.items[0].attemptId, route.uncertainHold.attemptId);
-  assert.deepEqual((await fixture.call("listMessages", { inboxId: "receiver", noticeId: route.uncertainHold.attemptId })).items.map((item) => item.messageId), ["A"]);
+  assert.deepEqual((await fixture.call("listInboxMessages", { mailboxId: "receiver", noticeId: route.uncertainHold.attemptId })).items.map((item) => item.messageId), ["A"]);
   fixture.advance(3600000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
-  assert.deepEqual((await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold, route.uncertainHold);
+  assert.deepEqual((await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold, route.uncertainHold);
 });
 
 test.test("Issue 10: lost resolution response replays its receipt without clearing a later hold", async (testContext) => {
@@ -267,7 +267,7 @@ test.test("Issue 10: lost resolution response replays its receipt without cleari
   await fixture.send("A");
   await fixture.step();
 
-  const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
   const resolution = fixture.buildResolution(route, "resolve-lost-response");
   const lost = await execute("resolveNotificationHold", resolution, fixture.context, {
     fault(phase) { if (phase === "afterMutationCommit") throw new Error("Lost response"); },
@@ -279,11 +279,11 @@ test.test("Issue 10: lost resolution response replays its receipt without cleari
   assert.equal(mutation.found, true);
   fixture.advance(6000);
   await fixture.step({ deliver: async () => ({ outcome: "uncertain" }) });
-  const laterHold = (await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold;
+  const laterHold = (await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold;
   const replayed = await execute("resolveNotificationHold", resolution, fixture.context);
   assert.equal(replayed.replayed, true);
   assert.deepEqual(replayed.data, mutation.receipt);
-  assert.deepEqual((await fixture.call("getRoute", { inboxId: "receiver" })).route.uncertainHold, laterHold);
+  assert.deepEqual((await fixture.call("getRoute", { mailboxId: "receiver" })).route.uncertainHold, laterHold);
 });
 
 for (const disableTiming of ["beforeSettlement", "afterSettlement", "never"]) {
@@ -293,17 +293,17 @@ for (const disableTiming of ["beforeSettlement", "afterSettlement", "never"]) {
     await fixture.send("A");
     await fixture.step();
 
-    const attempt = (await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0];
+    const attempt = (await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0];
 
     assert.equal(attempt.outcome, "uncertain");
     assert.equal(attempt.code, "ACK_LOST");
     assert.equal(attempt.staleResult, disableTiming === "beforeSettlement");
-    assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.enabled, disableTiming !== "beforeSettlement");
+    assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.enabled, disableTiming !== "beforeSettlement");
 
-    if (disableTiming === "afterSettlement") await fixture.call("setRouteEnabled", { requestId: "disable-after", inboxId: "receiver", enabled: false });
-    if (disableTiming !== "never") await fixture.call("setRouteEnabled", { requestId: "enable-after", inboxId: "receiver", enabled: true });
+    if (disableTiming === "afterSettlement") await fixture.call("setRouteEnabled", { requestId: "disable-after", mailboxId: "receiver", enabled: false });
+    if (disableTiming !== "never") await fixture.call("setRouteEnabled", { requestId: "enable-after", mailboxId: "receiver", enabled: true });
 
-    const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+    const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
     assert.ok(route.uncertainHold, "Disabling the same command must not bypass its hold");
     assert.equal(route.uncertainHold.attemptId, attempt.attemptId);
@@ -316,7 +316,7 @@ for (const disableTiming of ["beforeSettlement", "afterSettlement", "never"]) {
     assert.equal(blockedStep.attemptsStarted, 0);
     assert.equal(blockedStep.nextEvaluationAt, null);
     assert.equal(fixture.readNotices().length, 1);
-    const status = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["A", "B"] });
+    const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["A", "B"] });
     assert.equal(status.counts.unreadInbox, 2);
     assert.deepEqual(status.messages.map((message) => [message.readState, message.repeatStage]), [["unread", 0], ["unread", 0]]);
 
@@ -340,13 +340,13 @@ test.test("PR 11: SIGKILL after a flushed command disables itself still recovers
   const crashed = await runProcessWorker({ operation: "stepEngine", context: fixture.context, input: inspection, random: 1, now: fixture.clock(), crashPoint: "afterInvocation" });
   assert.equal(crashed.signal, "SIGKILL", crashed.stderr);
   assert.equal(fixture.readNotices().length, 1);
-  assert.equal((await fixture.call("getRoute", { inboxId: "receiver" })).route.enabled, false);
+  assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.enabled, false);
   await fixture.send("B");
   fixture.advance(11000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
 
-  const attempt = (await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0];
-  const recoveredRoute = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  const attempt = (await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0];
+  const recoveredRoute = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
 
   assert.equal(attempt.outcome, "uncertain");
   assert.equal(attempt.staleResult, true);
@@ -354,12 +354,12 @@ test.test("PR 11: SIGKILL after a flushed command disables itself still recovers
   assert.equal(recoveredRoute.uncertainHold.code, "OWNER_ABANDONED");
   assert.equal(recoveredRoute.uncertainHold.routeRevision, attempt.routeRevision);
   assert.equal(recoveredRoute.progress.retryNotBefore, null);
-  await fixture.call("setRouteEnabled", { requestId: "enable-recovered", inboxId: "receiver", enabled: true });
+  await fixture.call("setRouteEnabled", { requestId: "enable-recovered", mailboxId: "receiver", enabled: true });
   fixture.advance(60000);
   assert.equal((await fixture.step()).attemptsStarted, 0);
   assert.equal(fixture.readNotices().length, 1);
-  assert.equal((await fixture.call("getMessage", { inboxId: "receiver", messageId: "B" })).body, "B");
-  const currentRoute = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
+  assert.equal((await fixture.call("getInboxMessage", { mailboxId: "receiver", messageId: "B" })).body, "B");
+  const currentRoute = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
   await fixture.call("resolveNotificationHold", fixture.buildResolution(currentRoute, "resolve-paused-recovery"));
   await fixture.step();
   assert.deepEqual(await fixture.getMemberships(), [["A"], ["A", "B"]]);
@@ -370,16 +370,16 @@ test.test("PR 11: a stale submission after a pause cannot advance repeat progres
 
   await fixture.send("A");
   await fixture.step({ deliver: async () => {
-    await fixture.call("setRouteEnabled", { requestId: "pause-submission", inboxId: "receiver", enabled: false });
+    await fixture.call("setRouteEnabled", { requestId: "pause-submission", mailboxId: "receiver", enabled: false });
     return { outcome: "submitted" };
   } });
 
-  const status = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["A"] });
+  const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["A"] });
 
   assert.equal(status.route.uncertainHold, null);
   assert.equal(status.route.progress.activeAttemptId, null);
   assert.equal(status.messages[0].repeatStage, 0);
-  await fixture.call("setRouteEnabled", { requestId: "resume-submission", inboxId: "receiver", enabled: true });
+  await fixture.call("setRouteEnabled", { requestId: "resume-submission", mailboxId: "receiver", enabled: true });
   fixture.advance(6000);
   assert.equal((await fixture.step({ deliver: async () => ({ outcome: "submitted" }) })).attemptsStarted, 1);
 });
@@ -391,17 +391,17 @@ for (const recoverAbandoned of [false, true]) {
       const fixture = await createNotificationFixture(testContext, admissionPolicy);
       const applyEdit = async () => {
         if (edit === "toggle") {
-          await fixture.call("setRouteEnabled", { requestId: "pause-active", inboxId: "receiver", enabled: false });
-          await fixture.call("setRouteEnabled", { requestId: "resume-active", inboxId: "receiver", enabled: true });
+          await fixture.call("setRouteEnabled", { requestId: "pause-active", mailboxId: "receiver", enabled: false });
+          await fixture.call("setRouteEnabled", { requestId: "resume-active", mailboxId: "receiver", enabled: true });
           return;
         }
 
         if (edit === "replaceAndRestore") {
-          await fixture.call("configureRoute", { requestId: "replace-command", inboxId: "receiver", action: { ...fixture.action, environment: { REPLACEMENT: "true" } }, uncertainOutcomePolicy: "hold" });
+          await fixture.call("configureRoute", { requestId: "replace-command", mailboxId: "receiver", action: { ...fixture.action, environment: { REPLACEMENT: "true" } }, uncertainOutcomePolicy: "hold" });
         }
 
         await fixture.call("configureRoute", {
-          requestId: "edit-active", inboxId: "receiver", action: fixture.action,
+          requestId: "edit-active", mailboxId: "receiver", action: fixture.action,
           uncertainOutcomePolicy: edit === "holdToRetry" ? "retry" : "hold",
           ...(edit === "timing" ? { scheduleOverrides: { minimumIntervalMs: 10000 } } : {}),
         });
@@ -421,10 +421,10 @@ for (const recoverAbandoned of [false, true]) {
         } });
       }
 
-      const route = (await fixture.call("getRoute", { inboxId: "receiver" })).route;
-      const attempt = (await fixture.call("listNotificationAttempts", { inboxId: "receiver" })).items[0];
+      const route = (await fixture.call("getRoute", { mailboxId: "receiver" })).route;
+      const attempt = (await fixture.call("listNotificationAttempts", { mailboxId: "receiver" })).items[0];
       const shouldHold = ["toggle", "timing", "holdToRetry"].includes(edit);
-      const status = await fixture.call("getNotificationStatus", { inboxId: "receiver", messageIds: ["A"] });
+      const status = await fixture.call("getNotificationStatus", { mailboxId: "receiver", messageIds: ["A"] });
 
       assert.equal(attempt.staleResult, true);
       assert.equal(attempt.outcome, "uncertain");
@@ -443,7 +443,7 @@ for (const recoverAbandoned of [false, true]) {
       }
 
       assert.equal((await fixture.step({ deliver: async () => ({ outcome: "submitted" }) })).attemptsStarted, 1);
-      assert.equal((await fixture.call("listMessages", { inboxId: "receiver" })).items.length, 1);
+      assert.equal((await fixture.call("listInboxMessages", { mailboxId: "receiver" })).items.length, 1);
     });
   }
 }
@@ -467,16 +467,16 @@ async function createNotificationFixture(testContext, uncertainOutcomePolicy, { 
       fs.appendFileSync(process.argv[1], input.trim() + "\\n", { flush: true });
       if (first && process.argv[4] === "true") {
         const { execute } = await import(process.argv[2]);
-        const disabled = await execute("setRouteEnabled", { requestId: "command-disable", inboxId: "receiver", enabled: false }, { instanceManifestFilePath: process.argv[3] });
+        const disabled = await execute("setRouteEnabled", { requestId: "command-disable", mailboxId: "receiver", enabled: false }, { instanceManifestFilePath: process.argv[3] });
         if (!disabled.ok) throw new Error(JSON.stringify(disabled));
       }
       process.stdout.write(JSON.stringify({ version: 1, outcome: first ? "uncertain" : "submitted", code: first ? "ACK_LOST" : "QUEUED" }));
     `, markerFilePath, new URL("../src/index.mjs", import.meta.url).href, fixture.context.instanceManifestFilePath, String(disableDuringCommand)],
   };
 
-  await call("createInbox", { inboxId: "receiver" });
-  await call("configureRoute", { requestId: "configure", inboxId: "receiver", action, ...(uncertainOutcomePolicy ? { uncertainOutcomePolicy } : {}) });
-  await call("setRouteEnabled", { requestId: "enable", inboxId: "receiver", enabled: true });
+  await call("createMailbox", { mailboxId: "receiver" });
+  await call("configureRoute", { requestId: "configure", mailboxId: "receiver", action, ...(uncertainOutcomePolicy ? { uncertainOutcomePolicy } : {}) });
+  await call("setRouteEnabled", { requestId: "enable", mailboxId: "receiver", enabled: true });
 
   const readNotices = () => fs.existsSync(markerFilePath) ? fs.readFileSync(markerFilePath, "utf8").trim().split("\n").map(JSON.parse) : [];
 
@@ -484,18 +484,18 @@ async function createNotificationFixture(testContext, uncertainOutcomePolicy, { 
     ...fixture, action, call, markerFilePath, readNotices,
     clock: () => now,
     advance(milliseconds) { now += milliseconds; },
-    send: (messageId) => call("sendMessage", { messageId, senderInboxId: "receiver", recipientInboxIds: ["receiver"], body: messageId }),
+    send: (messageId) => call("sendMessage", { messageId, senderMailboxId: "receiver", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: messageId }),
     async step(options = {}) {
       const result = await execute("stepEngine", inspection, fixture.context, { clock: () => now, random: () => 1, ...options });
       assert.equal(result.ok, true, JSON.stringify(result));
       return result.data;
     },
     buildResolution(route, requestId) {
-      return { requestId, inboxId: "receiver", attemptId: route.uncertainHold.attemptId, routeRevision: route.uncertainHold.routeRevision, expectedRevision: route.revision };
+      return { requestId, mailboxId: "receiver", attemptId: route.uncertainHold.attemptId, routeRevision: route.uncertainHold.routeRevision, expectedRevision: route.revision };
     },
     async getMemberships() {
       const memberships = [];
-      for (const notice of readNotices()) memberships.push((await call("listMessages", { inboxId: "receiver", noticeId: notice.noticeId })).items.map((item) => item.messageId));
+      for (const notice of readNotices()) memberships.push((await call("listInboxMessages", { mailboxId: "receiver", noticeId: notice.noticeId })).items.map((item) => item.messageId));
       return memberships;
     },
   };

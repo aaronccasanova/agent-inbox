@@ -4,7 +4,7 @@ import * as test from 'node:test';
 import { createFixture } from '../../../tests/helpers.mjs';
 
 import { stepEngine } from '../src/engine.mjs';
-import { InboxError } from '../src/errors.mjs';
+import { AgentMailError } from '../src/errors.mjs';
 import { openStore } from '../src/storage.mjs';
 
 const inspection = { inspectionExecutableFilePath: process.execPath };
@@ -87,7 +87,7 @@ test.test('Workers do not retry ambiguous or lookalike snapshot failures', async
   for (const failureCase of cases) {
     await testContext.test(failureCase.name, async (caseContext) => {
       const fixture = await createWorkerFixture(caseContext);
-      const failure = new InboxError(failureCase.code, 'Injected snapshot failure', { storageCode: failureCase.storageCode, sqliteCode: failureCase.sqliteCode }, failureCase.retryable, failureCase.outcome);
+      const failure = new AgentMailError(failureCase.code, 'Injected snapshot failure', { storageCode: failureCase.storageCode, sqliteCode: failureCase.sqliteCode }, failureCase.retryable, failureCase.outcome);
       let transactions = 0;
       const store = {
         ...fixture.store,
@@ -105,7 +105,7 @@ test.test('Workers do not retry ambiguous or lookalike snapshot failures', async
 });
 
 function createSnapshotConflict() {
-  return new InboxError('STORAGE_UNAVAILABLE', 'The transaction snapshot changed before its callback.', { storageCode: 'SNAPSHOT_CHANGED', sqliteCode: null }, true, 'noEffect');
+  return new AgentMailError('STORAGE_UNAVAILABLE', 'The transaction snapshot changed before its callback.', { storageCode: 'SNAPSHOT_CHANGED', sqliteCode: null }, true, 'noEffect');
 }
 
 async function createWorkerFixture(testContext) {

@@ -3,7 +3,7 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 export interface Notice {
   version: 1;
   instanceId: string;
-  inboxId: string;
+  mailboxId: string;
   noticeId: string;
   effectId?: string;
   createdAt: string;
@@ -17,8 +17,8 @@ export interface CommandNotice extends Notice {
   inspectionCommand: {
     executable: string;
     arguments: [
-      "message", "list", "--instance", string,
-      "--inbox", string, "--notice-id", string,
+      "inbox", "list", "--instance", string,
+      "--mailbox", string, "--notice-id", string,
       "--read-state", "unread", "--placement", "inbox",
     ];
   };
@@ -74,7 +74,7 @@ export interface StepInput extends EngineInput {
 }
 
 export interface SkippedRoute {
-  inboxId: string;
+  mailboxId: string;
   routeRevision: string;
   reason: "missingHandler" | "missingCredentialProvider" | "missingInspectionExecutable";
 }
@@ -86,9 +86,9 @@ export interface EngineObservation {
   ownerEpoch: string | null;
   lastHeartbeatAt: string | null;
   lastReconciliationAt: string | null;
-  lastReconciliationOwnerEpoch?: string | null;
+  lastReconciliationOwnerEpoch: string | null;
   activeAttemptCount: number | null;
-  outgoingActiveAttemptCount: number;
+  outboxActiveAttemptCount: number;
   blockedRouteCount: number | null;
   inspectionExecutableFilePath: string | null;
   skippedRoutes: SkippedRoute[];
@@ -98,8 +98,8 @@ export interface EngineStep {
   reconciled: boolean;
   attemptsStarted: number;
   attemptsSettled: number;
-  outgoingAttemptsStarted: number;
-  outgoingAttemptsSettled: number;
+  outboxAttemptsStarted: number;
+  outboxAttemptsSettled: number;
   uncertainAttemptIds: string[];
   remainingDue: boolean | null;
   nextEvaluationAt: string | null;
@@ -132,7 +132,7 @@ export interface Schedule {
 
 export interface ConfigureRouteInput {
   requestId: string;
-  inboxId: string;
+  mailboxId: string;
   expectedRevision?: string;
   action: NotificationAction;
   includeEffectId?: boolean;
@@ -160,7 +160,7 @@ export interface Route extends Required<Omit<ConfigureRouteInput, "requestId" | 
 export interface NotificationAttempt {
   attemptId: string;
   effectId?: string;
-  inboxId: string;
+  mailboxId: string;
   position: string;
   routeRevision: string;
   ownerEpoch: string;
@@ -175,7 +175,7 @@ export interface NotificationAttempt {
   staleResult: boolean;
 }
 
-export type NotificationMode = { mode: "active" | "suppressed" } | { mode: "postponed"; until: string };
+export type NotificationMode = { mode: "active" | "muted" } | { mode: "snoozed"; until: string };
 
 export interface MessageNotificationStatus {
   originInstanceId: string;
@@ -193,7 +193,7 @@ export interface MessageNotificationStatus {
 }
 
 export interface NotificationStatus {
-  inboxId: string;
+  mailboxId: string;
   evaluatedAt: string;
   configuredMode: NotificationMode;
   effectiveMode: NotificationMode;
@@ -215,9 +215,10 @@ export interface Receipt {
   recordedAt: string;
   changed: boolean;
   resources: {
-    kind: string;
+    kind: "instance" | "mailbox" | "inboxMessage" | "route" | "outboxMessage" | "peer";
+    originInstanceId?: string;
     id: string;
-    inboxId: string | null;
+    mailboxId: string | null;
     revision: string;
     changedFields: Record<string, unknown> & { action?: NotificationAction };
     deleted: boolean;
@@ -226,7 +227,7 @@ export interface Receipt {
 
 export interface InstanceContext {
   instanceManifestFilePath: string;
-  defaultInboxId?: string | null;
+  defaultMailboxId?: string | null;
   deadlineMs?: number;
 }
 
@@ -244,7 +245,7 @@ export interface Store {
 export type Context = InstanceContext | Store;
 export type ErrorOutcome = "noEffect" | "unknown" | "partial";
 
-export class InboxError extends Error {
+export class AgentMailError extends Error {
   constructor(code: string, message: string, details?: Record<string, unknown>, retryable?: boolean, outcome?: ErrorOutcome);
   code: string;
   details: Record<string, unknown>;
@@ -260,7 +261,7 @@ export type Result<Data = Record<string, unknown>> = {
   replayed: boolean;
 } & (
   | { ok: true; data: Data; error: null }
-  | { ok: false; data: null; error: Pick<InboxError, "code" | "message" | "retryable" | "outcome" | "details"> }
+  | { ok: false; data: null; error: Pick<AgentMailError, "code" | "message" | "retryable" | "outcome" | "details"> }
 );
 
 type JsonSchema = Record<string, unknown>;
@@ -283,16 +284,156 @@ interface AttemptPage extends Page<NotificationAttempt> {
   historyTruncated: boolean;
 }
 
-interface MessageMetadata extends Record<string, unknown> {
+export interface Address {
+  instanceId: string;
+  mailboxId: string;
+}
+
+export interface Mailbox {
+  mailboxId: string;
+  createdAt: string;
+  registrationPosition: string;
+  revision: string;
+  notificationMode: NotificationMode;
+  focus: { enabled: boolean; allowBypass: boolean };
+}
+
+export interface SendMessageInput {
+  messageId: string;
+  senderMailboxId?: string;
+  recipientAddresses: Address[];
+  replyAddress?: Address | null;
+  inReplyToMessageId?: string | null;
+  inReplyToOriginInstanceId?: string;
+  quiet?: boolean;
+  bypassFocus?: boolean;
+  body: JsonValue;
+}
+
+type DispatchState = "scheduled" | "inFlight" | "blocked" | "cancelled" | "complete";
+
+export interface RecipientOutcome extends Address {
+  status: "accepted" | "rejected" | "unresolved";
+  code: string | null;
+  evidence: "terminal" | "notAccepted" | "unknown";
+  acceptedAt: string | null;
+  position: string | null;
+  dispatchState: DispatchState;
+  nextAttemptAt: string | null;
+  attemptCount: number;
+  lastAttemptAt: string | null;
+  lastError: { code: string; message: string; observedAt?: string } | null;
+  expectedRecoveryGeneration: string | null;
+}
+
+export interface SendResult {
   originInstanceId: string;
   messageId: string;
-  inboxId: string;
+  overall: "accepted" | "rejected" | "partial" | "unresolved";
+  dispatchState: DispatchState;
+  recipients: RecipientOutcome[];
+  recordedAt: string;
+}
+
+export interface OutboxMetadata extends SendResult {
+  senderMailboxId: string;
+  position: string;
+  revision: string;
+  senderAddress: Address;
+  recipientAddresses: Address[];
+  replyAddress: Address | null;
+  inReplyTo: { originInstanceId: string; messageId: string } | null;
+  quiet: boolean;
+  bypassFocus: boolean;
+  bodyBytes: number;
+  contentAvailable: boolean;
+  cancelledAt: string | null;
+  prunedAt: string | null;
+}
+
+export interface MessageMetadata {
+  originInstanceId: string;
+  messageId: string;
+  mailboxId: string;
+  senderInstanceId: string;
+  senderMailboxId: string;
+  replyInstanceId: string | null;
+  replyMailboxId: string | null;
+  inReplyToOriginInstanceId: string | null;
+  inReplyToMessageId: string | null;
+  recipientCount: number;
+  acceptedAt: string;
+  position: string;
+  bodyBytes: number;
   readState: "read" | "unread";
   placement: "inbox" | "archived";
   quiet: boolean;
+  bypassFocus: boolean;
+  notificationMode: NotificationMode;
+  revision: string;
+  updatedAt: string;
+}
+
+export interface Message {
+  metadata: MessageMetadata;
+  body: JsonValue;
+  recipientAddresses: Address[];
+}
+
+type PageInput = { cursor?: string; limit?: number };
+type InboxSelection = { mailboxId: string; messageIds: string[]; originInstanceId?: string };
+type InboxMutation = InboxSelection & { requestId: string; expectedRevisions?: Record<string, string> };
+type OutboxMutation = { mailboxId: string; messageId: string; requestId: string; expectedRevision?: string };
+type NotificationSelection =
+  | { scope: { kind: "mailbox"; mailboxId: string }; expectedRevision?: string }
+  | { scope: { kind: "messages" } & InboxSelection; expectedRevisions?: Record<string, string> };
+
+interface OperationInputs {
+  configureRoute: ConfigureRouteInput;
+  stepEngine: StepInput;
+  createMailbox: { mailboxId: string };
+  getMailbox: { mailboxId: string };
+  listMailboxes: PageInput;
+  sendMessage: SendMessageInput;
+  getSendStatus: { messageId: string };
+  getInboxMessage: { mailboxId: string; messageId: string; originInstanceId?: string };
+  listInboxMessages: PageInput & {
+    mailboxId: string; originInstanceId?: string; noticeId?: string;
+    readState?: "any" | "read" | "unread"; placement?: "any" | "inbox" | "archived";
+  };
+  resolveReply: OperationInputs["getInboxMessage"];
+  setReadState: InboxMutation & { readState: "read" | "unread" };
+  setPlacement: InboxMutation & { placement: "inbox" | "archived" };
+  deleteInboxMessages: InboxMutation;
+  listOutboxMessages: PageInput & {
+    mailboxId: string; destination?: Address; outcome?: SendResult["overall"]; dispatchState?: DispatchState;
+  };
+  getOutboxMessage: { mailboxId: string; messageId: string };
+  cancelOutboxMessage: OutboxMutation;
+  pruneOutboxMessage: OutboxMutation;
+  setNotificationMode: NotificationSelection & { requestId: string; notificationMode: NotificationMode };
+  setFocus: { mailboxId: string; requestId: string; enabled: boolean; allowBypass?: boolean; expectedRevision?: string };
+  listNotificationAttempts: PageInput & { mailboxId: string; messageId?: string; originInstanceId?: string };
 }
 
 interface OperationData {
+  createMailbox: { mailbox: Mailbox; created: boolean };
+  getMailbox: Mailbox & { effectiveNotificationMode: NotificationMode; evaluatedAt: string };
+  listMailboxes: Page<Mailbox>;
+  sendMessage: SendResult;
+  getSendStatus: { found: boolean; sendResult: SendResult | null };
+  listInboxMessages: Page<MessageMetadata>;
+  getInboxMessage: Message;
+  resolveReply: { recipientAddresses: Address[]; inReplyToMessageId: string; inReplyToOriginInstanceId: string };
+  setReadState: Receipt;
+  setPlacement: Receipt;
+  deleteInboxMessages: Receipt;
+  listOutboxMessages: Page<OutboxMetadata>;
+  getOutboxMessage: { metadata: OutboxMetadata; body: JsonValue; contentAvailable: boolean };
+  cancelOutboxMessage: Receipt;
+  pruneOutboxMessage: Receipt;
+  setNotificationMode: Receipt;
+  setFocus: Receipt;
   configureRoute: Receipt;
   setRouteEnabled: Receipt;
   retryNotifications: Receipt;
@@ -305,12 +446,12 @@ interface OperationData {
   getNotificationStatus: NotificationStatus;
   listNotificationAttempts: AttemptPage;
   stepEngine: EngineStep;
-  listMessages: Page<MessageMetadata>;
-  getMessage: { metadata: MessageMetadata; body: JsonValue; recipientAddresses: { instanceId: string; inboxId: string }[] };
 }
 
 type OperationResult<Name extends string> = Result<Name extends keyof OperationData ? OperationData[Name] : Record<string, unknown>>;
-type OperationInput<Name extends string> = Name extends "configureRoute" ? ConfigureRouteInput : Name extends "stepEngine" ? StepInput : object;
+type OperationInput<Name extends string> = Name extends keyof OperationInputs ? OperationInputs[Name] : object;
+type PageOperation = "listMailboxes" | "listInboxMessages" | "listNotificationAttempts" | "listOutboxMessages";
+type MailOperation<Name extends keyof OperationInputs> = (context: Context, input: OperationInputs[Name]) => Promise<OperationResult<Name>>;
 type BoundedOperation = (context: Context, input: object) => Promise<Result>;
 
 export function parseJson(content: string): JsonValue;
@@ -319,49 +460,47 @@ export function getSchemaDocument(input?: { operation?: string }): SchemaDocumen
 export function getSchema(input?: { operation?: string }): Promise<Result<SchemaDocument>>;
 export function execute<Name extends string>(operation: Name, input?: OperationInput<Name>, context?: Context, options?: EngineOptions): Promise<OperationResult<Name>>;
 export function startEngine(context: Context, input?: EngineInput, options?: EngineOptions): Promise<EngineHandle>;
-export const runEngine: typeof startEngine;
 export function stepEngine(context: Context, input?: StepInput, options?: EngineOptions): Promise<Result<EngineStep>>;
 export function getEngineStatus(context: Context, input?: object): Promise<Result<EngineObservation>>;
 export function configureRoute(context: Context, input: ConfigureRouteInput): Promise<Result<Receipt>>;
-export function getRoute(context: Context, input: { inboxId: string }): Promise<OperationResult<"getRoute">>;
-export function setRouteEnabled(context: Context, input: { requestId: string; inboxId: string; enabled: boolean; expectedRevision?: string }): Promise<Result<Receipt>>;
-export function retryNotifications(context: Context, input: { requestId: string; inboxId: string; expectedRevision?: string }): Promise<Result<Receipt>>;
-export function signalNotificationReady(context: Context, input: { requestId: string; inboxId: string; attemptId: string; expectedRevision?: string }): Promise<Result<Receipt>>;
-export function resolveNotificationHold(context: Context, input: { requestId: string; inboxId: string; attemptId: string; routeRevision: string; expectedRevision: string }): Promise<Result<Receipt>>;
-export function getNotificationStatus(context: Context, input: { inboxId: string; originInstanceId?: string; messageIds?: string[] }): Promise<Result<NotificationStatus>>;
-export function listNotificationAttempts(context: Context, input: { inboxId: string; messageId?: string; originInstanceId?: string; cursor?: string; limit?: number }): Promise<Result<AttemptPage>>;
-export function listMessages(context: Context, input: { inboxId: string; originInstanceId?: string; noticeId?: string; readState?: "any" | "read" | "unread"; placement?: "any" | "inbox" | "archived"; cursor?: string; limit?: number }): Promise<OperationResult<"listMessages">>;
-export function getMessage(context: Context, input: { inboxId: string; originInstanceId?: string; messageId: string }): Promise<OperationResult<"getMessage">>;
+export function getRoute(context: Context, input: { mailboxId: string }): Promise<OperationResult<"getRoute">>;
+export function setRouteEnabled(context: Context, input: { requestId: string; mailboxId: string; enabled: boolean; expectedRevision?: string }): Promise<Result<Receipt>>;
+export function retryNotifications(context: Context, input: { requestId: string; mailboxId: string; expectedRevision?: string }): Promise<Result<Receipt>>;
+export function signalNotificationReady(context: Context, input: { requestId: string; mailboxId: string; attemptId: string; expectedRevision?: string }): Promise<Result<Receipt>>;
+export function resolveNotificationHold(context: Context, input: { requestId: string; mailboxId: string; attemptId: string; routeRevision: string; expectedRevision: string }): Promise<Result<Receipt>>;
+export function getNotificationStatus(context: Context, input: { mailboxId: string; originInstanceId?: string; messageIds?: string[] }): Promise<Result<NotificationStatus>>;
+export const listNotificationAttempts: MailOperation<"listNotificationAttempts">;
+export const listInboxMessages: MailOperation<"listInboxMessages">;
+export const getInboxMessage: MailOperation<"getInboxMessage">;
 
 // Other operations expose the common envelope. See getSchemaDocument for their full request and result schemas.
-export function iteratePages(operation: "listInboxes" | "listMessages" | "listNotificationAttempts" | "listOutgoingMessages", input: object, context: Context, options?: { maxPages?: number }): AsyncIterable<Result<Page<Record<string, unknown>>>>;
+export function iteratePages<Name extends PageOperation>(operation: Name, input: OperationInputs[Name], context: Context, options?: { maxPages?: number }): AsyncIterable<OperationResult<Name>>;
 export function generateId(input?: object): Promise<Result<{ id: string }>>;
 export function getVersion(input?: object): Promise<Result<{ productVersion: string; apiVersion: 2; schemaVersions: number[]; storageDrivers: string[] }>>;
 export function resolveContext(selectors?: object, options?: object): Promise<Result>;
 export function resolveClientContext(selectors?: object, options?: object): Record<string, unknown>;
 export function createInstance(input: object, options?: object): Promise<Result>;
-export function migrateInstance(input: object): Promise<Result>;
 export function restoreInstance(input: object): Promise<Result>;
 export function getInstance(context: Context, input?: object): Promise<Result>;
-export function listInboxes(context: Context, input?: object): Promise<Result>;
+export function listMailboxes(context: Context, input?: PageInput): Promise<OperationResult<"listMailboxes">>;
 export const setInstanceSettings: BoundedOperation;
 export function getMutationStatus(context: Context, input: { requestId: string }): Promise<OperationResult<"getMutationStatus">>;
-export const createInbox: BoundedOperation;
-export const getInbox: BoundedOperation;
-export const sendMessage: BoundedOperation;
-export const listOutgoingMessages: BoundedOperation;
-export const getOutgoingMessage: BoundedOperation;
-export const cancelOutgoingMessage: BoundedOperation;
-export const pruneOutgoingMessage: BoundedOperation;
+export const createMailbox: MailOperation<"createMailbox">;
+export const getMailbox: MailOperation<"getMailbox">;
+export const sendMessage: MailOperation<"sendMessage">;
+export const listOutboxMessages: MailOperation<"listOutboxMessages">;
+export const getOutboxMessage: MailOperation<"getOutboxMessage">;
+export const cancelOutboxMessage: MailOperation<"cancelOutboxMessage">;
+export const pruneOutboxMessage: MailOperation<"pruneOutboxMessage">;
 export const configurePeer: BoundedOperation;
 export const getPeer: BoundedOperation;
-export const getSendStatus: BoundedOperation;
-export const resolveReply: BoundedOperation;
-export const setReadState: BoundedOperation;
-export const setPlacement: BoundedOperation;
-export const deleteMessages: BoundedOperation;
-export const setNotificationMode: BoundedOperation;
-export const setFocus: BoundedOperation;
+export const getSendStatus: MailOperation<"getSendStatus">;
+export const resolveReply: MailOperation<"resolveReply">;
+export const setReadState: MailOperation<"setReadState">;
+export const setPlacement: MailOperation<"setPlacement">;
+export const deleteInboxMessages: MailOperation<"deleteInboxMessages">;
+export const setNotificationMode: MailOperation<"setNotificationMode">;
+export const setFocus: MailOperation<"setFocus">;
 
 interface TransportStopped {
   event: "stopped";
@@ -373,4 +512,3 @@ export function startTransportServer(context: Context, input: object, options?: 
   stop(reason?: "requested" | "signal"): Promise<TransportStopped>;
   completion: Promise<TransportStopped>;
 }>;
-export const serveTransport: typeof startTransportServer;

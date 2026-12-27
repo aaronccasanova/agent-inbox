@@ -18,13 +18,13 @@ const workerCount = 4;
 const samplesPerWorker = 10;
 const warmupPerWorker = 2;
 
-if (process.env.AGENT_INBOX_BENCHMARK_WORKER) await runWorker(JSON.parse(process.env.AGENT_INBOX_BENCHMARK_WORKER));
+if (process.env.AGENT_MAIL_BENCHMARK_WORKER) await runWorker(JSON.parse(process.env.AGENT_MAIL_BENCHMARK_WORKER));
 else await runBenchmark();
 
 async function runBenchmark() {
   const outputFilePath = process.argv[2] ? path.resolve(process.argv[2]) : null;
   const counts = process.argv[3] ? process.argv[3].split(',').map(Number) : [100, 1000, 10000];
-  const benchmarkDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-inbox-benchmark-'));
+  const benchmarkDirPath = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-mail-benchmark-'));
   const versionDatabase = new sqlite.DatabaseSync(':memory:');
   const sqliteVersion = versionDatabase.prepare('SELECT sqlite_version() AS version').get().version;
   versionDatabase.close();
@@ -34,18 +34,18 @@ async function runBenchmark() {
     for (const count of counts) {
       const bodyBytes = count === 10000 ? 1024 : 16384;
       const instanceDirPath = path.join(benchmarkDirPath, String(count));
-      const context = { instanceManifestFilePath: path.join(instanceDirPath, 'instance.json'), defaultInboxId: 'sender', deadlineMs: 300000 };
+      const context = { instanceManifestFilePath: path.join(instanceDirPath, 'instance.json'), defaultMailboxId: 'sender', deadlineMs: 300000 };
       const databaseFilePath = path.join(instanceDirPath, 'state.sqlite');
       requireSuccess(await execute('createInstance', { instanceId: 'benchmark', manifestFilePath: context.instanceManifestFilePath, storage: { driver: 'sqlite', options: { databaseFilePath } } }));
-      requireSuccess(await execute('createInbox', { inboxId: 'sender' }, context));
-      requireSuccess(await execute('createInbox', { inboxId: 'recipient' }, context));
+      requireSuccess(await execute('createMailbox', { mailboxId: 'sender' }, context));
+      requireSuccess(await execute('createMailbox', { mailboxId: 'recipient' }, context));
       const store = openStore(context);
       const seedStartedAt = performanceHooks.performance.now();
       store.transact((state) => {
         for (let index = 0; index < count; index += 1) {
           const prefix = `body-${index}:`;
           const body = prefix + 'x'.repeat(bodyBytes - Buffer.byteLength(prefix) - 2);
-          const input = normalizeInput('sendMessage', { messageId: `seed-${index}`, senderInboxId: 'sender', recipientInboxIds: ['recipient'], body, quiet: true });
+          const input = normalizeInput('sendMessage', { messageId: `seed-${index}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'benchmark', mailboxId: 'recipient' }], body, quiet: true });
           executeOperation(state, 'sendMessage', input, { now: '2026-01-01T00:00:00.000Z' });
         }
       });
@@ -103,15 +103,15 @@ async function runWorker(request) {
     for (let sample = -warmupPerWorker; sample < samplesPerWorker; sample += 1) {
       const identifier = `${request.worker}-${sample + warmupPerWorker}`;
       const startedAt = performanceHooks.performance.now();
-      if (request.kind === 'send') requireSuccess(await execute('sendMessage', { messageId: `measurement-${identifier}`, senderInboxId: 'sender', recipientInboxIds: ['recipient'], body: `measured-${identifier}:` + 'y'.repeat(request.bodyBytes - Buffer.byteLength(`measured-${identifier}:`) - 2), quiet: true }, store));
-      if (request.kind === 'readState') requireSuccess(await execute('setReadState', { requestId: `read-${identifier}`, inboxId: 'recipient', messageIds: [`seed-${request.worker}`], readState: sample % 2 === 0 ? 'read' : 'unread' }, store));
+      if (request.kind === 'send') requireSuccess(await execute('sendMessage', { messageId: `measurement-${identifier}`, senderMailboxId: 'sender', recipientAddresses: [{ instanceId: 'benchmark', mailboxId: 'recipient' }], body: `measured-${identifier}:` + 'y'.repeat(request.bodyBytes - Buffer.byteLength(`measured-${identifier}:`) - 2), quiet: true }, store));
+      if (request.kind === 'readState') requireSuccess(await execute('setReadState', { requestId: `read-${identifier}`, mailboxId: 'recipient', messageIds: [`seed-${request.worker}`], readState: sample % 2 === 0 ? 'read' : 'unread' }, store));
       if (request.kind === 'ownership') store.transact((state) => {
         state.engine.ownerEpoch = String(BigInt(state.engine.ownerEpoch) + 1n);
         state.engine.lastHeartbeatAt = new Date().toISOString();
         state.sends[`seed-${request.worker}`].revision = String(BigInt(state.sends[`seed-${request.worker}`].revision) + 1n);
       });
       if (request.kind === 'page') {
-        const result = await execute('listOutgoingMessages', { inboxId: 'sender', limit: 100 }, store);
+        const result = await execute('listOutboxMessages', { mailboxId: 'sender', limit: 100 }, store);
         requireSuccess(result);
         if (result.data.items.length !== 100) throw new Error('Benchmark page did not contain 100 candidates.');
       }
@@ -125,7 +125,7 @@ async function runWorker(request) {
 
 function spawnWorker(request) {
   return new Promise((resolve, reject) => {
-    const child = childProcess.spawn(process.execPath, ['--no-warnings', scriptFilePath], { env: { ...process.env, AGENT_INBOX_BENCHMARK_WORKER: JSON.stringify(request) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = childProcess.spawn(process.execPath, ['--no-warnings', scriptFilePath], { env: { ...process.env, AGENT_MAIL_BENCHMARK_WORKER: JSON.stringify(request) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     let diagnostic = '';
     child.stdout.on('data', (chunk) => { output += chunk; });

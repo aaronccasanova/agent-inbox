@@ -6,7 +6,7 @@ import * as test from "node:test";
 import { createFixture } from "../../../tests/helpers.mjs";
 
 import { executeOperation } from "../src/operations.mjs";
-import { getBody, recordOutgoingMessage } from "../src/outbox.mjs";
+import { getBody, recordOutboxMessage } from "../src/outbox.mjs";
 import { openStore } from "../src/storage.mjs";
 
 test.test("Concurrent commits during prefetch and before writer acquisition discard stale snapshots before one callback", async (testContext) => {
@@ -22,7 +22,7 @@ test.test("Concurrent commits during prefetch and before writer acquisition disc
           fixture.otherStore.transact((state) => {
             state.engine.clockAnomalyCount = 7;
             state.messages.receiver.original.metadata.readState = "read";
-            recordOutgoingMessage(state, { messageId: "concurrent", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: "new content" }, fixture.operationContext);
+            recordOutboxMessage(state, { messageId: "concurrent", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: "new content" }, fixture.operationContext);
           });
         },
       });
@@ -104,9 +104,9 @@ test.test("A body pruned between prefetch and writer acquisition cannot be resur
       if (pruned) return;
       pruned = true;
       fixture.otherStore.transact((state) => {
-        executeOperation(state, "deleteMessages", { requestId: "delete-original", inboxId: "receiver", messageIds: ["original"] }, fixture.operationContext);
-        executeOperation(state, "pruneOutgoingMessage", { requestId: "prune-original", inboxId: "sender", messageId: "original" }, fixture.operationContext);
-        recordOutgoingMessage(state, { messageId: "fresh", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: { fresh: true } }, fixture.operationContext);
+        executeOperation(state, "deleteInboxMessages", { requestId: "delete-original", mailboxId: "receiver", messageIds: ["original"] }, fixture.operationContext);
+        executeOperation(state, "pruneOutboxMessage", { requestId: "prune-original", mailboxId: "sender", messageId: "original" }, fixture.operationContext);
+        recordOutboxMessage(state, { messageId: "fresh", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: { fresh: true } }, fixture.operationContext);
       });
     },
   });
@@ -118,7 +118,7 @@ test.test("A body pruned between prefetch and writer acquisition cannot be resur
     assert.equal(Object.hasOwn(state.bodySizes, originalBodyRef), false);
     assert.deepEqual(getBody(state, state.messages.receiver.fresh.bodyRef), { fresh: true });
     assert.equal(Object.keys(state.bodySizes).length, 1);
-    state.inboxes.receiver.focus.enabled = true;
+    state.mailboxes.receiver.focus.enabled = true;
   });
 
   assert.equal(callbackCount, 1);
@@ -130,7 +130,7 @@ test.test("A body pruned between prefetch and writer acquisition cannot be resur
     assert.equal(Object.keys(state.bodySizes).length, 1);
     assert.equal(state.bodyBytesTotal, Buffer.byteLength(JSON.stringify({ fresh: true })));
     assert.deepEqual(getBody(state, state.messages.receiver.fresh.bodyRef), { fresh: true });
-    assert.equal(state.inboxes.receiver.focus.enabled, true);
+    assert.equal(state.mailboxes.receiver.focus.enabled, true);
   });
 });
 
@@ -307,8 +307,8 @@ test.test("Metadata-only transactions acquire the writer without full record or 
 async function createContentionFixture(testContext) {
   const fixture = await createFixture(testContext);
 
-  for (const inboxId of ["sender", "receiver"]) assert.equal((await fixture.call("createInbox", { inboxId })).ok, true);
-  assert.equal((await fixture.call("sendMessage", { messageId: "original", senderInboxId: "sender", recipientInboxIds: ["receiver"], body: "original content" })).ok, true);
+  for (const mailboxId of ["sender", "receiver"]) assert.equal((await fixture.call("createMailbox", { mailboxId })).ok, true);
+  assert.equal((await fixture.call("sendMessage", { messageId: "original", senderMailboxId: "sender", recipientAddresses: [{ instanceId: "test-instance", mailboxId: "receiver" }], body: "original content" })).ok, true);
 
   const store = openStore(fixture.context);
   const otherStore = openStore(fixture.context);
