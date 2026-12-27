@@ -65,7 +65,7 @@ export function restoreInstance(input, options = {}) {
       settings: state.instance.settings,
     }, { ...callOptions, initialState: state });
 
-    return { instance, sourceSchemaVersion: snapshot.schemaVersion, targetManifestFilePath, targetDatabaseFilePath, quarantined: true };
+    return { instance, targetManifestFilePath, targetDatabaseFilePath, quarantined: true };
   } catch (error) {
     if (!(error instanceof AgentMailError) || error.outcome !== 'unknown') throw error;
 
@@ -135,7 +135,7 @@ function readSnapshot(manifestFilePath, options) {
 
     requireBudget(options);
     database.exec('COMMIT');
-    return { state, schemaVersion: sourceSchemaVersion, databaseFilePath };
+    return { state, databaseFilePath };
   } catch (error) {
     if (error instanceof AgentMailError) throw error;
 

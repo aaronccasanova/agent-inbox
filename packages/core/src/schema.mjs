@@ -157,7 +157,7 @@ export const operationSchemas = {
   getSchema: [object({ operation: text }, []), schemaIndex],
   resolveContext: [object(selectors, []), object({ ...Object.fromEntries(Object.entries(selectors).filter(([key]) => key !== 'clientConfigFilePath').map(([key, value]) => [key, nullable(value)])), instanceId: nullable(identifier), origins: { type: 'object', additionalProperties: enumeration('explicit', 'environment', 'clientConfig', 'default') }, valid: boolean, diagnostics: array(object(error.properties, ['code', 'message'])) })],
   createInstance: [object({ instanceId: identifier, manifestFilePath: absolutePath, storage, settings }, ['instanceId', 'manifestFilePath', 'storage']), instance],
-  restoreInstance: [object({ sourceManifestFilePath: absolutePath, targetManifestFilePath: absolutePath, targetDatabaseFilePath: absolutePath }), object({ instance, sourceSchemaVersion: { const: 1 }, targetManifestFilePath: absolutePath, targetDatabaseFilePath: absolutePath, quarantined: { const: true } })],
+  restoreInstance: [object({ sourceManifestFilePath: absolutePath, targetManifestFilePath: absolutePath, targetDatabaseFilePath: absolutePath }), object({ instance, targetManifestFilePath: absolutePath, targetDatabaseFilePath: absolutePath, quarantined: { const: true } })],
   getInstance: [object({}), instance],
   setInstanceSettings: [object({ ...request, settings }, ['requestId', 'settings']), receipt],
   getMutationStatus: [object({ requestId: identifier }), object({ found: boolean, receipt: nullable(receipt), error: nullable(error) })],
@@ -258,8 +258,7 @@ export function normalizeInput(operation, input) {
     if (normalizedInput.quiet && normalizedInput.bypassFocus) fail('INVALID_INPUT', 'Quiet and focus bypass cannot be combined.');
   }
   if (operation === 'configureRoute') {
-    // Omitted and false share the original configuration receipt digest.
-    if (normalizedInput.includeEffectId === false) delete normalizedInput.includeEffectId;
+    normalizedInput.includeEffectId ??= false;
     normalizedInput.scheduleOverrides ??= {};
     normalizedInput.uncertainOutcomePolicy ??= 'retry';
     if (normalizedInput.action.kind === 'command') normalizedInput.action.environment ??= {};

@@ -56,40 +56,31 @@ test.test("Concurrent commits during prefetch and before writer acquisition disc
   }
 });
 
-test.test("Stores without the optional journal retain full capture on stale preparations", async (testContext) => {
+test.test("A stale preparation rechecks the covering index before invoking a writer", async (testContext) => {
   for (const boundary of ["beforeRecordsRead", "beforeWriterBegin"]) {
     await testContext.test(boundary, async (caseContext) => {
       const fixture = await createContentionFixture(caseContext);
       const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+      caseContext.after(() => database.close());
 
-      database.exec("DROP TRIGGER record_change_insert; DROP TRIGGER record_change_update; DROP TRIGGER record_change_delete; DROP TABLE record_change_events; DROP TABLE record_change_clock");
-      database.close();
-
-      let concurrentCommits = 0;
+      let dropped = false;
       let callbackCount = 0;
       const tracking = trackTransactions(caseContext, {
         [boundary]() {
-          if (concurrentCommits > 0) return;
-          concurrentCommits += 1;
-          fixture.otherStore.transact((state) => { state.messages.receiver.original.metadata.readState = "read"; });
+          if (dropped) return;
+          database.exec("DROP INDEX bodies_reference_size");
+          dropped = true;
         },
       });
 
-      fixture.store.transact((state) => {
-        callbackCount += 1;
-        assert.equal(state.messages.receiver.original.metadata.readState, "read");
-        state.messages.receiver.original.metadata.placement = "archived";
+      assert.throws(() => fixture.store.transact(() => { callbackCount += 1; }), {
+        code: "SCHEMA_UNSUPPORTED", outcome: "noEffect",
       });
 
-      assert.equal(callbackCount, 1);
-      assert.equal(concurrentCommits, 1);
-      assert.equal(tracking.writerBegins, 2);
-      assert.equal(tracking.writerCommits, 1);
-      assert.equal(tracking.readCommits, 2);
-      assert.equal(tracking.recordScans, 2);
+      assert.equal(dropped, true);
+      assert.equal(callbackCount, 0);
+      assert.equal(tracking.writerCommits, 0);
       assert.equal(tracking.deltaReads, 0);
-      assert.equal(tracking.bodySizeScans, 2);
-      assert.equal(fixture.otherStore.read((state) => state.messages.receiver.original.metadata.placement), "archived");
     });
   }
 });
@@ -168,7 +159,7 @@ test.test("A one-attempt preparation limit releases the stale writer lock withou
   assert.equal(callbackCount, 1);
   assert.equal(tracking.recordScans, 2);
   assert.equal(tracking.deltaReads, 0);
-  assert.equal(tracking.journalReads, 0);
+  assert.equal(tracking.journalEventReads, 0);
   assert.equal(fixture.otherStore.read((state) => state.engine.clockAnomalyCount), 3);
 });
 
@@ -320,7 +311,7 @@ async function createContentionFixture(testContext) {
 function trackTransactions(testContext, hooks = {}) {
   const exec = sqlite.DatabaseSync.prototype.exec;
   const prepare = sqlite.DatabaseSync.prototype.prepare;
-  const tracking = { writerBegins: 0, writerCommits: 0, readCommits: 0, recordScans: 0, bodySizeScans: 0, deltaReads: 0, journalReads: 0 };
+  const tracking = { writerBegins: 0, writerCommits: 0, readCommits: 0, recordScans: 0, bodySizeScans: 0, deltaReads: 0, journalEventReads: 0 };
   let primaryDatabase;
   let phase = "idle";
 
@@ -355,9 +346,9 @@ function trackTransactions(testContext, hooks = {}) {
     const normalizedSql = sql.trim().replace(/\s+/g, " ");
     const isRecordScan = /^SELECT collection, record_key, content FROM (?:main\.)?records(?: ORDER BY .*)?$/i.test(normalizedSql);
     const isBodySizeScan = /^SELECT body_ref, byte_count FROM (?:main\.)?bodies$/i.test(normalizedSql);
-    const isJournalRead = /\b(?:record_change_clock|record_change_events)\b/i.test(normalizedSql) && /^(?:SELECT|WITH)\b/i.test(normalizedSql);
-    const isDeltaRead = isJournalRead && /\bJOIN (?:main\.)?records\b/i.test(normalizedSql);
-    const isSnapshotRead = isRecordScan || isBodySizeScan || isJournalRead;
+    const isJournalEventRead = /\bFROM (?:main\.)?record_change_events\b/i.test(normalizedSql) && /^(?:SELECT|WITH)\b/i.test(normalizedSql);
+    const isDeltaRead = isJournalEventRead && /\bJOIN (?:main\.)?records\b/i.test(normalizedSql);
+    const isSnapshotRead = isRecordScan || isBodySizeScan || isJournalEventRead;
 
     if (isRecordScan) hooks.beforeRecordsRead?.();
     if (isSnapshotRead) assert.equal(phase, "read", `Snapshot query prepared in ${phase} phase: ${sql}`);
@@ -382,7 +373,7 @@ function trackTransactions(testContext, hooks = {}) {
       if (isRecordScan) tracking.recordScans += 1;
       if (isBodySizeScan) tracking.bodySizeScans += 1;
       if (isDeltaRead) tracking.deltaReads += 1;
-      if (isJournalRead) tracking.journalReads += 1;
+      if (isJournalEventRead) tracking.journalEventReads += 1;
     }
 
     for (const methodName of ["all", "get"]) {

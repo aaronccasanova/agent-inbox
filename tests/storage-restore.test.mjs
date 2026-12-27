@@ -11,7 +11,7 @@ import { openStore } from '../packages/core/src/storage.mjs';
 
 import { createFixture } from './helpers.mjs';
 
-const optionalStorageObjects = [
+const requiredStorageObjects = [
   ['bodies_reference_size', 'index'],
   ['record_change_clock', 'table'],
   ['record_change_events', 'table'],
@@ -119,10 +119,11 @@ test.test('O21/O22: restoring older history rotates generation and blocks sender
   const input = { sourceManifestFilePath: backupManifestFilePath, targetManifestFilePath: path.join(fixture.directoryPath, 'restored.json'), targetDatabaseFilePath: path.join(fixture.directoryPath, 'restored.sqlite') };
   const restored = await execute('restoreInstance', input);
   assert.equal(restored.ok, true, JSON.stringify(restored));
-  assertStorageAccelerators(input.targetDatabaseFilePath);
+  assertRequiredStorageObjects(input.targetDatabaseFilePath);
   assert.deepEqual(fs.readFileSync(backupDatabaseFilePath), sourceDatabaseBefore);
   assert.deepEqual(fs.readFileSync(backupManifestFilePath), sourceManifestBefore);
-  assert.equal(restored.data.sourceSchemaVersion, 1);
+  assert.deepEqual(Object.keys(restored.data).sort(), ['instance', 'quarantined', 'targetDatabaseFilePath', 'targetManifestFilePath']);
+  assert.equal(restored.data.instance.schemaVersion, 1);
   assert.equal(restored.data.quarantined, true);
   assert.notEqual(restored.data.instance.recoveryGeneration, originalGeneration);
   const context = { instanceManifestFilePath: input.targetManifestFilePath };
@@ -246,11 +247,11 @@ test.test('O23: source snapshot failures preserve storage diagnostics without ta
   assert.equal(fs.existsSync(input.targetDatabaseFilePath), false);
 });
 
-test.test('A01/O23: fresh schema-1 initialization creates optional storage accelerators and repeated creation preserves them', async (testContext) => {
+test.test('A01/O23: fresh schema-1 initialization creates the journal and covering index and repeated creation preserves them', async (testContext) => {
   const fixture = await createFixture(testContext);
   const instance = (await fixture.call('getInstance', {})).data;
 
-  assertStorageAccelerators(fixture.databaseFilePath);
+  assertRequiredStorageObjects(fixture.databaseFilePath);
   const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
   const repeated = await execute('createInstance', fixture.input);
 
@@ -261,66 +262,75 @@ test.test('A01/O23: fresh schema-1 initialization creates optional storage accel
   assert.equal(instance.schemaVersion, 1);
 });
 
-test.test('A01/O23: existing schema-1 stores without optional accelerators remain usable without hidden creation', async (testContext) => {
-  const fixture = await createFixture(testContext);
+test.test('A01/O23: open, live handles, repeated creation, and restore require the journal and covering index', async (testContext) => {
+  const changes = [
+    ...requiredStorageObjects.map(([name, type]) => [`missing ${name}`, `DROP ${type} ${name}`]),
+    ['wrong index columns', 'DROP INDEX bodies_reference_size; CREATE INDEX bodies_reference_size ON bodies (body_ref)'],
+    ['changed events table', 'ALTER TABLE record_change_events ADD COLUMN unexpected INTEGER'],
+    ['changed clock table', 'ALTER TABLE record_change_clock ADD COLUMN unexpected INTEGER'],
+    ['inactive trigger', 'DROP TRIGGER record_change_insert; CREATE TRIGGER record_change_insert AFTER INSERT ON records BEGIN SELECT 1; END'],
+    ['missing clock row', 'DELETE FROM record_change_clock'],
+  ];
 
-  for (const mailboxId of ['sender', 'recipient']) assert.equal((await fixture.call('createMailbox', { mailboxId })).ok, true);
-  const sendInput = { messageId: 'original', senderMailboxId: 'sender', recipientAddresses: [{ instanceId: fixture.input.instanceId, mailboxId: 'recipient' }], body: { retained: 'original content' } };
+  for (const [name, sql] of changes) {
+    await testContext.test(name, async (caseContext) => {
+      const fixture = await createFixture(caseContext);
+      const store = openStore(fixture.context);
+      const readOnlyStore = openStore(fixture.context, { readOnly: true });
+      caseContext.after(() => { store.close(); readOnlyStore.close(); });
 
-  assert.equal((await fixture.call('sendMessage', sendInput)).data.overall, 'accepted');
-  const instance = (await fixture.call('getInstance', {})).data;
-  const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+      store.read((state) => state.instance, { engineWork: true });
+      readOnlyStore.read((state) => state.instance);
 
-  database.exec('BEGIN; DROP TRIGGER record_change_insert; DROP TRIGGER record_change_update; DROP TRIGGER record_change_delete; DROP TABLE record_change_events; DROP TABLE record_change_clock; DROP INDEX bodies_reference_size; COMMIT;');
-  database.close();
+      const database = new sqlite.DatabaseSync(fixture.databaseFilePath);
+      try {
+        database.exec(sql);
+      } finally {
+        database.close();
+      }
 
-  const storageDefinition = getStorageDefinition(fixture.databaseFilePath);
-  const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
+      const before = getStorageDefinition(fixture.databaseFilePath);
+      const error = { code: 'SCHEMA_UNSUPPORTED', outcome: 'noEffect' };
+      let callbackCount = 0;
+      const callback = () => { callbackCount += 1; };
 
-  assert.equal(storageDefinition.userVersion, 1);
-  assert.deepEqual(storageDefinition.objects.filter((object) => optionalNames.has(object.name)), []);
-  const readOnlyStore = openStore(fixture.context, { readOnly: true });
+      assert.throws(() => openStore(fixture.context).close(), error);
+      assert.throws(() => openStore(fixture.context, { readOnly: true }).close(), error);
+      assert.throws(() => readOnlyStore.read(callback), error);
+      for (const options of [{}, { engineWork: true }, { metadataOnly: true }]) {
+        assert.throws(() => store.read(callback, options), error);
+        assert.throws(() => store.transact(callback, options), error);
+      }
+      assert.throws(() => store.transact(callback, { maxSnapshotAttempts: 1 }), error);
+      assert.equal(callbackCount, 0);
 
-  try {
-    const message = await execute('getInboxMessage', { mailboxId: 'recipient', messageId: 'original' }, readOnlyStore);
+      const input = {
+        sourceManifestFilePath: fixture.context.instanceManifestFilePath,
+        targetManifestFilePath: path.join(fixture.directoryPath, 'restored.json'),
+        targetDatabaseFilePath: path.join(fixture.directoryPath, 'restored.sqlite'),
+      };
 
-    assert.equal(message.ok, true, JSON.stringify(message));
-    assert.deepEqual(message.data.body, sendInput.body);
-  } finally {
-    readOnlyStore.close();
+      for (const result of [await execute('createInstance', fixture.input), await execute('restoreInstance', input)]) {
+        assert.equal(result.error.code, error.code, JSON.stringify(result));
+        assert.equal(result.error.outcome, error.outcome);
+      }
+
+      assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), before);
+      assert.equal(fs.existsSync(input.targetManifestFilePath), false);
+      assert.equal(fs.existsSync(input.targetDatabaseFilePath), false);
+      assert.equal(fs.existsSync(input.targetDatabaseFilePath + '.init'), false);
+    });
   }
-  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
-
-  assert.deepEqual((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'original' })).data.body, sendInput.body);
-  assert.equal((await fixture.call('sendMessage', { ...sendInput, messageId: 'later', body: 'later content' })).data.overall, 'accepted');
-  assert.equal((await fixture.call('setReadState', { requestId: 'read-original', mailboxId: 'recipient', messageIds: ['original'], readState: 'read' })).ok, true);
-  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'original' })).data.metadata.readState, 'read');
-  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
-
-  assert.equal((await fixture.call('pruneOutboxMessage', { requestId: 'prune-original', mailboxId: 'sender', messageId: 'original' })).ok, true);
-  assert.deepEqual((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'original' })).data.body, sendInput.body);
-  assert.equal((await fixture.call('deleteInboxMessages', { requestId: 'delete-original', mailboxId: 'recipient', messageIds: ['original'] })).ok, true);
-  assert.equal((await fixture.call('getOutboxMessage', { mailboxId: 'sender', messageId: 'original' })).data.contentAvailable, false);
-  assert.equal((await fixture.call('sendMessage', sendInput)).data.overall, 'accepted');
-  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'original' })).error.code, 'MESSAGE_NOT_FOUND');
-  assert.equal((await fixture.call('getInboxMessage', { mailboxId: 'recipient', messageId: 'later' })).data.body, 'later content');
-  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
-
-  const repeated = await execute('createInstance', fixture.input);
-
-  assert.equal(repeated.ok, true, JSON.stringify(repeated));
-  assert.deepEqual(repeated.data, instance);
-  assert.deepEqual(getStorageDefinition(fixture.databaseFilePath), storageDefinition);
 });
 
-function assertStorageAccelerators(databaseFilePath) {
+function assertRequiredStorageObjects(databaseFilePath) {
   const storageDefinition = getStorageDefinition(databaseFilePath);
-  const optionalNames = new Set(optionalStorageObjects.map(([name]) => name));
-  const presentObjects = storageDefinition.objects.filter((object) => optionalNames.has(object.name)).map((object) => [object.name, object.type]);
+  const requiredNames = new Set(requiredStorageObjects.map(([name]) => name));
+  const presentObjects = storageDefinition.objects.filter((object) => requiredNames.has(object.name)).map((object) => [object.name, object.type]);
 
   assert.equal(storageDefinition.userVersion, 1);
   assert.equal(storageDefinition.applicationId, 0x414d414c);
-  assert.deepEqual(presentObjects.sort(), [...optionalStorageObjects].sort());
+  assert.deepEqual(presentObjects.sort(), [...requiredStorageObjects].sort());
   const coveringIndex = storageDefinition.bodyIndexes.find((index) => index.name === 'bodies_reference_size');
 
   assert.equal(coveringIndex.unique, 0);

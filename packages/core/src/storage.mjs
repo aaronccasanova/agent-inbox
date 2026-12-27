@@ -7,11 +7,12 @@ import * as sqlite from 'node:sqlite';
 import { AgentMailError, fail } from './errors.mjs';
 import { fingerprint, parseJson } from './json.mjs';
 import { defaults, mergeSettings } from './settings.mjs';
-import { captureRecordRows, initializeRecordJournal } from './storage-record-journal.mjs';
+import { captureRecordRows, initializeRecordJournal, readRecordJournalClock, validateRecordJournal } from './storage-record-journal.mjs';
 
 export const schemaVersion = 1;
 export const collectionNames = ['mailboxes', 'messages', 'sends', 'mutations', 'routes', 'attempts', 'acceptances', 'peers'];
 const applicationId = 0x414d414c;
+const bodySizeIndexSql = 'CREATE INDEX bodies_reference_size ON bodies (body_ref, byte_count)';
 
 /** Durable adapter boundary: synchronous consistent read and serialized atomic transaction.
  * Callbacks must not perform asynchronous work or external side effects. */
@@ -91,12 +92,22 @@ export function readDatabaseSchema(database, initializing = false) {
 
   if (storedSchema !== schemaVersion) fail('SCHEMA_UNSUPPORTED', 'Unsupported Agent Mail storage schema.');
 
+  validateStorageLayout(database);
+  readRecordJournalClock(database);
   return storedSchema;
+}
+
+function validateStorageLayout(database) {
+  const index = database.prepare("SELECT sql FROM main.sqlite_schema WHERE type='index' AND name='bodies_reference_size'").get();
+
+  if (index?.sql !== bodySizeIndexSql) fail('SCHEMA_UNSUPPORTED', 'The Agent Mail body size index is missing or has an unexpected definition.');
+  validateRecordJournal(database);
 }
 
 function connectStore(context, manifest, initializing, options = {}) {
   let database;
   let observedDataVersion;
+  let validatedSchemaVersion;
   let workVersion;
   const recordSnapshots = new WeakMap();
   const engineRecords = {};
@@ -139,7 +150,7 @@ function connectStore(context, manifest, initializing, options = {}) {
             // Sample before reading state. An intervening commit can then only
             // invalidate the observation early, never hide unobserved work.
             const version = callOptions.trackChanges ? getWorkVersion() : undefined;
-            const state = callOptions.metadataOnly ? readMetadata() : readState(null, callOptions.engineWork);
+            const state = callOptions.metadataOnly ? readMetadata().state : readState(null, callOptions.engineWork);
             const result = callOptions.trackChanges ? callback(state, version) : callback(state);
             if (result instanceof Promise) fail('INTERNAL_ERROR', 'Storage reads must be synchronous.');
             requireBudget(deadlineAtMonotonic);
@@ -161,7 +172,7 @@ function connectStore(context, manifest, initializing, options = {}) {
           if (callOptions.metadataOnly) {
             applyBudget(deadlineAtMonotonic, callOptions.busyTimeoutMs);
             database.exec('BEGIN IMMEDIATE');
-            state = readMetadata();
+            state = readMetadata().state;
           } else {
             const preparationDeadlineAtMonotonic = Math.min(deadlineAtMonotonic ?? Infinity, performanceHooks.performance.now() + (context.deadlineMs ?? 30000));
 
@@ -195,7 +206,7 @@ function connectStore(context, manifest, initializing, options = {}) {
           database.exec('CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, record_key TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY(collection, record_key)) WITHOUT ROWID');
           const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
           if (!row) {
-            database.exec('CREATE INDEX bodies_reference_size ON bodies (body_ref, byte_count)');
+            database.exec(bodySizeIndexSql);
             initializeRecordJournal(database);
             const state = createState();
             database.prepare('INSERT INTO state (id,content) VALUES (1,?)').run(persistState(state));
@@ -278,18 +289,27 @@ function connectStore(context, manifest, initializing, options = {}) {
   }
 
   function readMetadata() {
+    // An open handle can outlive a schema change on another connection.
+    const currentSchemaVersion = database.prepare('PRAGMA main.schema_version').get().schema_version;
+
+    if (validatedSchemaVersion !== currentSchemaVersion) {
+      validateStorageLayout(database);
+      validatedSchemaVersion = currentSchemaVersion;
+    }
+
+    const clock = readRecordJournalClock(database);
     const row = database.prepare('SELECT content FROM state WHERE id = 1').get();
     if (!row) fail('INSTANCE_NOT_FOUND', 'Instance initialization has not committed.');
-    return JSON.parse(row.content);
+    return { state: JSON.parse(row.content), clock, currentSchemaVersion };
   }
 
   function readState(preparationRecords, engineWork) {
-    const state = readMetadata();
+    const { state, clock, currentSchemaVersion } = readMetadata();
     const recordSnapshot = new Map();
 
     for (const collectionName of collectionNames) state[collectionName] = Object.create(null);
-    const workRows = engineWork ? captureRecordRows(database, engineRecords, isEngineRecord) : null;
-    const rawRecords = workRows ?? (preparationRecords ? captureRecordRows(database, preparationRecords) : database.prepare('SELECT collection, record_key, content FROM records').iterate());
+    const workRows = engineWork ? captureRecordRows(database, engineRecords, clock, currentSchemaVersion, isEngineRecord) : null;
+    const rawRecords = workRows ?? (preparationRecords ? captureRecordRows(database, preparationRecords, clock, currentSchemaVersion) : database.prepare('SELECT collection, record_key, content FROM records').iterate());
 
     for (const record of rawRecords) loadRecord(record);
 

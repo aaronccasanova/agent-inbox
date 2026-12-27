@@ -81,7 +81,7 @@ test.test('Unresolved outbox intent is complete and status queries cannot advanc
 
   for (let index = 0; index < 3; index += 1) assert.deepEqual((await fixture.call('getSendStatus', { messageId: 'pending' })).sendResult, result.data);
   assert.equal((await fixture.call('listInboxMessages', { mailboxId: 'receiver' })).items.length, 0);
-  assert.equal((await fixture.result('pruneOutboxMessage', { mailboxId: 'sender', messageId: 'pending' })).error.code, 'OUTBOX_ACTIVE');
+  assert.equal((await fixture.result('pruneOutboxMessage', { mailboxId: 'sender', messageId: 'pending' })).error.code, 'OUTBOX_MESSAGE_ACTIVE');
   assert.equal((await fixture.call('getOutboxMessage', { mailboxId: 'sender', messageId: 'pending' })).contentAvailable, true);
 });
 

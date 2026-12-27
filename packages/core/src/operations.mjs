@@ -70,9 +70,9 @@ export function getPublicRoute(state, route, now) {
     scheduleOverrides: structuredClone(route.scheduleOverrides),
     effectiveSchedule: structuredClone(getEffectiveSchedule(state, route)),
     blocked: structuredClone(route.blocked),
-    includeEffectId: route.includeEffectId ?? false,
-    uncertainOutcomePolicy: route.uncertainOutcomePolicy ?? "retry",
-    uncertainHold: structuredClone(route.uncertainHold ?? null),
+    includeEffectId: route.includeEffectId,
+    uncertainOutcomePolicy: route.uncertainOutcomePolicy,
+    uncertainHold: structuredClone(route.uncertainHold),
     readiness: structuredClone(getNotificationReadiness(state, route, now)),
     lastBlockEvidence: structuredClone(route.lastBlockEvidence ?? null),
     progress: structuredClone(route.progress),
@@ -109,7 +109,7 @@ export function getItem(state, mailboxId, messageId, allowDeleted = false, origi
   const item = getOwn(getOwn(state.messages, mailboxId), getMessageKey(state, originInstanceId, messageId));
 
   if (!item || (item.deleted && !allowDeleted)) {
-    throw new AgentMailError("MESSAGE_NOT_FOUND", "Message is not retained in this mailbox.", {
+    throw new AgentMailError("MESSAGE_NOT_FOUND", "Message is not retained in this inbox.", {
       mailboxId,
       messageId,
     });
@@ -257,7 +257,13 @@ function getOutboxRecord(state, input) {
 
   const record = getOwn(state.sends, input.messageId);
 
-  if (!record || record.senderMailboxId !== input.mailboxId) throw new AgentMailError("OUTBOX_NOT_FOUND", "Outbox message is unavailable for this sender.");
+  if (!record || record.senderMailboxId !== input.mailboxId) {
+    throw new AgentMailError("OUTBOX_MESSAGE_NOT_FOUND", "Message is not retained in this outbox.", {
+      mailboxId: input.mailboxId,
+      messageId: input.messageId,
+    });
+  }
+
   return record;
 }
 
@@ -287,7 +293,13 @@ function mutateOutboxMessage(state, operation, input, context) {
   }
 
   if (operation === "pruneOutboxMessage" && !record.prunedAt) {
-    if (!record.cancelledAt && record.recipients.some((recipient) => recipient.status === "unresolved")) throw new AgentMailError("OUTBOX_ACTIVE", "Unresolved outbox work retains its recovery content until cancellation.");
+    if (!record.cancelledAt && record.recipients.some((recipient) => recipient.status === "unresolved")) {
+      throw new AgentMailError("OUTBOX_MESSAGE_ACTIVE", "This outbox message has unresolved recipients. Wait for delivery to finish or cancel the message before pruning it.", {
+        mailboxId: input.mailboxId,
+        messageId: input.messageId,
+      });
+    }
+
     record.prunedAt = context.now;
     record.intent.bodyRef = null;
     changedFields.prunedAt = context.now;
@@ -535,11 +547,11 @@ function configureRoute(state, input, context) {
     changedFields.scheduleOverrides = scheduleOverrides;
   }
 
-  if (!routeExisting || (routeExisting.uncertainOutcomePolicy ?? "retry") !== uncertainOutcomePolicy) {
+  if (!routeExisting || routeExisting.uncertainOutcomePolicy !== uncertainOutcomePolicy) {
     changedFields.uncertainOutcomePolicy = uncertainOutcomePolicy;
   }
 
-  if ((routeExisting?.includeEffectId ?? false) !== includeEffectId) changedFields.includeEffectId = includeEffectId;
+  if (routeExisting ? routeExisting.includeEffectId !== includeEffectId : includeEffectId) changedFields.includeEffectId = includeEffectId;
   if (routeExisting?.blocked) changedFields.blocked = null;
 
   const changed = !routeExisting || Object.keys(changedFields).length > 0;
@@ -668,7 +680,7 @@ function resolveNotificationHold(state, input, context) {
     || route.uncertainHold.routeRevision !== input.routeRevision) {
     throw new AgentMailError("NOTIFICATION_HOLD_CONFLICT", "The route does not have the selected uncertain-attempt hold.", {
       mailboxId: input.mailboxId,
-      uncertainHold: structuredClone(route.uncertainHold ?? null),
+      uncertainHold: structuredClone(route.uncertainHold),
     });
   }
 

@@ -211,14 +211,26 @@ for (const boundary of ["interveningAdmission", "recoveryGeneration"]) {
   });
 }
 
-test.test("Explicit false and omission preserve the original configure intent", async (testContext) => {
+test.test("Omitted and explicit route defaults replay the same receipt", async (testContext) => {
   const fixture = await createEffectFixture(testContext, {});
-  const input = { requestId: "configure", mailboxId: "receiver", action: fixture.action, includeEffectId: false };
-  const replay = await execute("configureRoute", input, fixture.context);
+  const input = { requestId: "configure", mailboxId: "receiver", action: fixture.action };
+  const explicit = { ...input, includeEffectId: false, uncertainOutcomePolicy: "retry" };
+  const replay = await execute("configureRoute", explicit, fixture.context);
+  const { route } = await fixture.call("getRoute", { mailboxId: "receiver" });
 
+  assert.equal(replay.ok, true);
   assert.equal(replay.replayed, true);
-  assert.equal(Object.hasOwn(normalizeInput("configureRoute", input), "includeEffectId"), false);
-  assert.equal((await fixture.call("getRoute", { mailboxId: "receiver" })).route.includeEffectId, false);
+  assert.deepEqual(normalizeInput("configureRoute", input), normalizeInput("configureRoute", explicit));
+  assert.equal(route.includeEffectId, false);
+  assert.equal(route.uncertainOutcomePolicy, "retry");
+  assert.equal(route.uncertainHold, null);
+
+  for (const override of [{ includeEffectId: true }, { uncertainOutcomePolicy: "hold" }]) {
+    const conflict = await execute("configureRoute", { ...input, ...override }, fixture.context);
+
+    assert.equal(conflict.error.code, "INTENT_CONFLICT");
+  }
+
   assert.equal((await execute("configureRoute", { ...input, includeEffectId: "yes" }, fixture.context)).error.code, "INVALID_INPUT");
 });
 

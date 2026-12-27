@@ -39,7 +39,7 @@ await test.test("Durable CLI sends retain unresolved responsibility, query witho
   const wrongRevision = fixture.run(["outbox", "cancel", "--request-id", "cancel-wrong", "--message-id", "remote", "--expected-revision", "999"]);
 
   assert.equal(activePrune.status, 2, activePrune.stdout);
-  assert.equal(activePrune.result.error.code, "OUTBOX_ACTIVE");
+  assert.equal(activePrune.result.error.code, "OUTBOX_MESSAGE_ACTIVE");
   assert.equal(wrongRevision.status, 2, wrongRevision.stdout);
   assert.equal(wrongRevision.result.error.code, "REVISION_CONFLICT");
 
@@ -165,7 +165,7 @@ await test.test("Offline CLI restoration bypasses ambient instance opening and q
   const restored = runCli(["instance", "restore", "--input", "-"], input, { AGENT_MAIL_INSTANCE: path.join(fixture.tempDirPath, "unopenable.json") });
 
   assert.equal(restored.status, 0, restored.stdout);
-  assert.equal(restored.result.data.sourceSchemaVersion, 1);
+  assert.equal(restored.result.data.instance.schemaVersion, 1);
   assert.equal(restored.result.data.quarantined, true);
   assert.notEqual(restored.result.data.instance.recoveryGeneration, source.data.recoveryGeneration);
 
@@ -176,6 +176,32 @@ await test.test("Offline CLI restoration bypasses ambient instance opening and q
   assert.equal(retained.result.data.metadata.dispatchState, "blocked");
   assert.deepEqual((await core.execute("getInstance", {}, fixture.context)).data, source.data);
   assert.equal(runCli(["instance", "restore", "--input", "-"], input).status, 2);
+});
+
+await test.test("Lookups distinguish the mailbox, its inbox, and its outbox messages", async (testContext) => {
+  const fixture = await createFixture(testContext, "origin");
+  const sent = fixture.run(["send", "--message-id", "review", "--to", "recipient", "--text", "Ready"]);
+
+  assert.equal(sent.status, 0, sent.stdout);
+  assert.equal(fixture.run(["outbox", "get", "--message-id", "review"]).status, 0);
+  assert.equal(fixture.run(["inbox", "get", "--mailbox", "recipient", "--message-id", "review"]).status, 0);
+
+  const missingCopy = fixture.run(["inbox", "get", "--message-id", "review"]).result.error;
+  assert.equal(missingCopy.code, "MESSAGE_NOT_FOUND");
+  assert.equal(missingCopy.message, "Message is not retained in this inbox.");
+
+  for (const action of ["get", "cancel", "prune"]) {
+    const request = action === "get" ? [] : ["--request-id", action];
+    const missing = fixture.run(["outbox", action, "--mailbox", "recipient", "--message-id", "review", ...request]).result.error;
+
+    assert.equal(missing.code, "OUTBOX_MESSAGE_NOT_FOUND");
+    assert.deepEqual(missing.details, { mailboxId: "recipient", messageId: "review" });
+  }
+
+  const missingSend = fixture.run(["outbox", "get", "--message-id", "absent"]).result.error;
+  assert.equal(missingSend.code, "OUTBOX_MESSAGE_NOT_FOUND");
+  const missingMailbox = fixture.run(["outbox", "get", "--mailbox", "absent", "--message-id", "review"]).result.error;
+  assert.equal(missingMailbox.code, "MAILBOX_NOT_FOUND");
 });
 
 async function createFixture(testContext, instanceId) {

@@ -222,7 +222,7 @@ A successful reconciliation records `lastReconciliationAt` and `lastReconciliati
 | `startTransportServer` | `transport serve` | `{port,host?,authorizedOrigins:[{instanceId,credentialFilePath}],tls?:{keyFilePath,certificateFilePath}}`. Default host is `127.0.0.1`. CLI lifecycle emits started/stopped envelopes. Core `startTransportServer(context,input)` returns started/stop/completion handles. The bounded `execute` dispatcher refuses lifecycle operations. |
 | `restoreInstance` | `instance restore` | `{sourceManifestFilePath,targetManifestFilePath,targetDatabaseFilePath}`. Create a quarantined copy of an Agent Mail backup in a new recovery generation. |
 
-Restoration bypasses ambient instance selection. Use absolute paths and stop source writers first. It preserves the source, refuses existing target artifacts, invalidates cursors, and returns `{instance,sourceSchemaVersion,targetManifestFilePath,targetDatabaseFilePath,quarantined:true}`. No operation clears quarantine.
+Restoration bypasses ambient instance selection. Use absolute paths and stop source writers first. It preserves the source, refuses existing target artifacts, invalidates cursors, and returns `{instance,targetManifestFilePath,targetDatabaseFilePath,quarantined:true}`. No operation clears quarantine.
 
 `sendMessage` requires `recipientAddresses` and accepts an optional `replyAddress`. Every address uses `{instanceId, mailboxId}`, including for local delivery. Received metadata exposes `replyInstanceId` and `replyMailboxId`. The message reference is `{originInstanceId, messageId}`. For correlation, pair `inReplyToMessageId` with `inReplyToOriginInstanceId`. An omitted origin defaults to the local instance. Recipient get, control, status, and attempt filters accept `originInstanceId`. Each selected set uses one origin. List metadata can include multiple origins. `resolveReply` returns qualified recipients and correlation.
 
@@ -330,9 +330,9 @@ Attempt pages extend Page with `earliestRetainedPosition` and `historyTruncated`
 | --- | --- |
 | `INVALID_INPUT`, `LIMIT_EXCEEDED`, `UNSUPPORTED_VERSION` | Request has no new effect. Correct input with a new logical identity if a prior identity was already bound to different intent. |
 | `INSTANCE_REQUIRED`, `INSTANCE_NOT_FOUND`, `INSTANCE_MISMATCH` | No fallback or implicit creation. Select the intended instance. |
-| `SCHEMA_UNSUPPORTED`, `STORAGE_UNSUPPORTED` | Check the selected driver and schema. A foreign SQLite application ID fails first with `INSTANCE_MISMATCH`. |
-| `MAILBOX_NOT_FOUND`, `MESSAGE_NOT_FOUND`, `OUTBOX_NOT_FOUND` | Referenced resource/route does not exist. Send recipient errors follow terminal per-recipient rules. |
-| `OUTBOX_ACTIVE` | Retain the body while dispatch still needs it. Check send status before deciding whether to cancel. |
+| `SCHEMA_UNSUPPORTED`, `STORAGE_UNSUPPORTED` | Check the selected driver and schema, including the journal and body size index. A foreign SQLite application ID fails first with `INSTANCE_MISMATCH`. |
+| `MAILBOX_NOT_FOUND`, `MESSAGE_NOT_FOUND`, `OUTBOX_MESSAGE_NOT_FOUND` | The selected mailbox, inbox copy, or outbox message is missing, respectively. Recipient errors during a send follow the per-recipient rules. |
+| `OUTBOX_MESSAGE_ACTIVE` | Retain the body while dispatch still needs it. Check send status before deciding whether to cancel. |
 | `NOTICE_UNAVAILABLE` | Read-only lookup returns outcome=noEffect, retryable=false, CLI exit 2. Exact membership is unknown or no longer retained for this instance/mailbox, including expiry between pages. Does not assert that messages were deleted or read. The caller may deliberately start an ordinary inbox scan. |
 | `INTENT_CONFLICT` | Identity was already bound to another intent. Do not reinterpret it. |
 | `NOTIFICATION_ATTEMPT_PENDING` | The matching attempt is still active on this route revision. Retry the same request after settlement. No receipt is recorded. CLI exit 5. |
